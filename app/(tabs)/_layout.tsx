@@ -18,11 +18,11 @@ export default function TabsLayout(): React.JSX.Element {
         },
       }}
     >
-      <Tabs.Screen name="index" options={{ title: labels.home }} />
-      <Tabs.Screen name="finance" options={{ title: labels.finance }} />
-      <Tabs.Screen name="work" options={{ title: labels.work }} />
-      <Tabs.Screen name="reports" options={{ title: labels.reports }} />
-      <Tabs.Screen name="settings" options={{ title: labels.settings }} />
+      <Tabs.Screen name="index" options={{ title: labels.home, tabBarButtonTestID: 'tab-home' }} />
+      <Tabs.Screen name="finance" options={{ title: labels.finance, tabBarButtonTestID: 'tab-finance' }} />
+      <Tabs.Screen name="work" options={{ title: labels.work, tabBarButtonTestID: 'tab-work' }} />
+      <Tabs.Screen name="reports" options={{ title: labels.reports, tabBarButtonTestID: 'tab-reports' }} />
+      <Tabs.Screen name="settings" options={{ title: labels.settings, tabBarButtonTestID: 'tab-settings' }} />
     </Tabs>
   );
 }

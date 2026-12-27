@@ -1,0 +1,47 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = join(__dirname, '../../');
+const WORKFLOW = readFileSync(join(ROOT, '.github/workflows/android-e2e.yml'), 'utf8');
+const FLOW_SCRIPT = readFileSync(join(ROOT, '.ci/run-one-flow.sh'), 'utf8');
+
+describe('Android E2E workflow & harness safety guards (ported from Language Notebook)', () => {
+  it('evaluates APK hashFiles exactly once and passes it as a build job output (Lesson 29)', () => {
+    const evaluations = WORKFLOW.split("hashFiles('src/**'").length - 1;
+    expect(evaluations).toBe(1);
+    expect(WORKFLOW).toContain('inputs_hash: ${{ steps.inputs.outputs.hash }}');
+    expect(WORKFLOW).toContain('needs.build.outputs.inputs_hash');
+  });
+
+  it('never runs Android E2E automatically on branch pushes or pull requests (quota protection)', () => {
+    const triggerBlock = WORKFLOW.slice(0, WORKFLOW.indexOf('permissions:'));
+    expect(triggerBlock).toContain('workflow_dispatch:');
+    expect(triggerBlock).not.toContain('pull_request:');
+    expect(triggerBlock).not.toContain('branches:');
+  });
+
+  it('runs pointer git fetch inside an if-conditional so set -e never aborts on missing ref (Lesson 28)', () => {
+    expect(WORKFLOW).toContain('if git fetch --depth=1');
+  });
+
+  it('requires actions: read and contents: write for cross-run APK reuse and ci-results publishing', () => {
+    expect(WORKFLOW).toContain('actions: read');
+    expect(WORKFLOW).toContain('contents: write');
+  });
+
+  it('verifies android:allowBackup="false" and expo.sqlite.useSQLCipher=true on prebuild', () => {
+    expect(WORKFLOW).toContain('android:allowBackup="false"');
+    expect(WORKFLOW).toContain('expo.sqlite.useSQLCipher=true');
+  });
+
+  it('never creates an AVD or boots an emulator inside .ci/run-one-flow.sh (fixes Language Notebook d433be8 bug)', () => {
+    expect(FLOW_SCRIPT).not.toContain('avdmanager create avd');
+    expect(FLOW_SCRIPT).not.toContain('emulator -avd');
+  });
+
+  it('re-asserts adb root at point of use and pulls shiftwallet_real.db into check-encrypted-db.py (Lesson 40)', () => {
+    expect(FLOW_SCRIPT).toContain('adb root');
+    expect(FLOW_SCRIPT).toContain('adb shell id -u');
+    expect(FLOW_SCRIPT).toContain('check-encrypted-db.py');
+  });
+});

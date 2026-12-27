@@ -1,15 +1,9 @@
 import React from 'react';
 
-import { PhaseStatusScreen } from '../../src/features/shell/PhaseStatusScreen';
-import { STRINGS } from '../../src/i18n/strings';
+import { DiagnosticsScreenRoute } from '../../src/features/settings/DiagnosticsScreenRoute';
+import { useAppRuntime } from '../../src/features/shell/AppContext';
 
 export default function SettingsTab(): React.JSX.Element {
-  return (
-    <PhaseStatusScreen
-      screenId="settings"
-      title={STRINGS.ar.tabs.settings}
-      description={STRINGS.ar.phase1Notice}
-      accent="finance"
-    />
-  );
+  const { context, locale } = useAppRuntime();
+  return <DiagnosticsScreenRoute runtime={context} locale={locale} />;
 }

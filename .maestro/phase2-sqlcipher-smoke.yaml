@@ -1,0 +1,130 @@
+appId: com.shiftwallet.app
+---
+# Combined Phase 2 Early Proof Flow (single emulator boot, Mandate #1, #2, #3, #6):
+# 1. Verify encrypted SQLCipher startup + PRAGMA cipher_version + wrong-key refusal + ciphertext header
+# 2. Create Cash account (1000 opening) + Post balanced Expense (120) -> 880 available liquid
+# 3. Hard stop & cold restart (preserve state) -> prove encrypted data persists across restart
+# 4. Re-verify SQLCipher wrong-key refusal & ledger balance integrity after writes & restart
+
+- launchApp:
+    clearState: true
+
+# Wait for encrypted DB bootstrap and tabs
+- extendedWaitUntil:
+    visible:
+      id: tab-settings
+    timeout: 30000
+
+# 1. Go to Settings & Security Diagnostics and prove SQLCipher + wrong-key refusal
+- tapOn:
+    id: tab-settings
+- extendedWaitUntil:
+    visible:
+      id: diag-status-ready
+    timeout: 15000
+- assertVisible:
+    id: diag-cipher-version
+- scrollUntilVisible:
+    element:
+      id: diag-run-security-check
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: diag-run-security-check
+- extendedWaitUntil:
+    visible:
+      id: diag-verdict-pass
+    timeout: 15000
+- assertVisible:
+    id: diag-header-encrypted
+- assertVisible:
+    id: diag-wrong-key-pass
+- assertVisible:
+    id: diag-ledger-balanced-pass
+
+# 2. Go to Finance, create Cash (1000 opening) and post 120 expense
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: screen-finance
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: finance-account-name-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-account-name-input
+- inputText: "Cash"
+- tapOn:
+    id: finance-opening-balance-input
+- inputText: "1000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-create-account-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-create-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+
+- scrollUntilVisible:
+    element:
+      id: finance-expense-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-expense-amount-input
+- inputText: "120"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-post-expense-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-post-expense-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+
+# 3. Cold restart without clearing state -> verify persistence in encrypted SQLCipher DB
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: tab-finance
+    timeout: 30000
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: finance-available-liquid
+    timeout: 15000
+- assertVisible: ".*880\\.00.*"
+
+# 4. Re-verify encryption & balanced ledger after restart
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: diag-run-security-check
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: diag-run-security-check
+- extendedWaitUntil:
+    visible:
+      id: diag-verdict-pass
+    timeout: 15000
+- assertVisible:
+    id: diag-wrong-key-pass
+- assertVisible:
+    id: diag-ledger-balanced-pass

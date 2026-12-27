@@ -1,15 +1,17 @@
 import React from 'react';
 
-import { PhaseStatusScreen } from '../../src/features/shell/PhaseStatusScreen';
-import { STRINGS } from '../../src/i18n/strings';
+import { FinanceScreenRoute } from '../../src/features/finance/FinanceScreenRoute';
+import { useAppRuntime } from '../../src/features/shell/AppContext';
 
 export default function FinanceTab(): React.JSX.Element {
+  const { context, locale, revision, notifyDataChanged } = useAppRuntime();
   return (
-    <PhaseStatusScreen
-      screenId="finance"
-      title={STRINGS.ar.tabs.finance}
-      description={STRINGS.ar.phase1Notice}
-      accent="finance"
+    <FinanceScreenRoute
+      ledger={context.ledger}
+      bookId={context.bookId}
+      locale={locale}
+      revision={revision}
+      onDataChanged={notifyDataChanged}
     />
   );
 }

@@ -16,12 +16,19 @@ describe('openDatabaseAtPath: B-131 split, PRAGMA database_list, and fail-closed
   function makeFakeDb(overrides?: {
     cipherVersion?: string | null;
     dbListFile?: string;
+    rejectDecrypt?: boolean;
   }) {
     const execAsync = jest.fn(async () => undefined);
     const closeAsync = jest.fn(async () => undefined);
     const getFirstAsync = jest.fn(async (sql: string) => {
       if (sql.includes('cipher_version')) {
         return overrides?.cipherVersion ? { cipher_version: overrides.cipherVersion } : null;
+      }
+      if (sql.includes('sqlite_master')) {
+        if (overrides?.rejectDecrypt) {
+          throw new Error('Error code 26: file is not a database');
+        }
+        return { cnt: 12 };
       }
       return null;
     });
@@ -56,6 +63,20 @@ describe('openDatabaseAtPath: B-131 split, PRAGMA database_list, and fail-closed
     expect(fakeDb.execAsync).toHaveBeenCalledWith('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
   });
 
+  it('fails closed when requireSqlCipher is true without a valid key (zero plaintext fallback)', async () => {
+    let caught: unknown;
+    try {
+      await openDatabaseAtPath('/data/user/0/com.shiftwallet.app/files/SQLite/shiftwallet_real.db', {
+        requireSqlCipher: true,
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(PersistenceError);
+    expect((caught as PersistenceError).code).toBe('SQLCIPHER_KEY_INVALID');
+    expect(SQLite.openDatabaseAsync).not.toHaveBeenCalled();
+  });
+
   it('fails closed when encryption key is provided but binary lacks SQLCipher (PRAGMA cipher_version empty)', async () => {
     const fakeDb = makeFakeDb({ cipherVersion: null });
     (SQLite.openDatabaseAsync as jest.Mock).mockResolvedValue(fakeDb);
@@ -64,6 +85,7 @@ describe('openDatabaseAtPath: B-131 split, PRAGMA database_list, and fail-closed
     try {
       await openDatabaseAtPath('/data/user/0/com.shiftwallet.app/files/SQLite/shiftwallet_real.db', {
         encryptionKeyHex: 'a'.repeat(64),
+        requireSqlCipher: true,
       });
     } catch (err) {
       caught = err;
@@ -73,15 +95,35 @@ describe('openDatabaseAtPath: B-131 split, PRAGMA database_list, and fail-closed
     expect(fakeDb.closeAsync).toHaveBeenCalledTimes(1);
   });
 
-  it('sets PRAGMA key when PRAGMA cipher_version confirms SQLCipher is present', async () => {
+  it('fails closed with SQLCIPHER_WRONG_KEY when page-1 decryption throws file is not a database', async () => {
+    const fakeDb = makeFakeDb({ cipherVersion: '4.6.1 community', rejectDecrypt: true });
+    (SQLite.openDatabaseAsync as jest.Mock).mockResolvedValue(fakeDb);
+
+    let caught: unknown;
+    try {
+      await openDatabaseAtPath('/data/user/0/com.shiftwallet.app/files/SQLite/shiftwallet_real.db', {
+        encryptionKeyHex: 'f'.repeat(64),
+        requireSqlCipher: true,
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(PersistenceError);
+    expect((caught as PersistenceError).code).toBe('SQLCIPHER_WRONG_KEY');
+    expect(fakeDb.closeAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('sets PRAGMA key, verifies decryption, and returns cipherVersion when valid', async () => {
     const fakeDb = makeFakeDb({ cipherVersion: '4.6.1 community' });
     (SQLite.openDatabaseAsync as jest.Mock).mockResolvedValue(fakeDb);
 
     const key = '0123456789abcdef'.repeat(4);
-    await openDatabaseAtPath('/data/user/0/com.shiftwallet.app/files/SQLite/shiftwallet_real.db', {
+    const opened = await openDatabaseAtPath('/data/user/0/com.shiftwallet.app/files/SQLite/shiftwallet_real.db', {
       encryptionKeyHex: key,
+      requireSqlCipher: true,
     });
 
+    expect(opened.cipherVersion).toBe('4.6.1 community');
     expect(fakeDb.execAsync).toHaveBeenCalledWith(`PRAGMA key = "x'${key}'"`);
     expect(fakeDb.closeAsync).not.toHaveBeenCalled();
   });
