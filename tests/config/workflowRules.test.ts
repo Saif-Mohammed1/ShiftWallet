@@ -55,4 +55,10 @@ describe('Android E2E workflow & harness safety guards (ported from Language Not
     expect(pkg.overrides?.['react-native-worklets']).toBe('0.14.2');
     expect(lock.packages?.['node_modules/react-native-worklets']?.version).toBe('0.14.2');
   });
+
+  it('guards sdkmanager SIGPIPE and unbound $work in publish.sh (B-002)', () => {
+    const publishSh = readFileSync(join(ROOT, '.ci/publish.sh'), 'utf8');
+    expect(publishSh).toContain('${work:-}');
+    expect(WORKFLOW).toContain('( yes || true ) | timeout 900 sdkmanager');
+  });
 });

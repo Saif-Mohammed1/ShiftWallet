@@ -358,9 +358,11 @@ jobs:
               if [ -s artifacts/logcat.txt ]; then
                 echo "logcat_capture=ok bytes=$(stat -c %s artifacts/logcat.txt)" > artifacts/logcat-verdict.txt
               else
+                rm -f artifacts/logcat.txt
                 echo "logcat_capture=failed reason=empty" > artifacts/logcat-verdict.txt
               fi
             else
+              rm -f artifacts/logcat.txt
               echo "logcat_capture=failed exit=$?" > artifacts/logcat-verdict.txt
             fi
             if [ -n "${emulator_pid:-}" ] && kill -0 "$emulator_pid" 2>/dev/null; then
@@ -396,8 +398,10 @@ jobs:
               -k "system-images;android-${ANDROID_API};google_apis;x86_64" -d pixel_6 --force 2>&1
           }
           if ! create_avd | tee artifacts/avd-create.log; then
-            yes | timeout 900 sdkmanager "system-images;android-${ANDROID_API};google_apis;x86_64" 2>&1 \
-              | tee artifacts/sdk-install-image.log
+            # `yes` exits 141 (SIGPIPE) when sdkmanager closes stdin after 100% install; tolerate SIGPIPE here
+            # and verify success via the subsequent `create_avd` + `emulator -list-avds` check (B-002).
+            ( yes || true ) | timeout 900 sdkmanager "system-images;android-${ANDROID_API};google_apis;x86_64" 2>&1 \
+              | tee artifacts/sdk-install-image.log || true
             create_avd | tee -a artifacts/avd-create.log
           fi
           emulator -list-avds | grep -qx 'ci'

@@ -34,7 +34,7 @@ write_verdict() {
     echo "files_on_disk=$(find artifacts -type f 2>/dev/null | wc -l | tr -d ' ')"
   } > "$verdict_file"
   # The copy, when there is one, carries the verdict to the branch with the rest of the evidence.
-  if [ -d "$work/artifacts" ]; then
+  if [ -n "${work:-}" ] && [ -d "$work/artifacts" ]; then
     cp "$verdict_file" "$work/artifacts/" 2>/dev/null || true
   fi
 }
