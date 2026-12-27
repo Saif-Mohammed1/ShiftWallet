@@ -1,0 +1,10 @@
+# ShiftWallet — Decisions Register (DECISIONS.md)
+
+| ID | Date | Decision | Status | Rationale |
+|---|---|---|---|---|
+| **D1** | 2026-12-27 | Enable `expo-sqlite` `useSQLCipher: true` + `enableFTS: true` from Phase 1 with mandatory fail-closed `PRAGMA cipher_version` check (and documented fallback to `op-sqlite` or backup-only AEAD if Android OpenSSL issue `#51975` blocks build) | **APPROVED** | Avoids risky plaintext-to-encrypted DB migration later; refuses silent plaintext fallback |
+| **D2** | 2026-12-27 | Bilingual UI defaulting to Arabic RTL (`ar`) with instant EN LTR switch; optional bilingual Money Manager seed pack (English labels + Arabic labels & Arabic notes) or empty start | **APPROVED** | Matches owner's historical Money Manager conventions while preserving native bilingual UI |
+| **D3** | 2026-12-27 | Strict greenfield separation of `shiftwallet_real.db` (`kind='REAL'`) and `shiftwallet_demo.db` (`kind='SYNTHETIC'`) protected by immutable `database_identity` table; zero transactions seeded in `REAL` | **APPROVED** | Applies Language Notebook isolation lesson cleanly without carrying legacy `phase1.db` split debt |
+| **D4** | 2026-12-27 | Android `applicationId = com.shiftwallet.app`, temporary display name `ShiftWallet`, `android.allowBackup = false` | **APPROVED** | Stable package ID for local testing and blocks silent Android Auto Backup leakage |
+| **D5** | 2026-12-27 | Run Phase 1 verification locally (0 Actions minutes) + Fast CI only; gate Android E2E builds under shared 2,000 min/month GitHub Free budget (alert 1,000 / stop 1,600) | **APPROVED** | Protects shared GitHub Free quota with `Saif-Mohammed1/language-notebook` |
+| **ADR-001..010** | 2026-12-27 | Core architectural decisions (Double-Entry Ledger, Integer Minor Units + `decimal.js`, Deterministic Clock & TZ, Cash-Basis Personal + Work Receivable Subledger, SQLCipher/Keystore, Atomic Restore-to-New-File, Clean REAL/DEMO Isolation, Thin Route Wrappers, Safe Import Quarantine, Offline-First Sync Deferred) | **APPROVED** | Full rationale in [docs/PHASE_REPORTS/PHASE_0.md](./PHASE_REPORTS/PHASE_0.md) |
