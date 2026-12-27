@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "ShiftWallet",
+    "slug": "shiftwallet",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "shiftwallet",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "com.shiftwallet.app",
+      "versionCode": 1,
+      "allowBackup": false
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-sqlite",
+        {
+          "enableFTS": true,
+          "useSQLCipher": true
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}
