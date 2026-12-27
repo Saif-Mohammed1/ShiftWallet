@@ -245,6 +245,33 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Record verified APK pointer immediately for reuse on test-only edits
+        if: success()
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          work_ptr="$(mktemp -d)"
+          {
+            echo "inputs_hash=${{ steps.inputs.outputs.hash }}"
+            echo "run_id=${{ github.run_id }}"
+            echo "artifact_name=apk-${{ github.sha }}"
+            echo "commit=${{ github.sha }}"
+            echo "apk_sha256=$(sha256sum "$APK_PATH" | cut -d' ' -f1)"
+            echo "recorded_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > "$work_ptr/apk-pointer.txt"
+          (
+            cd "$work_ptr"
+            git init -q
+            git config user.email "ci@users.noreply.github.com"
+            git config user.name "android-e2e"
+            git add apk-pointer.txt
+            git commit -q -m "apk-pointer for ${{ github.sha }} [skip ci]"
+            git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+              HEAD:refs/heads/apk-pointer
+          )
+
       - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -264,6 +291,11 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
 
       - name: Prepare artifacts directory
         shell: bash
