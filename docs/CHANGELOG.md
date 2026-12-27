@@ -2,6 +2,14 @@
 
 All notable changes to ShiftWallet are recorded here.
 
+## [0.2.0-phase2-wip] — 2026-12-27
+### Added
+- **Fail-Closed SQLCipher & Key Lifecycle:** `encryptionKeyManager.ts`, `secureStoreKeyStore.ts`, hardened `openDatabaseAt.ts` (`PRAGMA cipher_version` + page-1 decryption check for `SQLCIPHER_WRONG_KEY`), and `bootstrap.ts` with ciphertext header & wrong-key self-verification.
+- **Real-SQLite Finance & Diagnostics Routes:** `FinanceScreenRoute.tsx`, `DiagnosticsScreenRoute.tsx`, and `AppBootstrapProvider` wired into `app/(tabs)/` with stable `testID`s.
+- **Android E2E Harness (ported from Language Notebook):** `.github/workflows/android-e2e.yml` (with immediate verified `apk-pointer` reuse), fixed single-boot `.ci/run-one-flow.sh`, `.ci/publish.sh`, `.ci/verify-artifacts.sh`, `.ci/check-encrypted-db.py` (with negative plaintext refusal test), and `.maestro/phase2-sqlcipher-smoke.yaml`.
+### Fixed
+- **B-001:** Pinned transitive `react-native-reanimated@4.8.1` and `react-native-worklets@0.14.2` in `package.json` `overrides` to resolve Android C++ `WORKLETS_STABLE_API_TARGET` build error with `expo-modules-core@58.2.4` (verified `:expo-sqlite` SQLCipher CMake build succeeded cleanly).
+
 ## [0.1.0-phase1] — 2026-12-27
 ### Added
 - **Phase 0 Approved Specification & Audit:** Archived `docs/MASTER_SPEC.md`, `docs/ENGINEERING_LESSONS.md`, `docs/PHASE_REPORTS/PHASE_0.md`, and `docs/DECISIONS.md`.

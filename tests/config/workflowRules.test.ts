@@ -44,4 +44,15 @@ describe('Android E2E workflow & harness safety guards (ported from Language Not
     expect(FLOW_SCRIPT).toContain('adb shell id -u');
     expect(FLOW_SCRIPT).toContain('check-encrypted-db.py');
   });
+
+  it('pins react-native-worklets to 0.14.2 to prevent B-001 C++ WORKLETS_STABLE_API_TARGET failure', () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+      overrides?: Record<string, string>;
+    };
+    const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8')) as {
+      packages?: Record<string, { version?: string }>;
+    };
+    expect(pkg.overrides?.['react-native-worklets']).toBe('0.14.2');
+    expect(lock.packages?.['node_modules/react-native-worklets']?.version).toBe('0.14.2');
+  });
 });
