@@ -10,6 +10,11 @@ appId: com.shiftwallet.app
     clearState: true
     stopApp: true
 
+# Belt-and-suspenders dismissal if Android system launcher popped an ANR dialog during cold boot (B-006)
+- tapOn:
+    text: "Close app"
+    optional: true
+
 # Wait for encrypted DB bootstrap and tabs
 - extendedWaitUntil:
     visible:

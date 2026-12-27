@@ -434,10 +434,13 @@ jobs:
           echo "boot_completed=$booted" | tee artifacts/boot-verdict.txt
           [ "$booted" = "yes" ] || exit 1
 
-          # Disable animations and dismiss lockscreen
+          # Disable animations, suppress system ANR modals (B-006), and dismiss lockscreen
           adb shell settings put global window_animation_scale 0 || true
           adb shell settings put global transition_animation_scale 0 || true
           adb shell settings put global animator_duration_scale 0 || true
+          adb shell settings put global hide_error_dialogs 1 || true
+          adb shell settings put secure anr_show_background 0 || true
+          adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
           adb shell input keyevent 82 || true
 
           # Install release APK

@@ -26,17 +26,18 @@ Every defect discovered in ShiftWallet is recorded with: description, impact, re
 
 ---
 
-### B-003 (fixed, verifying on Android) `ExpoSqliteDriver.transaction()` used `withExclusiveTransactionAsync`, which opens an unkeyed connection on SQLCipher
+### B-003 (verified fixed in run 52112742212) `ExpoSqliteDriver.transaction()` used `withExclusiveTransactionAsync`, which opens an unkeyed connection on SQLCipher
 - **Date:** 2026-12-27
 - **Impact:** In run [52110495051](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52110495051), `openDatabaseAtPath` succeeded and wrote the encrypted SQLCipher page 1 (`shiftwallet_real.db` = 4,096 bytes, ciphertext header `857e1533c5a89c2bc3ad84df0b1761f0`, plain `sqlite3` refused with `file is not a database`), but `runMigrations()` immediately failed on the first `driver.transaction(...)`, preventing schema creation and app boot.
 - **Verified Root Cause:** In `node_modules/expo-sqlite/build/SQLiteDatabase.js` (`Transaction.createAsync`), `db.withExclusiveTransactionAsync()` spawns a brand-new `NativeDatabase(db.databasePath, { ...db.options, useNewConnection: true })` **without** `PRAGMA key` and **without** `PRAGMA foreign_keys = ON`. Executing `BEGIN` / DDL on that unkeyed handle against a SQLCipher-encrypted file fails immediately.
 - **Fix:** Updated `src/platform/native/expoSqliteDriver.ts` to serialize EVERY operation (`execute`, `run`, `get`, `all`, `transaction`, `close`) through a single promise queue and run `BEGIN IMMEDIATE` / `COMMIT` / `ROLLBACK` directly on the already-keyed `this.db` handle, removing all calls to `withExclusiveTransactionAsync`.
-- **Regression Test:** Added `tests/platform/expoSqliteDriver.test.ts` with a poisoned `withExclusiveTransactionAsync` spy proving it is never invoked, transactions execute on the keyed handle with rollback on failure, and concurrent queries never interleave with an active transaction.
+- **Evidence:** In run [52112742212](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52112742212), `shiftwallet_real.db` migrated and bootstrapped cleanly to **266,240 bytes** (`-wal` truncated to 0 bytes, ciphertext header `c1866b154ad3ff15480e294648c1dd88`, plain `sqlite3` refused with `file is not a database`), and all 5 Arabic tabs rendered cleanly with zero JS/native errors in logcat.
+- **Regression Test:** Added `tests/platform/expoSqliteDriver.test.ts` and static guard in `tests/config/workflowRules.test.ts`.
 - **Lesson Learned:** Testing SQLCipher on a real Android binary early (Mandate #1) immediately caught a native `expo-sqlite` + SQLCipher interaction that desktop `better-sqlite3` unit tests cannot reproduce.
 
 ---
 
-### B-004 (fixed, verifying on Android) `openDatabaseAtPath` omitted `{ useNewConnection: true }`, risking cached-handle reuse on wrong-key probes and restore swaps
+### B-004 (verified fixed in run 52112742212) `openDatabaseAtPath` omitted `{ useNewConnection: true }`, risking cached-handle reuse on wrong-key probes and restore swaps
 - **Date:** 2026-12-27
 - **Impact:** In `expo-sqlite/android/.../SQLiteModule.kt:154`, `openConnection()` reuses an existing cached `DatabaseConnection` whenever `!options.useNewConnection`. A wrong-key probe (`verifyEncryptionAtRest`) or restore verification open without `useNewConnection: true` would share the already-decrypted live connection instead of testing true decryption isolation.
 - **Verified Root Cause:** `openDatabaseAtPath` passed `undefined` as `options` to `SQLite.openDatabaseAsync`, leaving `useNewConnection = false` by default.
@@ -45,9 +46,19 @@ Every defect discovered in ShiftWallet is recorded with: description, impact, re
 
 ---
 
-### B-005 (fixed, verifying on Android) `AppBootstrapProvider` infinite re-bootstrap loop starved emulator CPU
+### B-005 (verified fixed in run 52112742212) `AppBootstrapProvider` infinite re-bootstrap loop starved emulator CPU
 - **Date:** 2026-12-27
-- **Impact:** In run [52110495051](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52110495051), `com.shiftwallet.app` looped in continuous GC (~100K objects freed every 3s for 54s), never settled on either tabs (`tab-settings`) or the fail-closed error screen, and starved the emulator until `Pixel Launcher isn't responding` appeared.
-- **Verified Root Cause:** `AppBootstrapProvider` defaulted its prop inline as `bootstrap = () => bootstrapEncryptedDatabase('REAL')`, creating a new function reference on every render. `startBootstrap` depended on `[bootstrap]` and `useEffect` depended on `[startBootstrap]`, so every state update (`setStatus('error')` or `setStatus('ready')`) re-triggered `startBootstrap` -> `setStatus('loading')` -> re-render -> infinite loop.
+- **Impact:** In run [52110495051](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52110495051), `com.shiftwallet.app` looped in continuous GC (~100K objects freed every 3s for 54s), never settled on either tabs (`tab-settings`) or the fail-closed error screen, and starved the emulator.
+- **Verified Root Cause:** `AppBootstrapProvider` defaulted its prop inline as `bootstrap = () => bootstrapEncryptedDatabase('REAL')`, creating a new function reference on every render. `startBootstrap` depended on `[bootstrap]` and `useEffect` depended on `[startBootstrap]`, so every state update re-triggered `startBootstrap` -> infinite loop.
 - **Fix:** Hoisted `defaultBootstrap` to module scope, stored `bootstrap` in a `useRef`, gave `startBootstrap` an empty `[]` dependency list with run-ID cancellation, closed the DB cleanly on unmount, and logged only `safeDiagnosticCode(error)` on failure.
-- **Regression Test:** Added two tests in `tests/ui/financeAndDiagnosticsRoute.test.tsx` proving `AppBootstrapProvider` invokes `bootstrap` exactly once on mount (even across parent re-renders with fresh closures) and settles cleanly in error state without looping on failure.
+- **Evidence:** In run [52112742212](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52112742212), the app booted cleanly on the first frame, rendered all 5 tabs (`الرئيسية`, `المال`, `العمل`, `التقارير`, `الإعدادات`), and emitted zero GC loops or errors in logcat.
+- **Regression Test:** Added two tests in `tests/ui/financeAndDiagnosticsRoute.test.tsx`.
+
+---
+
+### B-006 (fixed, verifying with reused APK) Android 36 emulator `Pixel Launcher isn't responding` modal occluded app accessibility tree during Maestro start
+- **Date:** 2026-12-27
+- **Impact:** In run [52112742212](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52112742212), `com.shiftwallet.app` booted cleanly behind the modal (screenshot `after-flow.png` shows all 5 tabs rendered and `shiftwallet_real.db` = 266,240 bytes encrypted), but Android's own `Pixel Launcher isn't responding` ANR modal sat in foreground focus so Maestro could not see `tab-settings`.
+- **Verified Root Cause:** On headless GitHub Actions Android API 36 `google_apis` emulators, `com.google.android.apps.nexuslauncher` occasionally triggers a background ANR modal on cold boot when `hide_error_dialogs` is not set.
+- **Fix:** Set `adb shell settings put global hide_error_dialogs 1`, `adb shell settings put secure anr_show_background 0`, and broadcast `CLOSE_SYSTEM_DIALOGS` in `.github/workflows/android-e2e.yml` right after boot; added optional `tapOn: "Close app"` in `.maestro/phase2-sqlcipher-smoke.yaml` (zero app-code edits -> full APK reuse via `apk-pointer`).
+- **Regression Test:** Added guard in `tests/config/workflowRules.test.ts` verifying `hide_error_dialogs 1` and `anr_show_background 0`.

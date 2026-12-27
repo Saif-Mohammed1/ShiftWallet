@@ -67,4 +67,9 @@ describe('Android E2E workflow & harness safety guards (ported from Language Not
     expect(driverSrc).not.toContain('.withExclusiveTransactionAsync(');
     expect(driverSrc).toContain("execAsync('BEGIN IMMEDIATE')");
   });
+
+  it('suppresses Android system ANR dialogs before running Maestro flows (B-006)', () => {
+    expect(WORKFLOW).toContain('settings put global hide_error_dialogs 1');
+    expect(WORKFLOW).toContain('settings put secure anr_show_background 0');
+  });
 });
