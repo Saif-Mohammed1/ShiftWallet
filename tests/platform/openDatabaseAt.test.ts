@@ -49,7 +49,7 @@ describe('openDatabaseAtPath: B-131 split, PRAGMA database_list, and fail-closed
     return { execAsync, closeAsync, getFirstAsync, getAllAsync };
   }
 
-  it('splits absolute path into (name, undefined, directory) and enforces foreign_keys + WAL', async () => {
+  it('splits absolute path into (name, { useNewConnection: true }, directory) and enforces foreign_keys + WAL (B-004)', async () => {
     const fakeDb = makeFakeDb();
     (SQLite.openDatabaseAsync as jest.Mock).mockResolvedValue(fakeDb);
 
@@ -57,7 +57,7 @@ describe('openDatabaseAtPath: B-131 split, PRAGMA database_list, and fail-closed
 
     expect(SQLite.openDatabaseAsync).toHaveBeenCalledWith(
       'shiftwallet_real.db',
-      undefined,
+      { useNewConnection: true },
       '/data/user/0/com.shiftwallet.app/files/SQLite',
     );
     expect(fakeDb.execAsync).toHaveBeenCalledWith('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');

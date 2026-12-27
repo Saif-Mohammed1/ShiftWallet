@@ -61,4 +61,10 @@ describe('Android E2E workflow & harness safety guards (ported from Language Not
     expect(publishSh).toContain('${work:-}');
     expect(WORKFLOW).toContain('( yes || true ) | timeout 900 sdkmanager');
   });
+
+  it('never calls expo-sqlite withExclusiveTransactionAsync in ExpoSqliteDriver (B-003 SQLCipher)', () => {
+    const driverSrc = readFileSync(join(ROOT, 'src/platform/native/expoSqliteDriver.ts'), 'utf8');
+    expect(driverSrc).not.toContain('.withExclusiveTransactionAsync(');
+    expect(driverSrc).toContain("execAsync('BEGIN IMMEDIATE')");
+  });
 });

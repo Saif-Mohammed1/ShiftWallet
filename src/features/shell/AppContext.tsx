@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { arabicAlign } from '../../i18n/direction';
@@ -21,6 +21,8 @@ export interface AppRuntimeState {
 
 const AppRuntimeContext = createContext<AppRuntimeState | null>(null);
 
+const defaultBootstrap = (): Promise<BootstrappedAppContext> => bootstrapEncryptedDatabase('REAL');
+
 export function useAppRuntime(): AppRuntimeState {
   const ctx = useContext(AppRuntimeContext);
   if (!ctx) {
@@ -36,12 +38,12 @@ export interface AppBootstrapProviderProps {
 }
 
 /**
- * Bootstraps the SQLCipher-encrypted database before rendering tabs.
+ * Bootstraps the SQLCipher-encrypted database once on mount before rendering tabs.
  * Fails closed on any key/cipher/integrity error with a safe diagnostic code
  * and NEVER falls back to an unencrypted database (Mandate #3 / ADR-005).
  */
 export function AppBootstrapProvider({
-  bootstrap = () => bootstrapEncryptedDatabase('REAL'),
+  bootstrap = defaultBootstrap,
   initialLocale = 'ar',
   children,
 }: AppBootstrapProviderProps): React.JSX.Element {
@@ -51,37 +53,53 @@ export function AppBootstrapProvider({
   const [bootError, setBootError] = useState<unknown>(null);
   const [revision, setRevision] = useState(0);
 
+  const bootstrapRef = useRef(bootstrap);
+  bootstrapRef.current = bootstrap;
+  const activeRunIdRef = useRef(0);
+  const mountedRef = useRef(true);
+  const currentCtxRef = useRef<BootstrappedAppContext | null>(null);
+
   const notifyDataChanged = useCallback(() => {
     setRevision((n) => n + 1);
   }, []);
 
   const startBootstrap = useCallback(() => {
-    let active = true;
+    const runId = activeRunIdRef.current + 1;
+    activeRunIdRef.current = runId;
     setStatus('loading');
     setBootError(null);
-    bootstrap()
+
+    bootstrapRef
+      .current()
       .then((result) => {
-        if (!active) {
+        if (!mountedRef.current || activeRunIdRef.current !== runId) {
           void result.close();
           return;
         }
+        currentCtxRef.current = result;
         setBootCtx(result);
         setStatus('ready');
       })
       .catch((error: unknown) => {
-        if (!active) return;
+        if (!mountedRef.current || activeRunIdRef.current !== runId) return;
+        // Log only the safe diagnostic code (zero secrets or raw SQL).
+        console.error('[ShiftWallet] bootstrap failed:', safeDiagnosticCode(error));
         setBootError(error);
         setStatus('error');
       });
-    return () => {
-      active = false;
-    };
-  }, [bootstrap]);
+  }, []);
 
   useEffect(() => {
-    const cancel = startBootstrap();
+    mountedRef.current = true;
+    startBootstrap();
     return () => {
-      cancel();
+      mountedRef.current = false;
+      activeRunIdRef.current += 1;
+      const toClose = currentCtxRef.current;
+      currentCtxRef.current = null;
+      if (toClose) {
+        void toClose.close();
+      }
     };
   }, [startBootstrap]);
 

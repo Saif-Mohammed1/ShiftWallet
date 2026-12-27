@@ -8,63 +8,72 @@ function bind(params: readonly SqlValue[]): SQLiteBindValue[] {
 
 /**
  * Native SQLite adapter over `expo-sqlite`.
- * Serializes transactions via a promise queue and uses `withExclusiveTransactionAsync`
- * so concurrent callers never interleave statements inside one transaction.
+ *
+ * IMPORTANT (B-003 / SQLCipher):
+ * `expo-sqlite`'s `withExclusiveTransactionAsync` spawns a brand-new native connection
+ * (`Transaction.createAsync` with `useNewConnection: true`) WITHOUT `PRAGMA key` and WITHOUT
+ * `PRAGMA foreign_keys = ON`. On a SQLCipher-encrypted database that fails immediately with
+ * `file is not a database`.
+ *
+ * Instead, this driver serializes EVERY operation (`execute`, `run`, `get`, `all`,
+ * `transaction`, `close`) through a single promise queue and runs `BEGIN IMMEDIATE` /
+ * `COMMIT` / `ROLLBACK` directly on the already-keyed `this.db` handle, guaranteeing
+ * atomicity, zero statement interleaving, active SQLCipher encryption, and active FKs.
  */
 export class ExpoSqliteDriver implements SqlDriver {
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly db: SQLiteDatabase) {}
 
-  async execute(sql: string): Promise<void> {
-    await this.db.execAsync(sql);
-  }
-
-  async run(sql: string, params: readonly SqlValue[] = []): Promise<SqlRunResult> {
-    const result = await this.db.runAsync(sql, bind(params));
-    return { rowsAffected: result.changes };
-  }
-
-  async get<T>(sql: string, params: readonly SqlValue[] = []): Promise<T | undefined> {
-    const row = await this.db.getFirstAsync<T>(sql, bind(params));
-    return row ?? undefined;
-  }
-
-  async all<T>(sql: string, params: readonly SqlValue[] = []): Promise<T[]> {
-    return this.db.getAllAsync<T>(sql, bind(params));
-  }
-
-  async transaction<T>(work: (tx: SqlExecutor) => Promise<T>): Promise<T> {
-    const run = async (): Promise<T> => {
-      let result: T | undefined;
-      let failure: unknown;
-      const task = async (database: SQLiteDatabase): Promise<void> => {
-        try {
-          result = await work(this.executorFor(database));
-        } catch (error) {
-          failure = error;
-          throw error;
-        }
-      };
-
-      if (typeof this.db.withExclusiveTransactionAsync === 'function') {
-        await this.db.withExclusiveTransactionAsync(task);
-      } else {
-        await this.db.withTransactionAsync(async () => {
-          await task(this.db);
-        });
-      }
-
-      if (failure !== undefined) throw failure;
-      return result as T;
-    };
-
-    const started = this.queue.then(run, run);
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const started = this.queue.then(work, work);
     this.queue = started.then(
       () => undefined,
       () => undefined,
     );
     return started;
+  }
+
+  execute(sql: string): Promise<void> {
+    return this.enqueue(async () => {
+      await this.db.execAsync(sql);
+    });
+  }
+
+  run(sql: string, params: readonly SqlValue[] = []): Promise<SqlRunResult> {
+    return this.enqueue(async () => {
+      const result = await this.db.runAsync(sql, bind(params));
+      return { rowsAffected: result.changes };
+    });
+  }
+
+  get<T>(sql: string, params: readonly SqlValue[] = []): Promise<T | undefined> {
+    return this.enqueue(async () => {
+      const row = await this.db.getFirstAsync<T>(sql, bind(params));
+      return row ?? undefined;
+    });
+  }
+
+  all<T>(sql: string, params: readonly SqlValue[] = []): Promise<T[]> {
+    return this.enqueue(() => this.db.getAllAsync<T>(sql, bind(params)));
+  }
+
+  transaction<T>(work: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      await this.db.execAsync('BEGIN IMMEDIATE');
+      try {
+        const result = await work(this.executorFor(this.db));
+        await this.db.execAsync('COMMIT');
+        return result;
+      } catch (error) {
+        try {
+          await this.db.execAsync('ROLLBACK');
+        } catch {
+          // Preserve original error if SQLite already rolled back.
+        }
+        throw error;
+      }
+    });
   }
 
   private executorFor(database: SQLiteDatabase): SqlExecutor {
@@ -82,7 +91,7 @@ export class ExpoSqliteDriver implements SqlDriver {
     };
   }
 
-  async close(): Promise<void> {
-    await this.db.closeAsync();
+  close(): Promise<void> {
+    return this.enqueue(() => this.db.closeAsync());
   }
 }

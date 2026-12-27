@@ -117,6 +117,7 @@ export async function bootstrapEncryptedDatabase(
         const probe = await openDatabaseAtPath(dbPath, {
           encryptionKeyHex: wrongKey,
           requireSqlCipher: true,
+          useNewConnection: true,
         });
         await probe.db.closeAsync().catch(() => undefined);
         wrongKeyRefused = false;

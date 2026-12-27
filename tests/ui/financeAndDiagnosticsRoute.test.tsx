@@ -1,14 +1,17 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Text } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 
 import { FixedClock } from '../../src/core/domain/clock';
+import { PersistenceError } from '../../src/core/domain/errors';
 import { SequentialIdGenerator } from '../../src/core/domain/ids';
 import { ensureDatabaseIdentity, runMigrations } from '../../src/data/db/migrator';
 import { MIGRATIONS } from '../../src/data/migrations';
 import { FinanceScreenRoute } from '../../src/features/finance/FinanceScreenRoute';
 import { DiagnosticsScreenRoute } from '../../src/features/settings/DiagnosticsScreenRoute';
+import { AppBootstrapProvider } from '../../src/features/shell/AppContext';
 import type { BootstrappedAppContext } from '../../src/platform/native/bootstrap';
 import { BetterSqlite3Driver } from '../../src/platform/testing/betterSqlite3Driver';
 import { LedgerService } from '../../src/services/ledgerService';
@@ -147,4 +150,89 @@ describe('Real-SQLite Screen Route tests (Lessons 17 & 41): FinanceScreenRoute &
     }
   });
 
+  it('AppBootstrapProvider invokes bootstrap exactly once on mount and stays stable without looping (B-005)', async () => {
+    const closeSpy = jest.fn(async () => undefined);
+    const bootstrapSpy = jest.fn(
+      async (): Promise<BootstrappedAppContext> => ({
+        kind: 'REAL',
+        dbPath,
+        resolvedFilePath: dbPath,
+        cipherVersion: '4.6.1 community',
+        driver: driver as unknown as BootstrappedAppContext['driver'],
+        ledger,
+        bookId,
+        verifyEncryptionAtRest: async () => ({
+          cipherVersion: '4.6.1 community',
+          headerIsCiphertext: true,
+          wrongKeyRefused: true,
+          wrongKeyErrorCode: 'SQLCIPHER_WRONG_KEY',
+          integrityOk: true,
+          foreignKeysOk: true,
+          resolvedFilePath: dbPath,
+        }),
+        close: closeSpy,
+      }),
+    );
+
+    let tree!: renderer.ReactTestRenderer;
+    try {
+      await act(async () => {
+        tree = renderer.create(
+          <AppBootstrapProvider bootstrap={bootstrapSpy} initialLocale="en">
+            <Text testID="boot-child-ok">READY</Text>
+          </AppBootstrapProvider>,
+        );
+      });
+
+      // Re-render with a fresh inline wrapper closure (simulating parent re-render)
+      await act(async () => {
+        tree.update(
+          <AppBootstrapProvider bootstrap={() => bootstrapSpy()} initialLocale="en">
+            <Text testID="boot-child-ok">READY</Text>
+          </AppBootstrapProvider>,
+        );
+      });
+
+      expect(bootstrapSpy).toHaveBeenCalledTimes(1);
+      expect(tree.root.findByProps({ testID: 'boot-child-ok' }).props.children).toBe('READY');
+    } finally {
+      if (tree) {
+        act(() => {
+          tree.unmount();
+        });
+      }
+    }
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('AppBootstrapProvider settles in fail-closed error state without looping on bootstrap failure (B-005)', async () => {
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const bootstrapSpy = jest.fn(async () => {
+      throw new PersistenceError('SQLCIPHER_WRONG_KEY', 'wrong key');
+    });
+
+    let tree!: renderer.ReactTestRenderer;
+    try {
+      await act(async () => {
+        tree = renderer.create(
+          <AppBootstrapProvider bootstrap={bootstrapSpy} initialLocale="en">
+            <></>
+          </AppBootstrapProvider>,
+        );
+      });
+
+      expect(bootstrapSpy).toHaveBeenCalledTimes(1);
+      expect(tree.root.findByProps({ testID: 'app-bootstrap-error' })).toBeDefined();
+      expect(tree.root.findByProps({ testID: 'bootstrap-error-code' }).props.children.join('')).toContain(
+        'SQLCIPHER_WRONG_KEY',
+      );
+    } finally {
+      errorSpy.mockRestore();
+      if (tree) {
+        act(() => {
+          tree.unmount();
+        });
+      }
+    }
+  });
 });

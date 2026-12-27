@@ -13,6 +13,12 @@ export interface OpenDatabaseOptions {
    */
   readonly encryptionKeyHex?: string;
   readonly requireSqlCipher?: boolean;
+  /**
+   * Defaults to `true` (B-004): always open an isolated native SQLite connection so
+   * `PRAGMA key`, wrong-key probes, and restore file-swaps never collide with
+   * `expo-sqlite`'s shared cached connection pool.
+   */
+  readonly useNewConnection?: boolean;
 }
 
 export interface OpenedNativeDatabase {
@@ -31,11 +37,12 @@ interface DatabaseListRow {
  * The single call site that opens an `expo-sqlite` database on device (enforced by static test).
  *
  * 1. Splits absolute paths into `{ directory, name }` so `expo-sqlite` never nests paths (B-131).
- * 2. Checks `PRAGMA cipher_version` BEFORE setting `PRAGMA key` (fail-closed if missing).
- * 3. Sets `PRAGMA key` and immediately forces page-1 decryption via `SELECT count(*) FROM sqlite_master`
+ * 2. Opens an isolated handle (`useNewConnection: true` by default, B-004).
+ * 3. Checks `PRAGMA cipher_version` BEFORE setting `PRAGMA key` (fail-closed if missing).
+ * 4. Sets `PRAGMA key` and immediately forces page-1 decryption via `SELECT count(*) FROM sqlite_master`
  *    so a wrong key or tampered database fails closed immediately (`SQLCIPHER_WRONG_KEY`).
- * 4. Enforces `PRAGMA foreign_keys = ON` and `PRAGMA journal_mode = WAL`.
- * 5. Verifies `PRAGMA database_list` filename matches requested `name`.
+ * 5. Enforces `PRAGMA foreign_keys = ON` and `PRAGMA journal_mode = WAL`.
+ * 6. Verifies `PRAGMA database_list` filename matches requested `name`.
  */
 export async function openDatabaseAtPath(
   path: string,
@@ -50,10 +57,13 @@ export async function openDatabaseAtPath(
   }
 
   const { directory, name } = splitDatabasePath(path);
+  const openOptions: SQLite.SQLiteOpenOptions = {
+    useNewConnection: options.useNewConnection ?? true,
+  };
   const db =
     directory === ''
-      ? await SQLite.openDatabaseAsync(name)
-      : await SQLite.openDatabaseAsync(name, undefined, directory);
+      ? await SQLite.openDatabaseAsync(name, openOptions)
+      : await SQLite.openDatabaseAsync(name, openOptions, directory);
 
   try {
     let cipherVersion: string | null = null;

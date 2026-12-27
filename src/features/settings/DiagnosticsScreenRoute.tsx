@@ -36,10 +36,8 @@ export function DiagnosticsScreenRoute({
     setBusy(true);
     setErrorText(null);
     try {
-      const [encReport, balCheck] = await Promise.all([
-        runtime.verifyEncryptionAtRest(),
-        runtime.ledger.verifyAllJournalsBalanced(),
-      ]);
+      const encReport = await runtime.verifyEncryptionAtRest();
+      const balCheck = await runtime.ledger.verifyAllJournalsBalanced();
       setReport(encReport);
       setLedgerBalanced(balCheck.ok);
     } catch (err) {

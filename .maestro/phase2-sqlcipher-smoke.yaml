@@ -8,6 +8,7 @@ appId: com.shiftwallet.app
 
 - launchApp:
     clearState: true
+    stopApp: true
 
 # Wait for encrypted DB bootstrap and tabs
 - extendedWaitUntil:
@@ -68,10 +69,16 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: finance-create-account-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
 - extendedWaitUntil:
     visible:
       id: finance-feedback-ok
     timeout: 15000
+- assertVisible: ".*1,000\\.00.*"
 
 - scrollUntilVisible:
     element:
@@ -89,10 +96,16 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: finance-post-expense-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
 - extendedWaitUntil:
     visible:
       id: finance-feedback-ok
     timeout: 15000
+- assertVisible: ".*880\\.00.*"
 
 # 3. Cold restart without clearing state -> verify persistence in encrypted SQLCipher DB
 - stopApp
