@@ -22,6 +22,13 @@ import { BudgetService } from '../../src/services/budgetService';
 import { ExportService } from '../../src/services/exportService';
 import { LedgerService } from '../../src/services/ledgerService';
 import { PeopleDebtService } from '../../src/services/peopleDebtService';
+import { ForecastService } from '../../src/services/phase4/forecastService';
+import { GameyaService } from '../../src/services/phase4/gameyaService';
+import { IntegratedReportsService } from '../../src/services/phase4/integratedReportsService';
+import { ObligationsAndGoalsService } from '../../src/services/phase4/obligationsAndGoalsService';
+import { honestDeniedNotificationPort, ReminderService } from '../../src/services/phase4/reminderService';
+import { ScheduleService } from '../../src/services/phase4/scheduleService';
+import { WorkExpenseService } from '../../src/services/phase4/workExpenseService';
 import { ReconciliationService } from '../../src/services/reconciliationService';
 import { RefundHoldService } from '../../src/services/refundHoldService';
 import { AppLockService } from '../../src/services/security/appLockService';
@@ -71,6 +78,32 @@ describe('All 5 tab routes and Android-36 safe ShiftWalletTabBar mount and navig
     );
     const workCore = new WorkCoreService(driver, clock, ids);
     const payroll = new PayrollService(driver, workCore, ledger, clock, ids);
+    const schedules = new ScheduleService(driver, ledger, clock, ids);
+    const gameya = new GameyaService(driver, ledger, clock, ids);
+    const obligationsGoals = new ObligationsAndGoalsService(driver, ledger, clock, ids);
+    const workExpenses = new WorkExpenseService(driver, workCore, payroll, clock, ids);
+    const reminders = new ReminderService(driver, honestDeniedNotificationPort, clock, ids);
+    const forecast = new ForecastService(
+      driver,
+      ledger,
+      payroll,
+      schedules,
+      gameya,
+      obligationsGoals,
+      clock,
+      ids,
+    );
+    const reports = new IntegratedReportsService(
+      driver,
+      ledger,
+      workCore,
+      payroll,
+      workExpenses,
+      schedules,
+      gameya,
+      obligationsGoals,
+      reminders,
+    );
     const book = await ledger.bootstrapBook();
     runtime = {
       kind: 'REAL',
@@ -78,6 +111,7 @@ describe('All 5 tab routes and Android-36 safe ShiftWalletTabBar mount and navig
       resolvedFilePath: dbPath,
       cipherVersion: '4.6.1 community',
       keyFingerprint: '0123456789abcdef',
+      showTestDiagnostics: true,
       driver: driver as unknown as BootstrappedAppContext['driver'],
       ledger,
       peopleDebt,
@@ -88,6 +122,13 @@ describe('All 5 tab routes and Android-36 safe ShiftWalletTabBar mount and navig
       appLock,
       workCore,
       payroll,
+      schedules,
+      gameya,
+      obligationsGoals,
+      workExpenses,
+      forecast,
+      reports,
+      reminders,
       bookId: book.id,
       verifyEncryptionAtRest: async () => ({
         cipherVersion: '4.6.1 community',
@@ -99,6 +140,12 @@ describe('All 5 tab routes and Android-36 safe ShiftWalletTabBar mount and navig
         integrityOk: true,
         foreignKeysOk: true,
         resolvedFilePath: dbPath,
+      }),
+      runSwapRollbackSelfTest: async () => ({
+        passed: true,
+        failureCode: 'RESTORE_SWAP_FAILED',
+        originalPreserved: true,
+        integrityOk: true,
       }),
       createEncryptedBackup: async () => {
         throw new Error('not used in shell test');

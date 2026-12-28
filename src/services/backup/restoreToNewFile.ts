@@ -84,6 +84,10 @@ const REQUIRED_APPEND_ONLY_TRIGGERS: readonly string[] = [
   'pay_receipts_no_delete',
   'pay_allocations_no_update',
   'pay_allocations_no_delete',
+  'circle_payouts_no_update',
+  'circle_payouts_no_delete',
+  'goal_contributions_no_update',
+  'goal_contributions_no_delete',
 ];
 
 const DERIVED_TABLES = new Set(['schema_migration', 'database_identity']);

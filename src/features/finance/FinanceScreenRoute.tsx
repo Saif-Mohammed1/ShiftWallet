@@ -8,27 +8,38 @@ import { formatMoneyDisplay } from '../../i18n/formatMoney';
 import type { BudgetService, BudgetStatus } from '../../services/budgetService';
 import type { AccountRecord, BookBalancesSummary, LedgerService } from '../../services/ledgerService';
 import type { PeopleDebtService, PersonRecord, PersonStatement } from '../../services/peopleDebtService';
+import type { GameyaService } from '../../services/phase4/gameyaService';
+import type { ObligationsAndGoalsService } from '../../services/phase4/obligationsAndGoalsService';
+import type { ScheduleService } from '../../services/phase4/scheduleService';
+import type { WorkExpenseService } from '../../services/phase4/workExpenseService';
 import type { ReconciliationService, ReconciliationSessionRecord } from '../../services/reconciliationService';
+import type { WorkCoreService } from '../../services/work/workCoreService';
 import { safeDiagnosticCode, toUserErrorSentence } from '../../ui/errors/errorSentence';
 import { useActionLock } from '../../ui/hooks/useActionLock';
 import { LIGHT_PALETTE, RADIUS, SPACING, TOUCH_TARGET_MIN_DP, TYPOGRAPHY } from '../../ui/theme/tokens';
+import { ObligationsSection } from './ObligationsSection';
 
 export interface FinanceScreenRouteProps {
   readonly ledger: LedgerService;
   readonly peopleDebt?: PeopleDebtService;
   readonly reconciliation?: ReconciliationService;
   readonly budgets?: BudgetService;
+  readonly schedules?: ScheduleService;
+  readonly gameya?: GameyaService;
+  readonly obligationsGoals?: ObligationsAndGoalsService;
+  readonly workExpenses?: WorkExpenseService;
+  readonly workCore?: WorkCoreService;
   readonly bookId: string;
   readonly locale?: AppLocale;
   readonly revision?: number;
   readonly onDataChanged?: () => void;
 }
 
-type FinanceSection = 'ledger' | 'people' | 'budgets';
+type FinanceSection = 'ledger' | 'people' | 'budgets' | 'obligations';
 
 /**
  * Real Finance screen wired directly to `LedgerService`, `PeopleDebtService`,
- * `ReconciliationService`, and `BudgetService` over SQLite (Lessons 17 & 41).
+ * `ReconciliationService`, `BudgetService`, and Phase 4 Obligations services over SQLite.
  *
  * Uses synchronous `useActionLock()` mutex so rapid double-taps can never post
  * duplicate transactions (Mandate #2).
@@ -38,6 +49,11 @@ export function FinanceScreenRoute({
   peopleDebt,
   reconciliation,
   budgets,
+  schedules,
+  gameya,
+  obligationsGoals,
+  workExpenses,
+  workCore,
   bookId,
   locale = 'ar',
   revision = 0,
@@ -450,6 +466,7 @@ export function FinanceScreenRoute({
               ['ledger', 'finance-section-ledger', locale === 'ar' ? 'الدفتر' : 'Ledger'],
               ['people', 'finance-section-people', locale === 'ar' ? 'السلف' : 'People'],
               ['budgets', 'finance-section-budgets', locale === 'ar' ? 'الميزانية' : 'Budgets'],
+              ['obligations', 'finance-section-obligations', locale === 'ar' ? 'الالتزامات' : 'Plans'],
             ] as const
           ).map(([key, tabTestId, label]) => (
             <Pressable
@@ -788,6 +805,28 @@ export function FinanceScreenRoute({
             </View>
           )}
         </>
+      )}
+
+      {section === 'obligations' && (
+        <ObligationsSection
+          bookId={bookId}
+          bookCurrency={summary?.bookCurrency ?? 'EGP'}
+          selectedAccountId={selectedAccountId}
+          accounts={accounts}
+          latestExpenseTransactionId={recentTxns.find((t) => t.kind === 'EXPENSE')?.id ?? null}
+          schedules={schedules}
+          gameya={gameya}
+          obligationsGoals={obligationsGoals}
+          workExpenses={workExpenses}
+          workCore={workCore}
+          locale={locale}
+          revision={revision}
+          onMutated={async () => {
+            await loadState();
+            onDataChanged?.();
+          }}
+          onFeedback={setFeedback}
+        />
       )}
     </ScrollView>
   );

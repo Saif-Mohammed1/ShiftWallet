@@ -5,25 +5,34 @@ import { arabicAlign } from '../../i18n/direction';
 import type { AppLocale } from '../../i18n/formatDate';
 import { formatMoneyDisplay } from '../../i18n/formatMoney';
 import type { BookBalancesSummary, LedgerService } from '../../services/ledgerService';
+import type {
+  IntegratedReport,
+  IntegratedReportsService,
+} from '../../services/phase4/integratedReportsService';
 import type { PayrollService } from '../../services/work/payrollService';
 import { LIGHT_PALETTE, RADIUS, SPACING, TYPOGRAPHY } from '../../ui/theme/tokens';
 
 export interface HomeScreenRouteProps {
   readonly ledger: LedgerService;
   readonly payroll?: PayrollService;
+  readonly reports?: IntegratedReportsService;
   readonly bookId: string;
   readonly locale?: AppLocale;
   readonly revision?: number;
 }
 
 /**
- * Live Home Overview screen derived strictly from `journal_postings` (Master Spec §2.1 & §7).
- * Separates Available Liquid, Allocated Savings, Receivables, Liabilities, and Net Worth
- * without ever double-counting funds or mixing expected/earned salary into cash liquidity.
+ * Unified Phase 4 Home Dashboard (Master Spec §2.1, §7 & Phase 4 Focus #1).
+ *
+ * Strictly derived from `journal_postings` & live work/obligation tables:
+ * - Available Liquid NEVER includes Expected or Earned unreceived salary.
+ * - Gameya, savings goals (`ALLOCATED_SAVINGS`), receivables, and liabilities are shown
+ *   distinctly without inflating free cash or consumer income/expense.
  */
 export function HomeScreenRoute({
   ledger,
   payroll,
+  reports,
   bookId,
   locale = 'ar',
   revision = 0,
@@ -36,6 +45,7 @@ export function HomeScreenRoute({
     readonly receivedMinor: number;
     readonly outstandingMinor: number;
   } | null>(null);
+  const [integrated, setIntegrated] = useState<IntegratedReport | null>(null);
   const align = locale === 'ar' ? arabicAlign(true) : 'left';
 
   const load = useCallback(async () => {
@@ -49,7 +59,11 @@ export function HomeScreenRoute({
       const kpi = await payroll.getWorkKpiOverview(bookId, '2026-01-01', '2026-12-31');
       setWorkKpi(kpi);
     }
-  }, [bookId, ledger, payroll]);
+    if (reports) {
+      const rep = await reports.getIntegratedReport(bookId, '2026-01-01', '2026-12-31');
+      setIntegrated(rep);
+    }
+  }, [bookId, ledger, payroll, reports]);
 
   useEffect(() => {
     void load();
@@ -83,7 +97,7 @@ export function HomeScreenRoute({
       <View style={styles.grid}>
         <View style={styles.metricCard}>
           <Text style={[styles.metricLabel, { textAlign: align }]}>
-            {locale === 'ar' ? 'لك عند الناس' : 'Receivables'}
+            {locale === 'ar' ? 'لك عند الناس والجمعيات' : 'Receivables'}
           </Text>
           <Text testID="home-receivables" style={[styles.metricValue, { textAlign: align }]}>
             {fmt(summary?.receivablesMinor)}
@@ -91,7 +105,7 @@ export function HomeScreenRoute({
         </View>
         <View style={styles.metricCard}>
           <Text style={[styles.metricLabel, { textAlign: align }]}>
-            {locale === 'ar' ? 'عليك للناس' : 'Liabilities'}
+            {locale === 'ar' ? 'الالتزامات والديون' : 'Liabilities'}
           </Text>
           <Text testID="home-liabilities" style={[styles.metricValue, { textAlign: align }]}>
             {fmt(summary?.liabilitiesMinor)}
@@ -113,6 +127,39 @@ export function HomeScreenRoute({
             {locale === 'ar'
               ? `المستلم فعليًا: ${fmt(workKpi.receivedMinor)} | المتبقي: ${fmt(workKpi.outstandingMinor)}`
               : `Received: ${fmt(workKpi.receivedMinor)} | Outstanding: ${fmt(workKpi.outstandingMinor)}`}
+          </Text>
+          {integrated !== null && (
+            <Text testID="home-work-profitability" style={[styles.detail, { textAlign: align }]}>
+              {locale === 'ar'
+                ? `صافي ربح العمل بعد المصاريف: ${fmt(integrated.workTotals.trueNetWorkProfitMinor)} | صافي الساعة: ${
+                    integrated.workTotals.overallEffectiveNetHourlyMinor !== null
+                      ? fmt(integrated.workTotals.overallEffectiveNetHourlyMinor)
+                      : 'N/A'
+                  }`
+                : `True Net Work Profit: ${fmt(integrated.workTotals.trueNetWorkProfitMinor)} | Net/hr: ${
+                    integrated.workTotals.overallEffectiveNetHourlyMinor !== null
+                      ? fmt(integrated.workTotals.overallEffectiveNetHourlyMinor)
+                      : 'N/A'
+                  }`}
+            </Text>
+          )}
+        </View>
+      )}
+
+      {integrated !== null && (
+        <View testID="home-upcoming-obligations" style={styles.card}>
+          <Text style={[styles.cardTitle, { textAlign: align }]}>
+            {locale === 'ar' ? 'الفواتير والجمعيات والالتزامات' : 'Bills, Gameya & Obligations'}
+          </Text>
+          <Text style={[styles.detail, { textAlign: align }]}>
+            {locale === 'ar'
+              ? `فواتير مجدولة: ${integrated.upcoming.plannedBillsCount} (${fmt(integrated.upcoming.plannedBillsTotalMinor)}) | تذكيرات: ${integrated.upcoming.activeRemindersCount}`
+              : `Planned bills: ${integrated.upcoming.plannedBillsCount} (${fmt(integrated.upcoming.plannedBillsTotalMinor)}) | Reminders: ${integrated.upcoming.activeRemindersCount}`}
+          </Text>
+          <Text style={[styles.detail, { textAlign: align }]}>
+            {locale === 'ar'
+              ? `جمعيات نشطة: ${integrated.upcoming.activeGameyaCount} | أقساط: ${integrated.upcoming.activeInstallmentsCount} | أهداف ادخار: ${integrated.upcoming.activeGoalsCount}`
+              : `Active Gameya: ${integrated.upcoming.activeGameyaCount} | Installments: ${integrated.upcoming.activeInstallmentsCount} | Goals: ${integrated.upcoming.activeGoalsCount}`}
           </Text>
         </View>
       )}

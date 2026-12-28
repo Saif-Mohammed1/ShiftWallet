@@ -1,15 +1,17 @@
 import React from 'react';
 
-import { PhaseStatusScreen } from '../../src/features/shell/PhaseStatusScreen';
-import { STRINGS } from '../../src/i18n/strings';
+import { ReportsScreenRoute } from '../../src/features/reports/ReportsScreenRoute';
+import { useAppRuntime } from '../../src/features/shell/AppContext';
 
 export default function ReportsTab(): React.JSX.Element {
+  const { context, locale, revision } = useAppRuntime();
   return (
-    <PhaseStatusScreen
-      screenId="reports"
-      title={STRINGS.ar.tabs.reports}
-      description={STRINGS.ar.modulePlannedNotice}
-      accent="finance"
+    <ReportsScreenRoute
+      reports={context.reports}
+      forecast={context.forecast}
+      bookId={context.bookId}
+      locale={locale}
+      revision={revision}
     />
   );
 }

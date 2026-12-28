@@ -117,7 +117,9 @@ jobs:
         id: inputs
         shell: bash
         run: |
-          echo "hash=${TARGET_ABI}-${{ hashFiles('src/**', 'app/**', 'app.json', 'app.config.js', 'app.config.ts', 'package.json', 'package-lock.json', 'babel.config.js', 'tsconfig.json', 'metro.config.js', 'react-native.config.js', '.npmrc', 'assets/**', 'plugins/**', 'patches/**') }}" >> "$GITHUB_OUTPUT"
+          diag_flag="0"
+          if [ "${TARGET_ABI}" = "x86_64" ]; then diag_flag="1"; fi
+          echo "hash=${TARGET_ABI}-diag${diag_flag}-${{ hashFiles('src/**', 'app/**', 'app.json', 'app.config.js', 'app.config.ts', 'package.json', 'package-lock.json', 'babel.config.js', 'tsconfig.json', 'metro.config.js', 'react-native.config.js', '.npmrc', 'assets/**', 'plugins/**', 'patches/**') }}" >> "$GITHUB_OUTPUT"
 
       - name: Cache Gradle user home
         id: gradle-cache
@@ -213,9 +215,12 @@ jobs:
       - name: Build Release APK (TARGET_ABI with R8 and SQLCipher)
         if: steps.pointer.outputs.reuse != 'yes' || steps.apk-download.outputs.ok != 'yes'
         timeout-minutes: 25
+        env:
+          EXPO_PUBLIC_ENABLE_TEST_DIAGNOSTICS: ${{ env.TARGET_ABI == 'x86_64' && '1' || '0' }}
         shell: bash
         run: |
           set -euo pipefail
+          echo "test_diagnostics_enabled=${EXPO_PUBLIC_ENABLE_TEST_DIAGNOSTICS}" | tee artifacts/build-diagnostics-flag.txt
           build_started=$(date +%s)
           cd android && ./gradlew assembleRelease --build-cache --parallel \
             -PreactNativeArchitectures="${TARGET_ABI}" -g "$GRADLE_USER_HOME" --stacktrace 2>&1 \
@@ -488,6 +493,15 @@ jobs:
             run_isolated ".maestro/phase2-backup-restore.yaml"
 
             # Flow 3B (Mandate #5): TRUE fresh-install restore using Install A's `.swbak` after `pm clear`!
+            fresh_rc=0
+            ARTIFACTS_DIR="artifacts/flows/phase2-fresh-install-restore" APP_ID="$APP_ID" \
+              bash .ci/run-fresh-install-restore.sh || fresh_rc=$?
+            echo "phase2-fresh-install-restore rc=$fresh_rc" | tee -a artifacts/suite-summary.txt
+            if [ "$fresh_rc" -ne 0 ]; then
+              flow_rc=1
+            fi
+          elif [ "$target_flow" = "phase4" ]; then
+            run_isolated ".maestro/phase4-integrated.yaml"
             fresh_rc=0
             ARTIFACTS_DIR="artifacts/flows/phase2-fresh-install-restore" APP_ID="$APP_ID" \
               bash .ci/run-fresh-install-restore.sh || fresh_rc=$?

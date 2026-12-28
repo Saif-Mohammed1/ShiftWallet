@@ -11,6 +11,11 @@ export default function FinanceTab(): React.JSX.Element {
       peopleDebt={context.peopleDebt}
       reconciliation={context.reconciliation}
       budgets={context.budgets}
+      schedules={context.schedules}
+      gameya={context.gameya}
+      obligationsGoals={context.obligationsGoals}
+      workExpenses={context.workExpenses}
+      workCore={context.workCore}
       bookId={context.bookId}
       locale={locale}
       revision={revision}

@@ -25,6 +25,7 @@ import type {
   PayReceiptKind,
   PayrollService,
 } from '../../services/work/payrollService';
+import type { ReminderRecord, ReminderService } from '../../services/phase4/reminderService';
 import type {
   CalendarDayCell,
   JobRecord,
@@ -40,6 +41,7 @@ export interface WorkScreenRouteProps {
   readonly workCore: WorkCoreService;
   readonly payroll: PayrollService;
   readonly ledger: LedgerService;
+  readonly reminders?: ReminderService;
   readonly bookId: string;
   readonly locale?: AppLocale;
   readonly revision?: number;
@@ -51,17 +53,18 @@ type WorkSection = 'calendar' | 'jobs' | 'payroll';
 const COLOR_SWATCHES = ['#6D28D9', '#0F766E', '#B45309', '#BE123C', '#1D4ED8'] as const;
 
 /**
- * Phase 3 Work Core Screen:
+ * Phase 3+4 Work Core Screen:
  * - Strict KPI separation: Expected vs Earned/Finalized vs Received Cash vs Outstanding
  * - Interactive Month Shift Calendar with color + abbreviation badges & quick overnight shift entry
  * - Multi-job & employer management, effective-dated rate versions, shift templates & repeating rotations
- * - Leave / absence balances
+ * - Leave / absence balances & honest shift reminders (W09 / T40)
  * - Payroll period breakdown, adjustments, immutable finalization, and idempotent cash-basis pay receipts
  */
 export function WorkScreenRoute({
   workCore,
   payroll,
   ledger,
+  reminders,
   bookId,
   locale = 'ar',
   revision = 0,
@@ -74,6 +77,7 @@ export function WorkScreenRoute({
   const [feedback, setFeedback] = useState<{ readonly ok: boolean; readonly text: string } | null>(
     null,
   );
+  const [reminderList, setReminderList] = useState<readonly ReminderRecord[]>([]);
 
   // Calendar month state (defaults to 2026-12 so deterministic & current)
   const [calYear, setCalYear] = useState(2026);
@@ -189,7 +193,10 @@ export function WorkScreenRoute({
       setSelectedPeriodId(null);
       setPeriodSummary(null);
     }
-  }, [bookId, calMonth, calYear, ledger, payroll, selectedAccountId, selectedJobId, selectedPeriodId, workCore]);
+    if (reminders) {
+      setReminderList(await reminders.listReminders(bookId, true));
+    }
+  }, [bookId, calMonth, calYear, ledger, payroll, reminders, selectedAccountId, selectedJobId, selectedPeriodId, workCore]);
 
   useEffect(() => {
     void loadAll();
@@ -202,6 +209,35 @@ export function WorkScreenRoute({
 
   const notifyOk = (text: string) => setFeedback({ ok: true, text });
   const notifyErr = (err: unknown) => setFeedback({ ok: false, text: toUserErrorSentence(err, locale) });
+
+  const handleAddShiftReminder = () =>
+    runExclusive(async () => {
+      if (!reminders) return;
+      try {
+        const rec = await reminders.scheduleReminder({
+          bookId,
+          targetType: 'SHIFT',
+          targetId: selectedJobId,
+          titleEn: `Shift reminder (${selectedDate})`,
+          titleAr: `تذكير وردية (${selectedDate})`,
+          remindAtUtc: `${selectedDate}T08:00:00.000Z`,
+          localDate: selectedDate,
+        });
+        await loadAll();
+        onDataChanged?.();
+        notifyOk(
+          rec.status === 'SCHEDULED'
+            ? locale === 'ar'
+              ? 'تم جدولة التذكير بنجاح.'
+              : 'Reminder scheduled.'
+            : locale === 'ar'
+              ? 'تم حفظ التذكير محليًا — إذن الإشعارات غير مفعّل (PERMISSION_DENIED).'
+              : 'Saved locally — notification permission denied (PERMISSION_DENIED).',
+        );
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
 
   const handleCreateJob = () =>
     runExclusive(async () => {
@@ -761,6 +797,35 @@ export function WorkScreenRoute({
                       </Text>
                     </Pressable>
                   </View>
+                ))}
+              </View>
+            )}
+
+            {reminders !== undefined && (
+              <View style={styles.listGap}>
+                <Text style={[styles.subHeading, { textAlign: align }]}>
+                  {locale === 'ar'
+                    ? `تذكيرات الورديات (${reminderList.length})`
+                    : `Shift Reminders (${reminderList.length})`}
+                </Text>
+                <View testID="work-add-reminder-btn">
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={() => void handleAddShiftReminder()}
+                    style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+                  >
+                    <Text style={styles.secondaryBtnText}>
+                      {locale === 'ar'
+                        ? `إضافة تذكير ليوم ${selectedDate}`
+                        : `Add Reminder for ${selectedDate}`}
+                    </Text>
+                  </Pressable>
+                </View>
+                {reminderList.slice(0, 3).map((r) => (
+                  <Text key={r.id} testID="work-reminder-item" style={styles.detail}>
+                    {`${r.titleAr} — ${r.status}`}
+                  </Text>
                 ))}
               </View>
             )}

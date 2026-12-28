@@ -1,0 +1,516 @@
+appId: com.shiftwallet.app
+---
+# Grouped Phase 4 Integrated Product Android 36 + SQLCipher E2E Flow:
+# Proves:
+# 1. Recurring bill create + materialize + pay once + cold-restart deduplication (T17, T18)
+# 2. Egyptian Gameya 50K (10x5K): 3 turns paid -> payout -> Receivable=0, Liability=35,000 (T11)
+# 3. Work job + overnight shift + finalized payroll + partial receipt + honest reminder (T32, T33, T40)
+# 4. Unified Home + Live Reports (Overview, Work Profit, Non-Posting Forecast Scenario T38)
+# 5. On-device SQLCipher security check + test-only Key FP + ON-DEVICE MID-SWAP ROLLBACK SELF-TEST
+# 6. Full Integrated DB encrypted .swbak backup -> decoy mutation -> atomic restore -> cold restart!
+
+- launchApp:
+    clearState: true
+    stopApp: true
+- tapOn:
+    text: "Close app"
+    optional: true
+
+# 1. Finance: Create Cash account with 20,000 opening balance
+- extendedWaitUntil:
+    visible:
+      id: tab-finance
+    timeout: 30000
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: screen-finance
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: finance-account-name-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-account-name-input
+- inputText: "Cash"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-opening-balance-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-opening-balance-input
+- inputText: "20000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-create-account-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-create-account-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*20,000\\.00.*"
+
+# 2. Obligations sub-tab: Recurring Bill (Rent 1,000) + Gameya 50K (10x5K)
+- tapOn:
+    id: finance-section-obligations
+- scrollUntilVisible:
+    element:
+      id: bill-name-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: bill-name-input
+- inputText: "Rent"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: bill-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: bill-amount-input
+- inputText: "1000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: bill-create-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: bill-create-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: bill-generate-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: bill-generate-btn
+- scrollUntilVisible:
+    element:
+      id: bill-post-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: bill-post-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*19,000\\.00.*"
+
+# Egyptian Gameya T11: 50,000 (10x5,000), pay 3 turns (15,000), record payout (50,000) -> Cash=54,000, Rec=0, Liab=35,000!
+- scrollUntilVisible:
+    element:
+      id: gameya-name-input
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: gameya-name-input
+- inputText: "Family"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: gameya-installment-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: gameya-installment-input
+- inputText: "5000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: gameya-create-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: gameya-create-btn
+- scrollUntilVisible:
+    element:
+      id: gameya-pay-turn-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: gameya-pay-turn-btn
+- extendedWaitUntil:
+    visible: ".*5,000\\.00.*"
+    timeout: 15000
+- tapOn:
+    id: gameya-pay-turn-btn
+- extendedWaitUntil:
+    visible: ".*10,000\\.00.*"
+    timeout: 15000
+- tapOn:
+    id: gameya-pay-turn-btn
+- extendedWaitUntil:
+    visible: ".*15,000\\.00.*"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: gameya-payout-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: gameya-payout-btn
+- extendedWaitUntil:
+    visible: ".*35,000\\.00.*"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 15000
+- assertVisible: ".*54,000\\.00.*"
+
+# Cold restart dedup test (T17): Re-running materialize after cold restart MUST NOT duplicate Rent bill!
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: tab-finance
+    timeout: 30000
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: finance-section-obligations
+    timeout: 15000
+- tapOn:
+    id: finance-section-obligations
+- scrollUntilVisible:
+    element:
+      id: bill-generate-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: bill-generate-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*54,000\\.00.*"
+
+# 3. Work: Create Monthly 6,000 job, complete overnight shift, add honest reminder, finalize & receive 1,000 advance -> Cash=55,000
+- tapOn:
+    id: tab-work
+- extendedWaitUntil:
+    visible:
+      id: screen-work
+    timeout: 15000
+- tapOn:
+    id: work-section-jobs
+- scrollUntilVisible:
+    element:
+      id: work-job-title-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-job-title-input
+- inputText: "Ops"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-wage-monthly
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-wage-monthly
+- scrollUntilVisible:
+    element:
+      id: work-job-rate-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-job-rate-input
+- inputText: "6000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-create-job-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-create-job-btn
+- scrollUntilVisible:
+    element:
+      id: work-section-calendar
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: work-section-calendar
+- scrollUntilVisible:
+    element:
+      id: work-add-shift-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-add-shift-btn
+- scrollUntilVisible:
+    element:
+      id: work-complete-shift-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: work-complete-shift-btn
+- extendedWaitUntil:
+    visible: ".*COMPLETED.*900m.*"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: work-add-reminder-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: work-add-reminder-btn
+- extendedWaitUntil:
+    visible: ".*PERMISSION_DENIED.*"
+    timeout: 15000
+
+- scrollUntilVisible:
+    element:
+      id: work-section-payroll
+    direction: UP
+    timeout: 15000
+- tapOn:
+    id: work-section-payroll
+- scrollUntilVisible:
+    element:
+      id: work-create-period-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-create-period-btn
+- scrollUntilVisible:
+    element:
+      id: work-finalize-period-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: work-finalize-period-btn
+- scrollUntilVisible:
+    element:
+      id: work-receipt-advance
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-advance
+- scrollUntilVisible:
+    element:
+      id: work-receipt-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-amount-input
+- inputText: "1000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-receipt-key-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-key-input
+- inputText: "p4-adv-1"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-record-receipt-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-record-receipt-btn
+- scrollUntilVisible:
+    element:
+      id: work-kpi-received
+    direction: UP
+    timeout: 15000
+- assertVisible: ".*1,000\\.00.*"
+
+# 4. Unified Home: verify 55,000.00 (unreceived 5,000 NOT counted in liquid!) + Upcoming & Work Profit cards
+- tapOn:
+    id: tab-home
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 15000
+- assertVisible: ".*55,000\\.00.*"
+- scrollUntilVisible:
+    element:
+      id: home-upcoming-obligations
+    direction: DOWN
+    timeout: 10000
+- assertVisible:
+    id: home-work-profitability
+
+# 5. Live Reports: Overview + Work Profit + Non-Posting Forecast Scenario (T38)
+- tapOn:
+    id: tab-reports
+- extendedWaitUntil:
+    visible:
+      id: screen-reports
+    timeout: 15000
+- assertVisible:
+    id: reports-savings-rate
+- tapOn:
+    id: reports-section-work
+- extendedWaitUntil:
+    visible:
+      id: reports-work-profit-panel
+    timeout: 15000
+- tapOn:
+    id: reports-section-forecast
+- extendedWaitUntil:
+    visible:
+      id: reports-forecast-panel
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: forecast-scenario-name-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: forecast-scenario-name-input
+- inputText: "Laptop"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: forecast-scenario-create-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: forecast-scenario-create-btn
+- extendedWaitUntil:
+    visible:
+      id: reports-feedback-ok
+    timeout: 10000
+
+# 6. Settings: SQLCipher security check + ON-DEVICE MID-SWAP ROLLBACK SELF-TEST + Full Integrated Backup/Restore!
+- tapOn:
+    id: tab-settings
+- extendedWaitUntil:
+    visible:
+      id: screen-settings
+    timeout: 15000
+- tapOn:
+    id: diag-run-security-check
+- extendedWaitUntil:
+    visible:
+      id: diag-verdict-pass
+    timeout: 15000
+- assertVisible:
+    id: diag-header-encrypted
+- assertVisible:
+    id: diag-key-fingerprint
+- assertVisible:
+    id: diag-wrong-key-pass
+- assertVisible:
+    id: diag-isolation-pass
+- assertVisible:
+    id: diag-ledger-balanced-pass
+
+- scrollUntilVisible:
+    element:
+      id: diag-run-swap-selftest-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: diag-run-swap-selftest-btn
+- extendedWaitUntil:
+    visible:
+      id: diag-swap-selftest-pass
+    timeout: 20000
+
+# Create encrypted .swbak of FULL integrated DB (Finance + Work + Payroll + Gameya + Bills + Forecast + Reminders)
+- scrollUntilVisible:
+    element:
+      id: backup-password-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: backup-password-input
+- inputText: "Phase4Pass2026!"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: backup-create-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: backup-create-btn
+- extendedWaitUntil:
+    visible:
+      id: backup-create-status-ok
+    timeout: 25000
+
+# Mutate with decoy 500 expense in Finance -> Liquid drops to 54,500.00
+- tapOn:
+    id: tab-finance
+- tapOn:
+    id: finance-section-ledger
+- scrollUntilVisible:
+    element:
+      id: finance-expense-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-expense-amount-input
+- inputText: "500"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-post-expense-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-post-expense-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*54,500\\.00.*"
+
+# Atomic Restore integrated .swbak -> Cold restart -> Verify 55,000.00 & integrated DB survived!
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: backup-restore-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: backup-restore-btn
+- extendedWaitUntil:
+    visible:
+      id: backup-restore-status-ok
+    timeout: 25000
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 30000
+- assertVisible: ".*55,000\\.00.*"
+- scrollUntilVisible:
+    element:
+      id: home-upcoming-obligations
+    direction: DOWN
+    timeout: 10000
+- assertVisible:
+    id: home-work-profitability

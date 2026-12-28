@@ -14,12 +14,24 @@ import {
 } from '../../services/backup/backupPackage';
 import {
   restoreSnapshotToNewDatabase,
+  RestoreToNewFileError,
+  type RestoreFileGateway,
   type RestoreResult,
 } from '../../services/backup/restoreToNewFile';
 import { BudgetService } from '../../services/budgetService';
 import { ExportService } from '../../services/exportService';
 import { LedgerService } from '../../services/ledgerService';
 import { PeopleDebtService } from '../../services/peopleDebtService';
+import { ForecastService } from '../../services/phase4/forecastService';
+import { GameyaService } from '../../services/phase4/gameyaService';
+import { IntegratedReportsService } from '../../services/phase4/integratedReportsService';
+import { ObligationsAndGoalsService } from '../../services/phase4/obligationsAndGoalsService';
+import {
+  honestDeniedNotificationPort,
+  ReminderService,
+} from '../../services/phase4/reminderService';
+import { ScheduleService } from '../../services/phase4/scheduleService';
+import { WorkExpenseService } from '../../services/phase4/workExpenseService';
 import { ReconciliationService } from '../../services/reconciliationService';
 import { RefundHoldService } from '../../services/refundHoldService';
 import { AppLockService } from '../../services/security/appLockService';
@@ -48,6 +60,7 @@ import { nativeKeyStore, nativeRandomBytes } from './secureStoreKeyStore';
 
 export interface EncryptionVerificationReport {
   readonly cipherVersion: string;
+  /** Only populated/shown in test/diagnostic builds; never exposed in personal release builds. */
   readonly keyFingerprint: string;
   readonly headerIsCiphertext: boolean;
   readonly wrongKeyRefused: boolean;
@@ -58,12 +71,30 @@ export interface EncryptionVerificationReport {
   readonly resolvedFilePath: string | null;
 }
 
+export interface SwapRollbackSelfTestReport {
+  readonly passed: boolean;
+  readonly failureCode: string | null;
+  readonly originalPreserved: boolean;
+  readonly integrityOk: boolean;
+}
+
+/**
+ * Diagnostic key fingerprints and destructive-fault self-tests are gated STRICTLY
+ * to development or explicit E2E test builds (`EXPO_PUBLIC_ENABLE_TEST_DIAGNOSTICS=1`),
+ * keeping personal/production ARM64 builds clean of internal diagnostic identifiers.
+ */
+export function isTestDiagnosticsEnabled(): boolean {
+  const devFlag = typeof __DEV__ !== 'undefined' && __DEV__;
+  return devFlag || process.env.EXPO_PUBLIC_ENABLE_TEST_DIAGNOSTICS === '1';
+}
+
 export interface BootstrappedAppContext {
   readonly kind: DatabaseKind;
   readonly dbPath: string;
   readonly resolvedFilePath: string | null;
   readonly cipherVersion: string;
   readonly keyFingerprint: string;
+  readonly showTestDiagnostics: boolean;
   readonly driver: ExpoSqliteDriver;
   readonly ledger: LedgerService;
   readonly peopleDebt: PeopleDebtService;
@@ -74,8 +105,16 @@ export interface BootstrappedAppContext {
   readonly appLock: AppLockService;
   readonly workCore: WorkCoreService;
   readonly payroll: PayrollService;
+  readonly schedules: ScheduleService;
+  readonly gameya: GameyaService;
+  readonly obligationsGoals: ObligationsAndGoalsService;
+  readonly workExpenses: WorkExpenseService;
+  readonly forecast: ForecastService;
+  readonly reports: IntegratedReportsService;
+  readonly reminders: ReminderService;
   readonly bookId: string;
   readonly verifyEncryptionAtRest: () => Promise<EncryptionVerificationReport>;
+  readonly runSwapRollbackSelfTest: () => Promise<SwapRollbackSelfTestReport>;
   readonly createEncryptedBackup: (
     password: string,
     label?: string,
@@ -100,9 +139,9 @@ async function readFirst16Bytes(path: string): Promise<Uint8Array> {
  * 1. Resolves canonical path under `SQLite.defaultDatabaseDirectory`.
  * 2. Obtains/provisions 256-bit master key from Android Keystore (fail-closed if DB exists without key).
  * 3. Opens SQLite via `openDatabaseAtPath(..., { requireSqlCipher: true, useNewConnection: true })`.
- * 4. Applies migrations (v1 + v2 + v3), enforces immutable `database_identity`, verifies `integrity_check` & `foreign_key_check`.
+ * 4. Applies migrations (v1 + v2 + v3 + v4), enforces immutable `database_identity`, verifies `integrity_check` & `foreign_key_check`.
  * 5. Ensures default personal book exists (ZERO financial transactions seeded).
- * 6. Wires all Phase 2 & Phase 3 services (Ledger, People/IOUs, Refunds/Holds, Reconciliation, Budgets, Export, App Lock, Work Core, Payroll, Encrypted Backup & Atomic Restore).
+ * 6. Wires all Phase 2, Phase 3, and Phase 4 services.
  */
 export async function bootstrapEncryptedDatabase(
   kind: DatabaseKind = 'REAL',
@@ -114,6 +153,7 @@ export async function bootstrapEncryptedDatabase(
   const keyManager = new EncryptionKeyManager(nativeKeyStore, nativeRandomBytes);
   const encryptionKeyHex = await keyManager.getOrCreateDatabaseKeyHex({ databaseAlreadyExists });
   const keyFingerprint = computeKeyFingerprint(encryptionKeyHex);
+  const showTestDiagnostics = isTestDiagnosticsEnabled();
 
   const opened = await openDatabaseAtPath(dbPath, {
     encryptionKeyHex,
@@ -159,6 +199,34 @@ export async function bootstrapEncryptedDatabase(
     const appLock = new AppLockService(nativeKeyStore, nativeRandomBytes, nativeBiometricPort);
     const workCore = new WorkCoreService(driver, clock, ids);
     const payroll = new PayrollService(driver, workCore, ledger, clock, ids);
+
+    // Phase 4 Integrated Product Services
+    const schedules = new ScheduleService(driver, ledger, clock, ids);
+    const gameya = new GameyaService(driver, ledger, clock, ids);
+    const obligationsGoals = new ObligationsAndGoalsService(driver, ledger, clock, ids);
+    const workExpenses = new WorkExpenseService(driver, workCore, payroll, clock, ids);
+    const reminders = new ReminderService(driver, honestDeniedNotificationPort, clock, ids);
+    const forecast = new ForecastService(
+      driver,
+      ledger,
+      payroll,
+      schedules,
+      gameya,
+      obligationsGoals,
+      clock,
+      ids,
+    );
+    const reports = new IntegratedReportsService(
+      driver,
+      ledger,
+      workCore,
+      payroll,
+      workExpenses,
+      schedules,
+      gameya,
+      obligationsGoals,
+      reminders,
+    );
 
     const book = await ledger.bootstrapBook();
     await driver.execute('PRAGMA wal_checkpoint(TRUNCATE);');
@@ -213,6 +281,128 @@ export async function bootstrapEncryptedDatabase(
         foreignKeysOk: fk.length === 0,
         resolvedFilePath: opened.resolvedFilePath,
       };
+    };
+
+    /**
+     * On-device Android SQLCipher mid-swap rollback self-test (Phase 4 Constraint #7).
+     * Operates strictly on an isolated scratch SQLCipher DB (`swap_selftest.db`) and NEVER
+     * touches the active `shiftwallet_real.db`.
+     */
+    const runSwapRollbackSelfTest = async (): Promise<SwapRollbackSelfTestReport> => {
+      const scratchActive = `${sqliteDirectory()}/swap_selftest.db`;
+      const scratchNew = `${scratchActive}.restore-new`;
+      const scratchPrev = `${scratchActive}.previous`;
+      const scratchFailed = `${scratchPrev}.swap-failed`;
+
+      const cleanupScratch = async () => {
+        for (const p of [scratchActive, scratchNew, scratchPrev, scratchFailed]) {
+          await deviceRestoreFileGateway.removeIfExists(p).catch(() => undefined);
+        }
+      };
+
+      await cleanupScratch();
+      const sentinelName = 'OriginalBeforeFailedSwap';
+      let failureCode: string | null = null;
+      let originalPreserved = false;
+      let integrityOk = false;
+
+      try {
+        // 1. Create an encrypted scratch DB with a sentinel account
+        const initHandle = await openDatabaseAtPath(scratchActive, {
+          encryptionKeyHex,
+          requireSqlCipher: true,
+          useNewConnection: true,
+        });
+        const initDriver = new ExpoSqliteDriver(initHandle.db);
+        const initLedger = new LedgerService(initDriver, clock, new UuidGenerator());
+        await runMigrations(initDriver, MIGRATIONS, () => clock.nowIso());
+        await ensureDatabaseIdentity(initDriver, kind, () => clock.nowIso(), 'swap-selftest');
+        const scratchBook = await initLedger.bootstrapBook();
+        await initLedger.createAccount({
+          bookId: scratchBook.id,
+          accountClass: 'ASSET',
+          subType: 'CASH',
+          liquidityClass: 'LIQUID',
+          currencyCode: 'EGP',
+          nameEn: sentinelName,
+          nameAr: sentinelName,
+        });
+        const snapshot = await createDatabaseSnapshot(initDriver, clock.nowIso());
+        await initDriver.execute('PRAGMA wal_checkpoint(TRUNCATE);').catch(() => undefined);
+        await initDriver.close();
+
+        // 2. Inject a real mid-swap failure AFTER copying active -> .previous and deleting active!
+        let swapCalls = 0;
+        const faultInjectingGateway: RestoreFileGateway = {
+          removeIfExists: (p) => deviceRestoreFileGateway.removeIfExists(p),
+          exists: (p) => deviceRestoreFileGateway.exists(p),
+          async swap(activePath: string, newPath: string, previousPath: string): Promise<void> {
+            swapCalls += 1;
+            if (swapCalls === 1) {
+              const activeFile = new File(fileUriOf(activePath));
+              const prevFile = new File(fileUriOf(previousPath));
+              if (prevFile.exists) prevFile.delete();
+              await activeFile.copy(prevFile);
+              activeFile.delete();
+              throw new Error('INJECTED_MID_SWAP_FAILURE');
+            }
+            // Recovery call uses real on-device swap!
+            await deviceRestoreFileGateway.swap(activePath, newPath, previousPath);
+          },
+        };
+
+        try {
+          await restoreSnapshotToNewDatabase(snapshot, scratchActive, scratchNew, scratchPrev, {
+            files: faultInjectingGateway,
+            expectedVersion: LATEST_SCHEMA_VERSION,
+            now: () => clock.nowIso(),
+            readTargetKind: async () => kind,
+            openDatabaseAt: async (targetPath: string) => {
+              const h = await openDatabaseAtPath(targetPath, {
+                encryptionKeyHex,
+                requireSqlCipher: true,
+                useNewConnection: true,
+              });
+              return new ExpoSqliteDriver(h.db);
+            },
+          });
+        } catch (err) {
+          if (err instanceof RestoreToNewFileError) {
+            failureCode = err.code;
+          } else {
+            failureCode = 'UNEXPECTED_ERROR';
+          }
+        }
+
+        // 3. Re-open scratchActive with SQLCipher and verify sentinel survived intact!
+        const verifyHandle = await openDatabaseAtPath(scratchActive, {
+          encryptionKeyHex,
+          requireSqlCipher: true,
+          useNewConnection: true,
+        });
+        const verifyDriver = new ExpoSqliteDriver(verifyHandle.db);
+        try {
+          const ic = await verifyDriver.get<{ integrity_check?: string }>('PRAGMA integrity_check');
+          const fk = await verifyDriver.all<Record<string, unknown>>('PRAGMA foreign_key_check');
+          integrityOk = ic?.integrity_check === 'ok' && fk.length === 0;
+          const acct = await verifyDriver.get<{ name_en: string }>(
+            'SELECT name_en FROM accounts WHERE name_en = ?',
+            [sentinelName],
+          );
+          originalPreserved = acct?.name_en === sentinelName;
+        } finally {
+          await verifyDriver.close().catch(() => undefined);
+        }
+
+        return {
+          passed: failureCode === 'RESTORE_SWAP_FAILED' && originalPreserved && integrityOk,
+          failureCode,
+          originalPreserved,
+          integrityOk,
+        };
+      } finally {
+        await cleanupScratch();
+      }
     };
 
     const createEncryptedBackup = async (password: string, label = 'shiftwallet') => {
@@ -276,6 +466,7 @@ export async function bootstrapEncryptedDatabase(
       resolvedFilePath: opened.resolvedFilePath,
       cipherVersion: opened.cipherVersion,
       keyFingerprint,
+      showTestDiagnostics,
       driver,
       ledger,
       peopleDebt,
@@ -286,8 +477,16 @@ export async function bootstrapEncryptedDatabase(
       appLock,
       workCore,
       payroll,
+      schedules,
+      gameya,
+      obligationsGoals,
+      workExpenses,
+      forecast,
+      reports,
+      reminders,
       bookId: book.id,
       verifyEncryptionAtRest,
+      runSwapRollbackSelfTest,
       createEncryptedBackup,
       listBackups: listSwbakFiles,
       inspectBackupFile,

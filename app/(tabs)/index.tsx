@@ -9,6 +9,7 @@ export default function HomeTab(): React.JSX.Element {
     <HomeScreenRoute
       ledger={context.ledger}
       payroll={context.payroll}
+      reports={context.reports}
       bookId={context.bookId}
       locale={locale}
       revision={revision}

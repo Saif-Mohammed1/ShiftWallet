@@ -10,6 +10,7 @@ export default function WorkTab(): React.JSX.Element {
       workCore={context.workCore}
       payroll={context.payroll}
       ledger={context.ledger}
+      reminders={context.reminders}
       bookId={context.bookId}
       locale={locale}
       revision={revision}

@@ -7,6 +7,7 @@ import type { BackupFileInfo } from '../../platform/native/backupFiles';
 import type {
   BootstrappedAppContext,
   EncryptionVerificationReport,
+  SwapRollbackSelfTestReport,
 } from '../../platform/native/bootstrap';
 import type { SwbakManifest } from '../../services/backup/backupPackage';
 import { safeDiagnosticCode, toUserErrorSentence } from '../../ui/errors/errorSentence';
@@ -17,18 +18,24 @@ export interface DiagnosticsScreenRouteProps {
   readonly runtime: BootstrappedAppContext;
   readonly locale?: AppLocale;
   readonly onRestored?: () => void;
+  /** Optional explicit override for tests; defaults to `runtime.showTestDiagnostics`. */
+  readonly showTestDiagnostics?: boolean;
 }
 
 /**
  * Real Settings, Security Diagnostics, Encrypted `.swbak` Backup/Restore, Export, & App Lock route.
  * Distinct success vs failure `testID`s (Engineering Lesson 24) and zero raw SQL or secret leaks.
+ * Diagnostic key fingerprints and fault-injection self-tests are gated strictly to test builds.
  */
 export function DiagnosticsScreenRoute({
   runtime,
   locale = 'ar',
   onRestored,
+  showTestDiagnostics,
 }: DiagnosticsScreenRouteProps): React.JSX.Element {
+  const testDiagnosticsVisible = showTestDiagnostics ?? runtime.showTestDiagnostics;
   const [report, setReport] = useState<EncryptionVerificationReport | null>(null);
+  const [swapSelfTest, setSwapSelfTest] = useState<SwapRollbackSelfTestReport | null>(null);
   const [ledgerBalanced, setLedgerBalanced] = useState<boolean | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
 
@@ -71,6 +78,20 @@ export function DiagnosticsScreenRoute({
           const balCheck = await runtime.ledger.verifyAllJournalsBalanced();
           setReport(encReport);
           setLedgerBalanced(balCheck.ok);
+        } catch (err) {
+          setErrorText(`${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`);
+        }
+      }),
+    [locale, runExclusive, runtime],
+  );
+
+  const runSwapTest = useCallback(
+    () =>
+      runExclusive(async () => {
+        setErrorText(null);
+        try {
+          const res = await runtime.runSwapRollbackSelfTest();
+          setSwapSelfTest(res);
         } catch (err) {
           setErrorText(`${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`);
         }
@@ -278,11 +299,13 @@ export function DiagnosticsScreenRoute({
               </Text>
             </View>
 
-            <View testID="diag-key-fingerprint">
-              <Text style={[styles.detail, { textAlign: align }]}>
-                Key FP: {report.keyFingerprint}
-              </Text>
-            </View>
+            {testDiagnosticsVisible && (
+              <View testID="diag-key-fingerprint">
+                <Text style={[styles.detail, { textAlign: align }]}>
+                  Key FP: {report.keyFingerprint}
+                </Text>
+              </View>
+            )}
 
             <View testID={report.wrongKeyRefused ? 'diag-wrong-key-pass' : 'diag-wrong-key-fail'}>
               <Text style={[styles.detail, { textAlign: align }]}>
@@ -303,6 +326,37 @@ export function DiagnosticsScreenRoute({
                 Integrity: {report.integrityOk && report.foreignKeysOk && ledgerBalanced ? 'OK' : 'FAIL'}
               </Text>
             </View>
+          </View>
+        )}
+
+        {testDiagnosticsVisible && (
+          <View style={styles.row}>
+            <View testID="diag-run-swap-selftest-btn">
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => void runSwapTest()}
+                style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+              >
+                <Text style={styles.secondaryBtnText}>
+                  {locale === 'ar'
+                    ? 'اختبار فشل التبديل والرجوع الذرّي (معزول)'
+                    : 'Run Isolated Mid-Swap Rollback Self-Test'}
+                </Text>
+              </Pressable>
+            </View>
+            {swapSelfTest !== null && (
+              <View
+                testID={swapSelfTest.passed ? 'diag-swap-selftest-pass' : 'diag-swap-selftest-fail'}
+                style={[styles.badge, swapSelfTest.passed ? styles.badgePass : styles.badgeFail]}
+              >
+                <Text style={styles.badgeText}>
+                  {swapSelfTest.passed
+                    ? `SWAP ROLLBACK OK (${swapSelfTest.failureCode ?? ''})`
+                    : `SWAP ROLLBACK FAIL (${swapSelfTest.failureCode ?? 'ERR'})`}
+                </Text>
+              </View>
+            )}
           </View>
         )}
       </View>
