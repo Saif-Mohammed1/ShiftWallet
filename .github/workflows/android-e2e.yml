@@ -503,9 +503,9 @@ jobs:
           elif [ "$target_flow" = "phase4" ]; then
             run_isolated ".maestro/phase4-integrated.yaml"
             fresh_rc=0
-            ARTIFACTS_DIR="artifacts/flows/phase2-fresh-install-restore" APP_ID="$APP_ID" \
-              bash .ci/run-fresh-install-restore.sh || fresh_rc=$?
-            echo "phase2-fresh-install-restore rc=$fresh_rc" | tee -a artifacts/suite-summary.txt
+            ARTIFACTS_DIR="artifacts/flows/phase4-fresh-install-restore" APP_ID="$APP_ID" \
+              bash .ci/run-fresh-install-restore.sh ".maestro/phase4-fresh-install-restore.yaml" || fresh_rc=$?
+            echo "phase4-fresh-install-restore rc=$fresh_rc" | tee -a artifacts/suite-summary.txt
             if [ "$fresh_rc" -ne 0 ]; then
               flow_rc=1
             fi

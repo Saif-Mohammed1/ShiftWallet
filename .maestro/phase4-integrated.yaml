@@ -452,9 +452,10 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: backup-create-btn
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: backup-create-status-ok
+    direction: DOWN
     timeout: 25000
 
 # Mutate with decoy 500 expense in Finance -> Liquid drops to 54,500.00
@@ -485,7 +486,7 @@ appId: com.shiftwallet.app
     timeout: 10000
 - assertVisible: ".*54,500\\.00.*"
 
-# Atomic Restore integrated .swbak -> Cold restart -> Verify 55,000.00 & integrated DB survived!
+# Atomic Restore integrated .swbak -> Wait for AppBootstrapProvider reload -> Cold restart -> Verify 55,000.00 & integrated DB survived!
 - tapOn:
     id: tab-settings
 - scrollUntilVisible:
@@ -497,8 +498,15 @@ appId: com.shiftwallet.app
     id: backup-restore-btn
 - extendedWaitUntil:
     visible:
-      id: backup-restore-status-ok
-    timeout: 25000
+      id: tab-home
+    timeout: 30000
+- tapOn:
+    id: tab-home
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 20000
+- assertVisible: ".*55,000\\.00.*"
 - stopApp
 - launchApp:
     clearState: false

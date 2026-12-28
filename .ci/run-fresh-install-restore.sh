@@ -11,6 +11,7 @@
 set -uo pipefail
 
 ARTIFACTS_DIR="${ARTIFACTS_DIR:-artifacts/flows/phase2-fresh-install-restore}"
+FRESH_FLOW="${1:-.maestro/phase2-fresh-install-restore.yaml}"
 APP_ID="${APP_ID:?APP_ID is required}"
 SOURCE_BACKUP_DIR="/data/data/$APP_ID/files/backups"
 mkdir -p "$ARTIFACTS_DIR/pulled"
@@ -32,7 +33,7 @@ mark_fail() {
 
 write_verdict() {
   {
-    echo "flow=.maestro/phase2-fresh-install-restore.yaml"
+    echo "flow=$FRESH_FLOW"
     echo "status=$status"
     echo "reason=${fail_reason:-none}"
     echo "finished_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -100,7 +101,7 @@ timeout 20 adb shell "chown ${app_uid}:${app_gid} $SOURCE_BACKUP_DIR/portable-re
 # 4. Run Maestro fresh-install restore flow
 export PATH="$HOME/.maestro/bin:$PATH"
 maestro_rc=0
-timeout 600 maestro test ".maestro/phase2-fresh-install-restore.yaml" \
+timeout 600 maestro test "$FRESH_FLOW" \
   --format junit \
   --output "$ART/maestro.xml" \
   > "$ART/maestro.log" 2>&1 || maestro_rc=$?
