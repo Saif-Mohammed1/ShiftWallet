@@ -62,6 +62,7 @@ Every defect discovered in ShiftWallet is recorded with: description, impact, re
 - **Verified Root Cause:** On headless GitHub Actions Android API 36 `google_apis` emulators, `com.google.android.apps.nexuslauncher` triggers a background ANR modal on cold boot when `hide_error_dialogs` is not set.
 - **Fix:** Set `adb shell settings put global hide_error_dialogs 1`, `adb shell settings put secure anr_show_background 0`, and broadcast `CLOSE_SYSTEM_DIALOGS` in `.github/workflows/android-e2e.yml` right after boot.
 - **Evidence:** In run [52115202624](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52115202624), `after-flow.png` showed the clean Arabic app screen with zero system ANR popups.
+- **Strict Policy Clarification:** Suppressing headless emulator dialogs (`hide_error_dialogs 1`) is **only** for the emulator OS's `com.google.android.apps.nexuslauncher` background modal and is **never** considered a fix for any ANR root cause. `logcat.txt` must still be audited for `ANR in com.shiftwallet.app` (zero app ANRs permitted).
 - **Regression Test:** Guard in `tests/config/workflowRules.test.ts`.
 
 ---
