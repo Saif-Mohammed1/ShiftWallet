@@ -1,7 +1,13 @@
 {
   "name": "shiftwallet",
-  "version": "0.1.0",
+  "version": "0.4.1",
   "private": true,
+  "license": "UNLICENSED",
+  "author": "Saif Mohammed",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Saif-Mohammed1/ShiftWallet.git"
+  },
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",

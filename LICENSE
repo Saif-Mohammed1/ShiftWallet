@@ -1,0 +1,31 @@
+Copyright (c) 2026 Saif Mohammed. All Rights Reserved.
+
+SOURCE-AVAILABLE — NOT OPEN SOURCE
+
+This repository and all original source code, documentation, architectural
+designs, specifications, tests, and assets contained herein ("ShiftWallet")
+are made publicly viewable for portfolio presentation, technical review,
+and educational inspection only.
+
+Unless explicitly granted in writing by the copyright holder:
+
+1. No license or right is granted to copy, modify, merge, publish, distribute,
+   sublicense, sell, or use this software or any derivative works in whole or
+   in part for commercial or non-commercial production purposes.
+2. Viewing, cloning, and running the test suite locally for personal evaluation
+   or recruitment/portfolio review is permitted.
+3. No rights are granted to use the ShiftWallet name, branding, or likeness
+   in external products or publications.
+4. This software is provided "AS IS", without warranty of any kind, express or
+   implied, including but not limited to the warranties of merchantability,
+   fitness for a particular purpose, and non-infringement.
+
+Third-Party Components:
+ShiftWallet depends on third-party open-source packages (including Expo,
+React Native, SQLCipher Community Edition, @noble/ciphers, @noble/hashes,
+and others). Each third-party component remains governed by its own respective
+license and copyright notice. See THIRD_PARTY_NOTICES.md for full attributions.
+
+Future Relicensing:
+The copyright holder expressly reserves the right to relicense all or part of
+ShiftWallet under an open-source or commercial license in the future.

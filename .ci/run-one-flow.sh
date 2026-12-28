@@ -30,7 +30,10 @@ mark_fail() {
   fi
 }
 
+TEMP_PULLED="$(mktemp -d)"
+
 write_verdict() {
+  rm -rf "$TEMP_PULLED" 2>/dev/null || true
   {
     echo "flow=$flow_file"
     echo "status=$status"
@@ -93,21 +96,20 @@ if [ "$uid_out" != "0" ]; then
   exit 1
 fi
 
-# 4. Pull shiftwallet_real.db and prove cryptographic encryption at rest (fail-closed)
-mkdir -p "$ART/pulled"
+# 4. Pull shiftwallet_real.db into ephemeral temp dir (NEVER inside artifacts/) and prove encryption at rest
 device_db="/data/data/$APP_ID/files/SQLite/shiftwallet_real.db"
 timeout 20 adb shell "ls -la /data/data/$APP_ID/files/SQLite" > "$ART/device-sqlite-ls.txt" 2>&1 || true
 
 pull_rc=0
-timeout 30 adb pull "$device_db" "$ART/pulled/shiftwallet_real.db" > "$ART/adb-pull.log" 2>&1 || pull_rc=$?
+timeout 30 adb pull "$device_db" "$TEMP_PULLED/shiftwallet_real.db" > "$ART/adb-pull.log" 2>&1 || pull_rc=$?
 echo "pull_rc=$pull_rc path=$device_db" | tee "$ART/pull-verdict.txt"
-if [ "$pull_rc" -ne 0 ] || [ ! -s "$ART/pulled/shiftwallet_real.db" ]; then
+if [ "$pull_rc" -ne 0 ] || [ ! -s "$TEMP_PULLED/shiftwallet_real.db" ]; then
   mark_fail "failed to pull $device_db (rc=$pull_rc)"
   exit 1
 fi
 
 check_rc=0
-python3 .ci/check-encrypted-db.py "$ART/pulled/shiftwallet_real.db" "$ART/encrypted-db-verdict.txt" || check_rc=$?
+python3 .ci/check-encrypted-db.py "$TEMP_PULLED/shiftwallet_real.db" "$ART/encrypted-db-verdict.txt" || check_rc=$?
 if [ "$check_rc" -ne 0 ]; then
   mark_fail "encrypted DB verification failed (rc=$check_rc)"
 fi

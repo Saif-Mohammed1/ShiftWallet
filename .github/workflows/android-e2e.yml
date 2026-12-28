@@ -1,10 +1,13 @@
 name: Android E2E
 
-# Adapted directly from proven Language Notebook android-e2e.yml:
+# Hardened Android Native + SQLCipher E2E Workflow (Standard ubuntu-latest runners only — $0 on Public repos):
 # - Local Gradle release build (0 EAS credits spent, minified with R8, carries index.android.bundle)
 # - Single-place APK inputs hash carried from build -> emulator job
-# - Cross-run APK reuse via `apk-pointer` branch + verified actions/cache fallback
-# - Separate `build`, `emulator`, and `publish` jobs with progressive evidence publishing to `ci-results`
+# - Cross-run APK reuse via `apk-pointer` branch
+# - Least-privilege top-level empty permissions, pinned 40-char Action commit SHAs
+# - Strict input allowlists via env (zero inline `${{ inputs.* }}` interpolation in run blocks)
+# - SHA-256 verified pinned Maestro CLI release (zero `curl | bash`)
+# - Fail-closed sensitive artifact guard (zero .db/.swbak/.mmbak/.env/.keystore files ever uploaded)
 # - Opt-in ONLY (`workflow_dispatch` or `ci-*`/`v*` tags; NEVER on branch pushes or PRs)
 
 on:
@@ -19,10 +22,18 @@ on:
           - build-only
           - full-e2e
       flow:
-        description: 'Maestro flow path, "phase3" (Work Core + Fresh-Install Key-FP), or "all" (full Phase 2+3 suite)'
+        description: 'Allowlisted Maestro E2E suite to execute'
         required: false
-        default: 'phase3'
-        type: string
+        default: 'phase41'
+        type: choice
+        options:
+          - phase41
+          - phase4
+          - phase3
+          - all
+          - phase2-sqlcipher-smoke
+          - phase2-finance-people-budgets
+          - phase2-backup-restore
       abi:
         description: 'Target Android ABI for Release APK (x86_64 for KVM emulator, arm64-v8a for physical ARM64 phone verification)'
         required: false
@@ -36,20 +47,22 @@ on:
       - 'ci-*'
       - 'v*'
 
-permissions:
-  contents: write
-  actions: read
+permissions: {}
 
 env:
   NODE_VERSION: '22'
   JAVA_VERSION: '17'
   ANDROID_API: '34'
+  MAESTRO_VERSION: '2.14.0'
+  MAESTRO_ZIP_SHA256: '8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500'
   GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false
   APP_ID: com.shiftwallet.app
   APK_PATH: android/app/build/outputs/apk/release/app-release.apk
   GRADLE_USER_HOME: /home/runner/.gradle
-  DEFAULT_FLOW: phase3
+  DEFAULT_FLOW: phase41
   TARGET_ABI: ${{ inputs.abi || 'x86_64' }}
+  INPUT_MODE: ${{ inputs.mode || 'full-e2e' }}
+  INPUT_FLOW: ${{ inputs.flow || 'phase41' }}
 
 concurrency:
   group: android-e2e-${{ github.ref }}
@@ -60,12 +73,32 @@ jobs:
     name: Build Release APK (Android Native + SQLCipher)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: read
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     outputs:
       inputs_hash: ${{ steps.inputs.outputs.hash }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Validate workflow inputs against strict allowlist
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${TARGET_ABI}" in
+            x86_64|arm64-v8a) ;;
+            *) echo "FAIL: unsupported TARGET_ABI=${TARGET_ABI}"; exit 1 ;;
+          esac
+          case "${INPUT_MODE}" in
+            build-only|full-e2e) ;;
+            *) echo "FAIL: unsupported INPUT_MODE=${INPUT_MODE}"; exit 1 ;;
+          esac
+          case "${INPUT_FLOW}" in
+            phase41|phase4|phase3|all|phase2-sqlcipher-smoke|phase2-finance-people-budgets|phase2-backup-restore) ;;
+            *) echo "FAIL: unsupported INPUT_FLOW=${INPUT_FLOW}"; exit 1 ;;
+          esac
 
       - name: Prepare artifacts directory
         shell: bash
@@ -96,12 +129,12 @@ jobs:
           } 2>&1 | tee artifacts/disk.log
           bash .ci/publish.sh disk || true
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
@@ -123,7 +156,7 @@ jobs:
 
       - name: Cache Gradle user home
         id: gradle-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             /home/runner/.gradle/caches
@@ -137,15 +170,19 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          THIS_HASH: ${{ steps.inputs.outputs.hash }}
         run: |
           set -uo pipefail
           log=artifacts/apk-reuse.txt
           : > "$log"
           reuse=no
-          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          auth_b64="$(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)"
+          remote="https://github.com/${GITHUB_REPOSITORY}.git"
           pointer_ref="refs/remotes/apk-pointer/tip"
 
-          if git fetch --depth=1 "$remote" "+refs/heads/apk-pointer:${pointer_ref}" > artifacts/apk-pointer-fetch.log 2>&1; then
+          if git fetch --depth=1 \
+            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+            "$remote" "+refs/heads/apk-pointer:${pointer_ref}" > artifacts/apk-pointer-fetch.log 2>&1; then
             echo "pointer_ref=present" | tee -a "$log"
           else
             fetch_exit=$?
@@ -164,8 +201,8 @@ jobs:
             previous_run="$(grep -m1 '^run_id=' artifacts/apk-pointer-previous.txt | cut -d= -f2- || true)"
             previous_name="$(grep -m1 '^artifact_name=' artifacts/apk-pointer-previous.txt | cut -d= -f2- || true)"
             echo "pointer_hash=${previous_hash:-none}" | tee -a "$log"
-            echo "this_hash=${{ steps.inputs.outputs.hash }}" | tee -a "$log"
-            if [ -n "$previous_hash" ] && [ "$previous_hash" = "${{ steps.inputs.outputs.hash }}" ] \
+            echo "this_hash=${THIS_HASH}" | tee -a "$log"
+            if [ -n "$previous_hash" ] && [ "$previous_hash" = "${THIS_HASH}" ] \
               && [ -n "$previous_run" ] && [ -n "$previous_name" ]; then
               reuse=yes
               echo "run_id=$previous_run" >> "$GITHUB_OUTPUT"
@@ -182,14 +219,16 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          POINTER_RUN_ID: ${{ steps.pointer.outputs.run_id }}
+          POINTER_ARTIFACT_NAME: ${{ steps.pointer.outputs.artifact_name }}
         run: |
           set -uo pipefail
           dest="android/app/build/outputs/apk/release"
           mkdir -p "$dest"
           ok=no
-          if gh run download "${{ steps.pointer.outputs.run_id }}" \
+          if gh run download "${POINTER_RUN_ID}" \
             --repo "$GITHUB_REPOSITORY" \
-            --name "${{ steps.pointer.outputs.artifact_name }}" \
+            --name "${POINTER_ARTIFACT_NAME}" \
             --dir "$dest" > artifacts/apk-download.log 2>&1; then
             if [ -f "$dest/app-release.apk" ]; then
               ok=yes
@@ -233,6 +272,7 @@ jobs:
       - name: Prove APK integrity, signature, applicationId, bundle, and SQLCipher native lib
         env:
           EXPECTED_DIAG_FLAG: ${{ env.TARGET_ABI == 'x86_64' && '1' || '0' }}
+          THIS_HASH: ${{ steps.inputs.outputs.hash }}
         shell: bash
         run: |
           set -euo pipefail
@@ -244,12 +284,12 @@ jobs:
           AAPT="$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/aapt2 2>/dev/null | tail -1)"
           SIGNER="$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner 2>/dev/null | tail -1)"
           {
-            echo "commit=${{ github.sha }}"
+            echo "commit=${GITHUB_SHA}"
             echo "apk_abi=${TARGET_ABI}"
             echo "test_diagnostics_enabled=${EXPECTED_DIAG_FLAG}"
             echo "apk_sha256=$(sha256sum "$APK_PATH" | cut -d' ' -f1)"
             echo "apk_bytes=$(stat -c %s "$APK_PATH")"
-            echo "apk_inputs_hash=${{ steps.inputs.outputs.hash }}"
+            echo "apk_inputs_hash=${THIS_HASH}"
             "$SIGNER" verify --print-certs "$APK_PATH" | head -8
             "$AAPT" dump badging "$APK_PATH" | head -3
           } 2>&1 | tee artifacts/apk-verify.txt
@@ -261,7 +301,7 @@ jobs:
 
       - name: Upload APK artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: apk-${{ env.TARGET_ABI }}-${{ github.sha }}
           path: android/app/build/outputs/apk/release/app-release.apk
@@ -273,36 +313,47 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          THIS_HASH: ${{ steps.inputs.outputs.hash }}
         run: |
           set -euo pipefail
           work_ptr="$(mktemp -d)"
           {
-            echo "inputs_hash=${{ steps.inputs.outputs.hash }}"
-            echo "run_id=${{ github.run_id }}"
-            echo "artifact_name=apk-${TARGET_ABI}-${{ github.sha }}"
-            echo "commit=${{ github.sha }}"
+            echo "inputs_hash=${THIS_HASH}"
+            echo "run_id=${GITHUB_RUN_ID}"
+            echo "artifact_name=apk-${TARGET_ABI}-${GITHUB_SHA}"
+            echo "commit=${GITHUB_SHA}"
             echo "apk_sha256=$(sha256sum "$APK_PATH" | cut -d' ' -f1)"
             echo "recorded_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } > "$work_ptr/apk-pointer.txt"
+          auth_b64="$(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)"
           (
             cd "$work_ptr"
             git init -q
             git config user.email "ci@users.noreply.github.com"
             git config user.name "android-e2e"
             git add apk-pointer.txt
-            git commit -q -m "apk-pointer for ${{ github.sha }} [skip ci]"
-            git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            git commit -q -m "apk-pointer for ${GITHUB_SHA} [skip ci]"
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+              push --force "https://github.com/${GITHUB_REPOSITORY}.git" \
               HEAD:refs/heads/apk-pointer
           )
 
+      - name: Verify build artifacts contain zero sensitive/database files before upload
+        if: always()
+        shell: bash
+        run: |
+          if [ -d artifacts ]; then
+            bash .ci/verify-artifacts.sh artifacts
+          fi
+
       - name: Upload build logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: build-logs-${{ env.TARGET_ABI }}-${{ github.sha }}
           path: artifacts/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7
 
   emulator:
     name: Run Encrypted SQLCipher & Ledger E2E on Android Emulator
@@ -310,12 +361,16 @@ jobs:
     if: always() && needs.build.result == 'success' && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'build-only' && (inputs.abi == '' || inputs.abi == 'x86_64')))
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    permissions:
+      contents: write
+      actions: read
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      BUILD_INPUTS_HASH: ${{ needs.build.outputs.inputs_hash }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
@@ -328,7 +383,7 @@ jobs:
           bash .ci/publish.sh emulator-prepare || true
 
       - name: Download APK from build job
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: apk-${{ env.TARGET_ABI }}-${{ github.sha }}
           path: android/app/build/outputs/apk/release
@@ -343,14 +398,14 @@ jobs:
           echo "apk_recheck=ok sha256=$(sha256sum "$APK_PATH" | cut -d' ' -f1)" | tee artifacts/apk-recheck.txt
           bash .ci/publish.sh apk-recheck || true
 
-      - name: Cache Maestro CLI
-        uses: actions/cache@v4
+      - name: Cache Maestro CLI (pinned version)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.maestro
-          key: maestro-sw-v1-${{ runner.os }}-cli
+          key: maestro-sw-v2-${{ runner.os }}-cli-${{ env.MAESTRO_VERSION }}
 
       - name: Cache Android system image
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: /usr/local/lib/android/sdk/system-images/android-${{ env.ANDROID_API }}/google_apis/x86_64
           key: system-image-${{ env.ANDROID_API }}-google_apis-x86_64-v1
@@ -365,7 +420,7 @@ jobs:
           ls -l /dev/kvm | tee artifacts/kvm.log
           bash .ci/publish.sh kvm || true
 
-      - name: Boot single emulator, install APK, and run flow(s)
+      - name: Boot single emulator, install APK, and run allowlisted flow(s)
         timeout-minutes: 25
         shell: bash
         run: |
@@ -409,9 +464,15 @@ jobs:
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
 
-          # Install Maestro CLI if not cached
-          if ! command -v maestro >/dev/null 2>&1; then
-            curl -Ls "https://get.maestro.mobile.dev" | bash
+          # Install pinned Maestro CLI release with SHA-256 verification (zero curl | bash)
+          if [ ! -x "$HOME/.maestro/bin/maestro" ]; then
+            maestro_zip="$(mktemp /tmp/maestro-XXXXXX.zip)"
+            curl -fsSL "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-${MAESTRO_VERSION}/maestro.zip" -o "$maestro_zip"
+            echo "${MAESTRO_ZIP_SHA256}  ${maestro_zip}" | sha256sum -c -
+            rm -rf "$HOME/.maestro"
+            unzip -q "$maestro_zip" -d "$HOME"
+            mv "$HOME/maestro" "$HOME/.maestro"
+            rm -f "$maestro_zip"
           fi
           maestro --version | tee artifacts/maestro-version.txt
 
@@ -427,8 +488,6 @@ jobs:
               -k "system-images;android-${ANDROID_API};google_apis;x86_64" -d pixel_6 --force 2>&1
           }
           if ! create_avd | tee artifacts/avd-create.log; then
-            # `yes` exits 141 (SIGPIPE) when sdkmanager closes stdin after 100% install; tolerate SIGPIPE here
-            # and verify success via the subsequent `create_avd` + `emulator -list-avds` check (B-002).
             ( yes || true ) | timeout 900 sdkmanager "emulator" "system-images;android-${ANDROID_API};google_apis;x86_64" 2>&1 \
               | tee artifacts/sdk-install-image.log || true
             create_avd | tee -a artifacts/avd-create.log
@@ -476,8 +535,8 @@ jobs:
           chmod +x .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh
           adb install -r "$APK_PATH" 2>&1 | tee artifacts/install-verdict.txt
 
-          # Run grouped Phase 2 suite in a SINGLE emulator boot (Mandates #5, #7, #8)
-          target_flow="${{ inputs.flow || env.DEFAULT_FLOW }}"
+          # Strictly dispatch ONLY allowlisted Maestro flows (env-passed, never raw interpolation)
+          target_flow="${INPUT_FLOW:-${DEFAULT_FLOW}}"
           flow_rc=0
           : > artifacts/suite-summary.txt
 
@@ -494,78 +553,96 @@ jobs:
             fi
           }
 
-          if [ "$target_flow" = "all" ]; then
-            run_isolated ".maestro/phase2-sqlcipher-smoke.yaml"
-            run_isolated ".maestro/phase2-finance-people-budgets.yaml"
-            run_isolated ".maestro/phase3-work-payroll.yaml"
-            run_isolated ".maestro/phase2-backup-restore.yaml"
-
-            # Flow 3B (Mandate #5): TRUE fresh-install restore using Install A's `.swbak` after `pm clear`!
-            fresh_rc=0
-            ARTIFACTS_DIR="artifacts/flows/phase2-fresh-install-restore" APP_ID="$APP_ID" \
-              bash .ci/run-fresh-install-restore.sh || fresh_rc=$?
-            echo "phase2-fresh-install-restore rc=$fresh_rc" | tee -a artifacts/suite-summary.txt
-            if [ "$fresh_rc" -ne 0 ]; then
-              flow_rc=1
-            fi
-          elif [ "$target_flow" = "phase41" ]; then
-            run_isolated ".maestro/phase41-ux-acceptance.yaml"
-          elif [ "$target_flow" = "phase4" ]; then
-            run_isolated ".maestro/phase4-integrated.yaml"
-            fresh_rc=0
-            ARTIFACTS_DIR="artifacts/flows/phase4-fresh-install-restore" APP_ID="$APP_ID" \
-              bash .ci/run-fresh-install-restore.sh ".maestro/phase4-fresh-install-restore.yaml" || fresh_rc=$?
-            echo "phase4-fresh-install-restore rc=$fresh_rc" | tee -a artifacts/suite-summary.txt
-            if [ "$fresh_rc" -ne 0 ]; then
-              flow_rc=1
-            fi
-          elif [ "$target_flow" = "phase3" ]; then
-            run_isolated ".maestro/phase3-work-payroll.yaml"
-            run_isolated ".maestro/phase2-backup-restore.yaml"
-            fresh_rc=0
-            ARTIFACTS_DIR="artifacts/flows/phase2-fresh-install-restore" APP_ID="$APP_ID" \
-              bash .ci/run-fresh-install-restore.sh || fresh_rc=$?
-            echo "phase2-fresh-install-restore rc=$fresh_rc" | tee -a artifacts/suite-summary.txt
-            if [ "$fresh_rc" -ne 0 ]; then
-              flow_rc=1
-            fi
-          else
-            run_isolated "$target_flow"
-          fi
+          case "$target_flow" in
+            all)
+              run_isolated ".maestro/phase2-sqlcipher-smoke.yaml"
+              run_isolated ".maestro/phase2-finance-people-budgets.yaml"
+              run_isolated ".maestro/phase3-work-payroll.yaml"
+              run_isolated ".maestro/phase2-backup-restore.yaml"
+              fresh_rc=0
+              ARTIFACTS_DIR="artifacts/flows/phase2-fresh-install-restore" APP_ID="$APP_ID" \
+                bash .ci/run-fresh-install-restore.sh || fresh_rc=$?
+              echo "phase2-fresh-install-restore rc=$fresh_rc" | tee -a artifacts/suite-summary.txt
+              if [ "$fresh_rc" -ne 0 ]; then flow_rc=1; fi
+              ;;
+            phase41)
+              run_isolated ".maestro/phase41-ux-acceptance.yaml"
+              ;;
+            phase4)
+              run_isolated ".maestro/phase4-integrated.yaml"
+              fresh_rc=0
+              ARTIFACTS_DIR="artifacts/flows/phase4-fresh-install-restore" APP_ID="$APP_ID" \
+                bash .ci/run-fresh-install-restore.sh ".maestro/phase4-fresh-install-restore.yaml" || fresh_rc=$?
+              echo "phase4-fresh-install-restore rc=$fresh_rc" | tee -a artifacts/suite-summary.txt
+              if [ "$fresh_rc" -ne 0 ]; then flow_rc=1; fi
+              ;;
+            phase3)
+              run_isolated ".maestro/phase3-work-payroll.yaml"
+              run_isolated ".maestro/phase2-backup-restore.yaml"
+              fresh_rc=0
+              ARTIFACTS_DIR="artifacts/flows/phase2-fresh-install-restore" APP_ID="$APP_ID" \
+                bash .ci/run-fresh-install-restore.sh || fresh_rc=$?
+              echo "phase2-fresh-install-restore rc=$fresh_rc" | tee -a artifacts/suite-summary.txt
+              if [ "$fresh_rc" -ne 0 ]; then flow_rc=1; fi
+              ;;
+            phase2-sqlcipher-smoke)
+              run_isolated ".maestro/phase2-sqlcipher-smoke.yaml"
+              ;;
+            phase2-finance-people-budgets)
+              run_isolated ".maestro/phase2-finance-people-budgets.yaml"
+              ;;
+            phase2-backup-restore)
+              run_isolated ".maestro/phase2-backup-restore.yaml"
+              ;;
+            *)
+              echo "FAIL: disallowed flow value: ${target_flow}"
+              exit 1
+              ;;
+          esac
 
           # Record pointer ONLY on verified green run
           if [ "$flow_rc" -eq 0 ]; then
             work_ptr="$(mktemp -d)"
             {
-              echo "inputs_hash=${{ needs.build.outputs.inputs_hash }}"
-              echo "run_id=${{ github.run_id }}"
-              echo "artifact_name=apk-${TARGET_ABI}-${{ github.sha }}"
-              echo "commit=${{ github.sha }}"
+              echo "inputs_hash=${BUILD_INPUTS_HASH}"
+              echo "run_id=${GITHUB_RUN_ID}"
+              echo "artifact_name=apk-${TARGET_ABI}-${GITHUB_SHA}"
+              echo "commit=${GITHUB_SHA}"
               echo "apk_sha256=$(sha256sum "$APK_PATH" | cut -d' ' -f1)"
               echo "recorded_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             } > "$work_ptr/apk-pointer.txt"
+            auth_b64="$(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)"
             (
               cd "$work_ptr"
               git init -q
               git config user.email "ci@users.noreply.github.com"
               git config user.name "android-e2e"
               git add apk-pointer.txt
-              git commit -q -m "apk-pointer for ${{ github.sha }} [skip ci]"
-              git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+              git commit -q -m "apk-pointer for ${GITHUB_SHA} [skip ci]"
+              git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+                push --force "https://github.com/${GITHUB_REPOSITORY}.git" \
                 HEAD:refs/heads/apk-pointer
             ) || true
           fi
 
           exit "$flow_rc"
 
+      - name: Verify emulator artifacts contain zero sensitive/database files before upload
+        if: always()
+        shell: bash
+        run: |
+          if [ -d artifacts ]; then
+            bash .ci/verify-artifacts.sh artifacts
+          fi
+
       - name: Upload emulator artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: emulator-artifacts-${{ github.sha }}
           path: artifacts/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7
 
   publish:
     name: Verify & Publish Evidence to ci-results
@@ -573,31 +650,38 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
     concurrency:
       group: ci-results-publish
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         continue-on-error: true
         with:
           path: downloaded
       - name: Flatten, verify artifacts, and publish to ci-results
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          EMULATOR_RESULT: ${{ needs.emulator.result }}
         shell: bash
         run: |
           mkdir -p artifacts
           for d in downloaded/*/; do
             [ -d "$d" ] || continue
+            # Never copy APK binaries or forbidden sensitive files into ci-results branch
             cp -rn "$d"/. artifacts/ 2>/dev/null || cp -r "$d"/. artifacts/ 2>/dev/null || true
           done
+          rm -f artifacts/app-release.apk
           {
-            echo "commit=${{ github.sha }}"
-            echo "run=${{ github.run_number }}"
-            echo "run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-            echo "build_result=${{ needs.build.result }}"
-            echo "emulator_result=${{ needs.emulator.result }}"
+            echo "commit=${GITHUB_SHA}"
+            echo "run=${GITHUB_RUN_NUMBER}"
+            echo "run_url=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "build_result=${BUILD_RESULT}"
+            echo "emulator_result=${EMULATOR_RESULT}"
           } > artifacts/report.txt
           chmod +x .ci/publish.sh .ci/verify-artifacts.sh
           bash .ci/publish.sh final

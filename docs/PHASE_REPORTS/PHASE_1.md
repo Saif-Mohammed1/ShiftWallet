@@ -17,7 +17,7 @@
 
 ## Verified Commands & Actual Outputs
 
-All commands were executed directly in `/home/antigravity/Saif-Mohammed1/ShiftWallet`:
+All commands were executed directly in `<repo-root>`:
 
 1. **Clean Install & Dependency Check (Lesson 1 & 2):**
    - `rm -rf node_modules && npm ci` → **PASS** (`added 1137 packages in 54s`, `better-sqlite3@12.4.1` built cleanly via `allowScripts`)

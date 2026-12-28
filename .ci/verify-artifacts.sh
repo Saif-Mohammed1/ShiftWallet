@@ -35,6 +35,22 @@ while IFS= read -r file; do
 done < <(find "$dir" -type f | sort)
 echo "artifact_manifest files=$file_count" >> "$manifest"
 
+# Fail-closed sensitive-file guard: NEVER allow database files, backups, env files,
+# private keys, or keystores to enter uploaded CI artifacts or the ci-results branch.
+forbidden_files="$(find "$dir" -type f \( \
+  -iname '*.db' -o -iname '*.db-wal' -o -iname '*.db-shm' \
+  -o -iname '*.sqlite' -o -iname '*.sqlite3' \
+  -o -iname '*.swbak' -o -iname '*.mmbak' \
+  -o -iname '.env' -o -iname '.env.*' \
+  -o -iname '*.keystore' -o -iname '*.jks' \
+  -o -iname '*.pem' -o -iname '*.key' -o -iname '*.p12' -o -iname '*.pfx' \
+\) | sort)"
+if [ -n "$forbidden_files" ]; then
+  echo "FAIL forbidden sensitive/database/backup file(s) found inside $dir:"
+  echo "$forbidden_files"
+  failures=1
+fi
+
 # A capture that reported bytes must arrive with them.
 if [ -f "$dir/logcat-verdict.txt" ]; then
   claimed="$(sed -n 's/.*bytes=\([0-9][0-9]*\).*/\1/p' "$dir/logcat-verdict.txt" | head -1)"

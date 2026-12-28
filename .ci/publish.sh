@@ -111,11 +111,13 @@ if ! git commit -q -m "ci results for ${GITHUB_SHA:-unknown} run ${GITHUB_RUN_NU
   echo "publish_now($stage): nothing to commit"
   exit 0
 fi
-if git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+auth_b64="$(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)"
+if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+  push --force "https://github.com/${GITHUB_REPOSITORY}.git" \
   HEAD:refs/heads/ci-results; then
   echo "publish_now($stage): pushed"
 else
-  echo "publish_now($stage): push refused; on a private repository this is usually branch protection"
+  echo "publish_now($stage): push refused; check branch protection or token scope"
   verify_failed="${verify_failed:-push refused}"
   write_verdict FAIL "the push to ci-results was refused"
 fi

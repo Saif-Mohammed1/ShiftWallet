@@ -14,7 +14,7 @@ describe('Android E2E workflow & harness safety guards (ported from Language Not
   });
 
   it('never runs Android E2E automatically on branch pushes or pull requests (quota protection)', () => {
-    const triggerBlock = WORKFLOW.slice(0, WORKFLOW.indexOf('permissions:'));
+    const triggerBlock = WORKFLOW.slice(0, WORKFLOW.search(/^permissions:/m));
     expect(triggerBlock).toContain('workflow_dispatch:');
     expect(triggerBlock).not.toContain('pull_request:');
     expect(triggerBlock).not.toContain('branches:');
@@ -92,5 +92,52 @@ describe('Android E2E workflow & harness safety guards (ported from Language Not
   it('audits logcat.txt explicitly for com.shiftwallet.app ANRs instead of relying on dialog suppression (Requirement #4)', () => {
     const verifyScript = readFileSync(join(ROOT, '.ci/verify-artifacts.sh'), 'utf8');
     expect(verifyScript).toContain('ANR in com\\.shiftwallet\\.app');
+  });
+
+  it('enforces least-privilege permissions, pinned 40-char Action commit SHAs, and standard ubuntu-latest runners across all workflows', () => {
+    const ciWorkflow = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+    for (const [name, content] of [
+      ['ci.yml', ciWorkflow],
+      ['android-e2e.yml', WORKFLOW],
+    ] as const) {
+      // Top-level permissions must be explicitly empty (least privilege)
+      expect(content).toMatch(/^permissions:\s*\{\}/m);
+      // Standard GitHub-hosted runner only (never paid larger runners)
+      const runsOnMatches = content.match(/runs-on:\s*(\S+)/g) ?? [];
+      expect(runsOnMatches.length).toBeGreaterThan(0);
+      for (const m of runsOnMatches) {
+        expect(m).toBe('runs-on: ubuntu-latest');
+      }
+      // Every `uses:` must pin a 40-char hex commit SHA
+      const usesLines = content.match(/uses:\s*\S+/g) ?? [];
+      expect(usesLines.length).toBeGreaterThan(0);
+      for (const line of usesLines) {
+        expect(`${name}: ${line}`).toMatch(/@[0-9a-f]{40}\b/);
+      }
+      // Never trigger on pull_request_target
+      expect(content).not.toContain('pull_request_target');
+    }
+  });
+
+  it('prevents workflow script injection, curl-pipe-bash, URL-embedded tokens, and DB/backup uploads in CI artifacts', () => {
+    const publishSh = readFileSync(join(ROOT, '.ci/publish.sh'), 'utf8');
+    const freshSh = readFileSync(join(ROOT, '.ci/run-fresh-install-restore.sh'), 'utf8');
+    const verifySh = readFileSync(join(ROOT, '.ci/verify-artifacts.sh'), 'utf8');
+
+    // No inline ${{ inputs.* }} inside shell run blocks (only env/if)
+    expect(WORKFLOW).not.toContain('target_flow="${{ inputs.flow');
+    // Strict allowlist present and pinned Maestro SHA-256 verification (zero curl | bash)
+    expect(WORKFLOW).toContain('sha256sum -c -');
+    expect(WORKFLOW).not.toContain('get.maestro.mobile.dev');
+    // Zero GITHUB_TOKEN embedded directly in git remote URLs
+    expect(WORKFLOW).not.toContain('x-access-token:${GITHUB_TOKEN}@');
+    expect(publishSh).not.toContain('x-access-token:${GITHUB_TOKEN}@');
+    // Pulled DBs and .swbak backups must stay in mktemp outside artifacts/ and be blocked by verify-artifacts.sh
+    expect(FLOW_SCRIPT).not.toContain('$ART/pulled');
+    expect(freshSh).not.toContain('$ART/pulled');
+    expect(verifySh).toContain("*.db");
+    expect(verifySh).toContain("*.swbak");
+    expect(verifySh).toContain("*.mmbak");
+    expect(verifySh).toContain("*.keystore");
   });
 });
