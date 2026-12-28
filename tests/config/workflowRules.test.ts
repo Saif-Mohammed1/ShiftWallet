@@ -72,4 +72,11 @@ describe('Android E2E workflow & harness safety guards (ported from Language Not
     expect(WORKFLOW).toContain('settings put global hide_error_dialogs 1');
     expect(WORKFLOW).toContain('settings put secure anr_show_background 0');
   });
+
+  it('runs all 4 isolated Phase 2 scenarios in one emulator boot including fresh-install restore (Mandates #5 & #7)', () => {
+    expect(WORKFLOW).toContain('phase2-sqlcipher-smoke.yaml');
+    expect(WORKFLOW).toContain('phase2-finance-people-budgets.yaml');
+    expect(WORKFLOW).toContain('phase2-backup-restore.yaml');
+    expect(WORKFLOW).toContain('run-fresh-install-restore.sh');
+  });
 });
