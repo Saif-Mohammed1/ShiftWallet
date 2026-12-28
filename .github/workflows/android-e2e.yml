@@ -402,6 +402,12 @@ jobs:
           fi
           maestro --version | tee artifacts/maestro-version.txt
 
+          # Ensure Android SDK emulator package is present on runners that omit it
+          if [ ! -x "$SDK/emulator/emulator" ]; then
+            ( yes || true ) | timeout 600 sdkmanager "emulator" 2>&1 \
+              | tee artifacts/sdk-install-emulator.log || true
+          fi
+
           # Create and boot AVD ONCE for the whole job
           create_avd() {
             echo no | timeout 120 avdmanager create avd -n ci \
@@ -410,7 +416,7 @@ jobs:
           if ! create_avd | tee artifacts/avd-create.log; then
             # `yes` exits 141 (SIGPIPE) when sdkmanager closes stdin after 100% install; tolerate SIGPIPE here
             # and verify success via the subsequent `create_avd` + `emulator -list-avds` check (B-002).
-            ( yes || true ) | timeout 900 sdkmanager "system-images;android-${ANDROID_API};google_apis;x86_64" 2>&1 \
+            ( yes || true ) | timeout 900 sdkmanager "emulator" "system-images;android-${ANDROID_API};google_apis;x86_64" 2>&1 \
               | tee artifacts/sdk-install-image.log || true
             create_avd | tee -a artifacts/avd-create.log
           fi
