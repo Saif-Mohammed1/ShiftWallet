@@ -842,6 +842,7 @@ export class LedgerService {
     readonly refundOfId?: string | null;
     readonly reversalOfId?: string | null;
     readonly reversalOfEntryId?: string | null;
+    readonly afterInsertInTx?: (tx: SqlExecutor, posted: PostedTransactionResult) => Promise<void>;
   }): Promise<PostedTransactionResult> {
     assertBalancedPostings(params.postings);
     const total = assertNonNegativeMinor(params.totalAmountMinor, 'totalAmountMinor');
@@ -993,11 +994,17 @@ export class LedgerService {
         journalEntryId: entryId,
       });
 
-      return {
+      const posted: PostedTransactionResult = {
         transactionId: txnId,
         journalEntryId: entryId,
         postingCount: params.postings.length,
       };
+
+      if (params.afterInsertInTx) {
+        await params.afterInsertInTx(tx, posted);
+      }
+
+      return posted;
     });
   }
 

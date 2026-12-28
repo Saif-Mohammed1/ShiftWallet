@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+
 import { PersistenceError } from '../../core/domain/errors';
 
 /**
@@ -16,6 +18,7 @@ export const HEX_KEY_LENGTH = 64; // 32 bytes = 256-bit key
 
 const HEX_64_RE = /^[0-9a-f]{64}$/i;
 const SQLITE_PLAINTEXT_MAGIC = 'SQLite format 3\0';
+const KEY_FINGERPRINT_DOMAIN = 'shiftwallet-sqlcipher-key-fp-v1:';
 
 export interface KeyStorePort {
   getItem(key: string): Promise<string | null>;
@@ -33,6 +36,23 @@ export function isValidDatabaseKeyHex(value: string | null | undefined): value i
 
 export function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Computes a non-reversible, domain-separated 16-hex-char fingerprint of a 256-bit key.
+ * Safe for diagnostics & fresh-install key-distinctness verification without exposing
+ * any raw key bytes (Owner Phase 2 conditional-approval Requirement #3).
+ */
+export function computeKeyFingerprint(validKeyHex: string): string {
+  if (!isValidDatabaseKeyHex(validKeyHex)) {
+    throw new PersistenceError(
+      'SQLCIPHER_KEY_INVALID',
+      'Cannot compute fingerprint from invalid hex key',
+    );
+  }
+  const input = new TextEncoder().encode(`${KEY_FINGERPRINT_DOMAIN}${validKeyHex.toLowerCase()}`);
+  const digest = sha256(input);
+  return bytesToHex(digest.slice(0, 8));
 }
 
 /**

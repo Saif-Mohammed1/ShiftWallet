@@ -1,10 +1,12 @@
 import type { Migration } from '../db/migrator';
 import { migration001FoundationLedger } from './001_foundation_ledger';
 import { migration002Phase2FinanceAndBudgets } from './002_phase2_finance_and_budgets';
+import { migration003Phase3WorkCore } from './003_phase3_work_core';
 
 export const MIGRATIONS: readonly Migration[] = Object.freeze([
   migration001FoundationLedger,
   migration002Phase2FinanceAndBudgets,
+  migration003Phase3WorkCore,
 ]);
 
-export const LATEST_SCHEMA_VERSION = 2;
+export const LATEST_SCHEMA_VERSION = 3;

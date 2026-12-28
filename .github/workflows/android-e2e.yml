@@ -19,10 +19,18 @@ on:
           - build-only
           - full-e2e
       flow:
-        description: 'Maestro flow path to run, or "all" for the full grouped Phase 2 suite in one emulator boot'
+        description: 'Maestro flow path, "phase3" (Work Core + Fresh-Install Key-FP), or "all" (full Phase 2+3 suite)'
         required: false
-        default: 'all'
+        default: 'phase3'
         type: string
+      abi:
+        description: 'Target Android ABI for Release APK (x86_64 for KVM emulator, arm64-v8a for physical ARM64 phone verification)'
+        required: false
+        default: 'x86_64'
+        type: choice
+        options:
+          - x86_64
+          - arm64-v8a
   push:
     tags:
       - 'ci-*'
@@ -40,7 +48,8 @@ env:
   APP_ID: com.shiftwallet.app
   APK_PATH: android/app/build/outputs/apk/release/app-release.apk
   GRADLE_USER_HOME: /home/runner/.gradle
-  DEFAULT_FLOW: all
+  DEFAULT_FLOW: phase3
+  TARGET_ABI: ${{ inputs.abi || 'x86_64' }}
 
 concurrency:
   group: android-e2e-${{ github.ref }}
@@ -108,7 +117,7 @@ jobs:
         id: inputs
         shell: bash
         run: |
-          echo "hash=${{ hashFiles('src/**', 'app/**', 'app.json', 'app.config.js', 'app.config.ts', 'package.json', 'package-lock.json', 'babel.config.js', 'tsconfig.json', 'metro.config.js', 'react-native.config.js', '.npmrc', 'assets/**', 'plugins/**', 'patches/**') }}" >> "$GITHUB_OUTPUT"
+          echo "hash=${TARGET_ABI}-${{ hashFiles('src/**', 'app/**', 'app.json', 'app.config.js', 'app.config.ts', 'package.json', 'package-lock.json', 'babel.config.js', 'tsconfig.json', 'metro.config.js', 'react-native.config.js', '.npmrc', 'assets/**', 'plugins/**', 'patches/**') }}" >> "$GITHUB_OUTPUT"
 
       - name: Cache Gradle user home
         id: gradle-cache
@@ -201,7 +210,7 @@ jobs:
           echo "prebuild_security_flags=ok" | tee artifacts/prebuild-security.txt
           bash .ci/publish.sh prebuild || true
 
-      - name: Build Release APK (x86_64 with R8 and SQLCipher)
+      - name: Build Release APK (TARGET_ABI with R8 and SQLCipher)
         if: steps.pointer.outputs.reuse != 'yes' || steps.apk-download.outputs.ok != 'yes'
         timeout-minutes: 25
         shell: bash
@@ -209,7 +218,7 @@ jobs:
           set -euo pipefail
           build_started=$(date +%s)
           cd android && ./gradlew assembleRelease --build-cache --parallel \
-            -PreactNativeArchitectures=x86_64 -g "$GRADLE_USER_HOME" --stacktrace 2>&1 \
+            -PreactNativeArchitectures="${TARGET_ABI}" -g "$GRADLE_USER_HOME" --stacktrace 2>&1 \
             | tee "$GITHUB_WORKSPACE/artifacts/gradle.log"
           build_finished=$(date +%s)
           echo "release_build_seconds=$(( build_finished - build_started ))" | tee "$GITHUB_WORKSPACE/artifacts/build-duration.txt"
@@ -224,6 +233,7 @@ jobs:
           AAPT="$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/aapt2 2>/dev/null | tail -1)"
           SIGNER="$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner 2>/dev/null | tail -1)"
           {
+            echo "apk_abi=${TARGET_ABI}"
             echo "apk_sha256=$(sha256sum "$APK_PATH" | cut -d' ' -f1)"
             echo "apk_bytes=$(stat -c %s "$APK_PATH")"
             echo "apk_inputs_hash=${{ steps.inputs.outputs.hash }}"
@@ -233,20 +243,20 @@ jobs:
           grep -q "package: name='$APP_ID'" artifacts/apk-verify.txt \
             || { echo "FAIL: applicationId mismatch"; exit 1; }
           unzip -l "$APK_PATH" | grep -E 'assets/index\.android\.bundle' | tee artifacts/apk-bundle.txt
-          unzip -l "$APK_PATH" | grep -iE 'sqlcipher|libexpo-sqlite|libsqlite' | tee artifacts/apk-native-libs.txt
+          unzip -l "$APK_PATH" | grep -E "lib/${TARGET_ABI}/libexpo-sqlite\.so" | tee artifacts/apk-native-libs.txt
           bash .ci/publish.sh apk-verify || true
 
       - name: Upload APK artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: apk-${{ github.sha }}
+          name: apk-${{ env.TARGET_ABI }}-${{ github.sha }}
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: warn
           retention-days: 14
 
       - name: Record verified APK pointer immediately for reuse on test-only edits
-        if: success()
+        if: success() && env.TARGET_ABI == 'x86_64'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -256,7 +266,7 @@ jobs:
           {
             echo "inputs_hash=${{ steps.inputs.outputs.hash }}"
             echo "run_id=${{ github.run_id }}"
-            echo "artifact_name=apk-${{ github.sha }}"
+            echo "artifact_name=apk-${TARGET_ABI}-${{ github.sha }}"
             echo "commit=${{ github.sha }}"
             echo "apk_sha256=$(sha256sum "$APK_PATH" | cut -d' ' -f1)"
             echo "recorded_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -276,7 +286,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-logs-${{ github.sha }}
+          name: build-logs-${{ env.TARGET_ABI }}-${{ github.sha }}
           path: artifacts/
           if-no-files-found: warn
           retention-days: 14
@@ -284,7 +294,7 @@ jobs:
   emulator:
     name: Run Encrypted SQLCipher & Ledger E2E on Android Emulator
     needs: build
-    if: always() && needs.build.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.mode != 'build-only')
+    if: always() && needs.build.result == 'success' && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'build-only' && (inputs.abi == '' || inputs.abi == 'x86_64')))
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -307,7 +317,7 @@ jobs:
       - name: Download APK from build job
         uses: actions/download-artifact@v4
         with:
-          name: apk-${{ github.sha }}
+          name: apk-${{ env.TARGET_ABI }}-${{ github.sha }}
           path: android/app/build/outputs/apk/release
 
       - name: Re-verify APK before installation
@@ -468,9 +478,20 @@ jobs:
           if [ "$target_flow" = "all" ]; then
             run_isolated ".maestro/phase2-sqlcipher-smoke.yaml"
             run_isolated ".maestro/phase2-finance-people-budgets.yaml"
+            run_isolated ".maestro/phase3-work-payroll.yaml"
             run_isolated ".maestro/phase2-backup-restore.yaml"
 
             # Flow 3B (Mandate #5): TRUE fresh-install restore using Install A's `.swbak` after `pm clear`!
+            fresh_rc=0
+            ARTIFACTS_DIR="artifacts/flows/phase2-fresh-install-restore" APP_ID="$APP_ID" \
+              bash .ci/run-fresh-install-restore.sh || fresh_rc=$?
+            echo "phase2-fresh-install-restore rc=$fresh_rc" | tee -a artifacts/suite-summary.txt
+            if [ "$fresh_rc" -ne 0 ]; then
+              flow_rc=1
+            fi
+          elif [ "$target_flow" = "phase3" ]; then
+            run_isolated ".maestro/phase3-work-payroll.yaml"
+            run_isolated ".maestro/phase2-backup-restore.yaml"
             fresh_rc=0
             ARTIFACTS_DIR="artifacts/flows/phase2-fresh-install-restore" APP_ID="$APP_ID" \
               bash .ci/run-fresh-install-restore.sh || fresh_rc=$?
@@ -488,7 +509,7 @@ jobs:
             {
               echo "inputs_hash=${{ needs.build.outputs.inputs_hash }}"
               echo "run_id=${{ github.run_id }}"
-              echo "artifact_name=apk-${{ github.sha }}"
+              echo "artifact_name=apk-${TARGET_ABI}-${{ github.sha }}"
               echo "commit=${{ github.sha }}"
               echo "apk_sha256=$(sha256sum "$APK_PATH" | cut -d' ' -f1)"
               echo "recorded_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"

@@ -86,6 +86,7 @@ export const deviceRestoreFileGateway: RestoreFileGateway = {
     const active = new File(fileUriOf(activePath));
     const next = new File(fileUriOf(newPath));
 
+    let movedActiveToPrevious = false;
     if (active.exists) {
       const previous = new File(fileUriOf(previousPath));
       if (previous.exists) {
@@ -94,6 +95,7 @@ export const deviceRestoreFileGateway: RestoreFileGateway = {
       // Strictly awaited (B-133) so delete never races copy.
       await active.copy(previous);
       active.delete();
+      movedActiveToPrevious = true;
     }
 
     // Clear any sidecars beside newPath before moving it into place.
@@ -104,7 +106,18 @@ export const deviceRestoreFileGateway: RestoreFileGateway = {
       }
     }
 
-    await next.move(new File(fileUriOf(activePath)));
+    try {
+      await next.move(new File(fileUriOf(activePath)));
+    } catch (err) {
+      if (movedActiveToPrevious) {
+        const prev = new File(fileUriOf(previousPath));
+        const restoredActive = new File(fileUriOf(activePath));
+        if (prev.exists && !restoredActive.exists) {
+          await prev.copy(restoredActive);
+        }
+      }
+      throw err;
+    }
   },
 
   async exists(path: string): Promise<boolean> {

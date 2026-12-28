@@ -25,6 +25,8 @@ import { PeopleDebtService } from '../../src/services/peopleDebtService';
 import { ReconciliationService } from '../../src/services/reconciliationService';
 import { RefundHoldService } from '../../src/services/refundHoldService';
 import { AppLockService } from '../../src/services/security/appLockService';
+import { PayrollService } from '../../src/services/work/payrollService';
+import { WorkCoreService } from '../../src/services/work/workCoreService';
 
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 24, right: 0, bottom: 28, left: 0 }),
@@ -67,12 +69,15 @@ describe('All 5 tab routes and Android-36 safe ShiftWalletTabBar mount and navig
       },
       { getRandomBytes: async (n) => new Uint8Array(nodeRandomBytes(n)) },
     );
+    const workCore = new WorkCoreService(driver, clock, ids);
+    const payroll = new PayrollService(driver, workCore, ledger, clock, ids);
     const book = await ledger.bootstrapBook();
     runtime = {
       kind: 'REAL',
       dbPath,
       resolvedFilePath: dbPath,
       cipherVersion: '4.6.1 community',
+      keyFingerprint: '0123456789abcdef',
       driver: driver as unknown as BootstrappedAppContext['driver'],
       ledger,
       peopleDebt,
@@ -81,9 +86,12 @@ describe('All 5 tab routes and Android-36 safe ShiftWalletTabBar mount and navig
       budgets,
       exporter,
       appLock,
+      workCore,
+      payroll,
       bookId: book.id,
       verifyEncryptionAtRest: async () => ({
         cipherVersion: '4.6.1 community',
+        keyFingerprint: '0123456789abcdef',
         headerIsCiphertext: true,
         wrongKeyRefused: true,
         wrongKeyErrorCode: 'SQLCIPHER_WRONG_KEY',

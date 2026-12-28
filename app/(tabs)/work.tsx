@@ -1,15 +1,19 @@
 import React from 'react';
 
-import { PhaseStatusScreen } from '../../src/features/shell/PhaseStatusScreen';
-import { STRINGS } from '../../src/i18n/strings';
+import { useAppRuntime } from '../../src/features/shell/AppContext';
+import { WorkScreenRoute } from '../../src/features/work/WorkScreenRoute';
 
 export default function WorkTab(): React.JSX.Element {
+  const { context, locale, revision, notifyDataChanged } = useAppRuntime();
   return (
-    <PhaseStatusScreen
-      screenId="work"
-      title={STRINGS.ar.tabs.work}
-      description={STRINGS.ar.modulePlannedNotice}
-      accent="work"
+    <WorkScreenRoute
+      workCore={context.workCore}
+      payroll={context.payroll}
+      ledger={context.ledger}
+      bookId={context.bookId}
+      locale={locale}
+      revision={revision}
+      onDataChanged={notifyDataChanged}
     />
   );
 }

@@ -278,6 +278,12 @@ export function DiagnosticsScreenRoute({
               </Text>
             </View>
 
+            <View testID="diag-key-fingerprint">
+              <Text style={[styles.detail, { textAlign: align }]}>
+                Key FP: {report.keyFingerprint}
+              </Text>
+            </View>
+
             <View testID={report.wrongKeyRefused ? 'diag-wrong-key-pass' : 'diag-wrong-key-fail'}>
               <Text style={[styles.detail, { textAlign: align }]}>
                 Wrong Key: {report.wrongKeyRefused ? `REFUSED (${report.wrongKeyErrorCode ?? ''})` : 'ACCEPTED'}

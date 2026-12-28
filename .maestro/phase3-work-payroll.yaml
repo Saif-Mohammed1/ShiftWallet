@@ -1,0 +1,339 @@
+appId: com.shiftwallet.app
+---
+# Isolated Phase 3 Work Core E2E Flow:
+# Proves multi-job/monthly payroll, overnight shift (15:00-07:00 + 60m break = 900m paid),
+# T32 (completed shift does NOT alter cash), T33 (6000 approved / 1000 advance / 3000 partial -> 4000 cash, 2000 outstanding),
+# T34 (idempotent double-confirm creates strictly ONE journal & receipt), cold restart persistence,
+# balanced double-entry ledger, and real SQLCipher encryption on Android 36.
+
+- launchApp:
+    clearState: true
+    stopApp: true
+- tapOn:
+    text: "Close app"
+    optional: true
+
+# 1. Create Cash account with 0 opening balance in Finance
+- extendedWaitUntil:
+    visible:
+      id: tab-finance
+    timeout: 30000
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: screen-finance
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: finance-account-name-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-account-name-input
+- inputText: "Cash"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-opening-balance-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-opening-balance-input
+- inputText: "0"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-create-account-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-create-account-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*0\\.00.*"
+
+# 2. Switch to Work tab -> Jobs -> Create Monthly 6000 job
+- tapOn:
+    id: tab-work
+- extendedWaitUntil:
+    visible:
+      id: screen-work
+    timeout: 15000
+- tapOn:
+    id: work-section-jobs
+- scrollUntilVisible:
+    element:
+      id: work-job-title-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-job-title-input
+- inputText: "OpsEng"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-job-employer-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-job-employer-input
+- inputText: "Nile"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-wage-monthly
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-wage-monthly
+- scrollUntilVisible:
+    element:
+      id: work-job-rate-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-job-rate-input
+- inputText: "6000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-create-job-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-create-job-btn
+- scrollUntilVisible:
+    element:
+      id: work-feedback-ok
+    direction: UP
+    timeout: 15000
+
+# 3. Calendar -> Add & complete overnight shift (15:00-07:00, 60m unpaid break = 900m paid)
+- scrollUntilVisible:
+    element:
+      id: work-section-calendar
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: work-section-calendar
+- scrollUntilVisible:
+    element:
+      id: work-add-shift-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-add-shift-btn
+- scrollUntilVisible:
+    element:
+      id: work-complete-shift-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: work-complete-shift-btn
+- extendedWaitUntil:
+    visible: ".*COMPLETED.*900m.*"
+    timeout: 15000
+
+# T32 proof: Completed shift MUST NOT touch Cash balance (still 0.00)!
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: finance-available-liquid
+    timeout: 15000
+- assertVisible: ".*0\\.00.*"
+
+# 4. Work -> Payroll -> Create Dec period -> Finalize (6,000.00) -> Advance 1,000 -> Partial 3,000 -> Duplicate check!
+- tapOn:
+    id: tab-work
+- scrollUntilVisible:
+    element:
+      id: work-section-payroll
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: work-section-payroll
+- scrollUntilVisible:
+    element:
+      id: work-create-period-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-create-period-btn
+- scrollUntilVisible:
+    element:
+      id: work-finalize-period-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: work-finalize-period-btn
+- scrollUntilVisible:
+    element:
+      id: work-kpi-earned
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*6,000\\.00.*"
+
+# Advance 1,000
+- scrollUntilVisible:
+    element:
+      id: work-receipt-advance
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-advance
+- scrollUntilVisible:
+    element:
+      id: work-receipt-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-amount-input
+- inputText: "1000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-receipt-key-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-key-input
+- inputText: "e2e-adv-1"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-record-receipt-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-record-receipt-btn
+- scrollUntilVisible:
+    element:
+      id: work-kpi-received
+    direction: UP
+    timeout: 15000
+- assertVisible: ".*1,000\\.00.*"
+- assertVisible: ".*5,000\\.00.*"
+
+# Partial 3,000 -> Total received 4,000.00, Outstanding 2,000.00 (T33)
+- scrollUntilVisible:
+    element:
+      id: work-receipt-partial
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-partial
+- scrollUntilVisible:
+    element:
+      id: work-receipt-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-amount-input
+- inputText: "3000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-receipt-key-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-key-input
+- eraseText: 20
+- inputText: "e2e-part-1"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-record-receipt-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-record-receipt-btn
+- scrollUntilVisible:
+    element:
+      id: work-kpi-received
+    direction: UP
+    timeout: 15000
+- assertVisible: ".*4,000\\.00.*"
+- assertVisible: ".*2,000\\.00.*"
+
+# T34 proof: Repeat identical idempotency key e2e-part-1 -> deduplicated, cash STILL 4,000.00!
+- scrollUntilVisible:
+    element:
+      id: work-receipt-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-amount-input
+- inputText: "3000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-record-receipt-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-record-receipt-btn
+- scrollUntilVisible:
+    element:
+      id: work-kpi-received
+    direction: UP
+    timeout: 15000
+- assertVisible: ".*4,000\\.00.*"
+- assertVisible: ".*2,000\\.00.*"
+
+# Verify Finance Cash balance == 4,000.00 (single posted income for advance + partial, zero duplicate)
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: finance-available-liquid
+    timeout: 15000
+- assertVisible: ".*4,000\\.00.*"
+
+# 5. Cold restart -> verify 4,000.00 Cash, 4,000.00 Received, 2,000.00 Outstanding & SQLCipher integrity
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: tab-finance
+    timeout: 30000
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: finance-available-liquid
+    timeout: 15000
+- assertVisible: ".*4,000\\.00.*"
+
+- tapOn:
+    id: tab-work
+- extendedWaitUntil:
+    visible:
+      id: work-kpi-received
+    timeout: 15000
+- assertVisible: ".*4,000\\.00.*"
+- assertVisible: ".*2,000\\.00.*"
+
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: diag-run-security-check
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: diag-run-security-check
+- extendedWaitUntil:
+    visible:
+      id: diag-verdict-pass
+    timeout: 15000
+- assertVisible:
+    id: diag-ledger-balanced-pass
+- assertVisible:
+    id: diag-key-fingerprint

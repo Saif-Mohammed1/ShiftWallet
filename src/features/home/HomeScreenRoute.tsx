@@ -5,10 +5,12 @@ import { arabicAlign } from '../../i18n/direction';
 import type { AppLocale } from '../../i18n/formatDate';
 import { formatMoneyDisplay } from '../../i18n/formatMoney';
 import type { BookBalancesSummary, LedgerService } from '../../services/ledgerService';
+import type { PayrollService } from '../../services/work/payrollService';
 import { LIGHT_PALETTE, RADIUS, SPACING, TYPOGRAPHY } from '../../ui/theme/tokens';
 
 export interface HomeScreenRouteProps {
   readonly ledger: LedgerService;
+  readonly payroll?: PayrollService;
   readonly bookId: string;
   readonly locale?: AppLocale;
   readonly revision?: number;
@@ -17,16 +19,23 @@ export interface HomeScreenRouteProps {
 /**
  * Live Home Overview screen derived strictly from `journal_postings` (Master Spec §2.1 & §7).
  * Separates Available Liquid, Allocated Savings, Receivables, Liabilities, and Net Worth
- * without ever double-counting funds.
+ * without ever double-counting funds or mixing expected/earned salary into cash liquidity.
  */
 export function HomeScreenRoute({
   ledger,
+  payroll,
   bookId,
   locale = 'ar',
   revision = 0,
 }: HomeScreenRouteProps): React.JSX.Element {
   const [summary, setSummary] = useState<BookBalancesSummary | null>(null);
   const [txnCount, setTxnCount] = useState(0);
+  const [workKpi, setWorkKpi] = useState<{
+    readonly expectedNetMinor: number;
+    readonly earnedNetMinor: number;
+    readonly receivedMinor: number;
+    readonly outstandingMinor: number;
+  } | null>(null);
   const align = locale === 'ar' ? arabicAlign(true) : 'left';
 
   const load = useCallback(async () => {
@@ -36,7 +45,11 @@ export function HomeScreenRoute({
     ]);
     setSummary(bal);
     setTxnCount(txns.length);
-  }, [bookId, ledger]);
+    if (payroll) {
+      const kpi = await payroll.getWorkKpiOverview(bookId, '2026-01-01', '2026-12-31');
+      setWorkKpi(kpi);
+    }
+  }, [bookId, ledger, payroll]);
 
   useEffect(() => {
     void load();
@@ -85,6 +98,24 @@ export function HomeScreenRoute({
           </Text>
         </View>
       </View>
+
+      {workKpi !== null && (
+        <View testID="home-work-summary" style={styles.card}>
+          <Text style={[styles.cardTitle, { textAlign: align }]}>
+            {locale === 'ar' ? 'ملخص العمل والرواتب (منفصل عن السيولة)' : 'Work & Payroll (Separate from Cash)'}
+          </Text>
+          <Text style={[styles.detail, { textAlign: align }]}>
+            {locale === 'ar'
+              ? `المتوقع: ${fmt(workKpi.expectedNetMinor)} | المستحق: ${fmt(workKpi.earnedNetMinor)}`
+              : `Expected: ${fmt(workKpi.expectedNetMinor)} | Earned: ${fmt(workKpi.earnedNetMinor)}`}
+          </Text>
+          <Text style={[styles.detail, { textAlign: align }]}>
+            {locale === 'ar'
+              ? `المستلم فعليًا: ${fmt(workKpi.receivedMinor)} | المتبقي: ${fmt(workKpi.outstandingMinor)}`
+              : `Received: ${fmt(workKpi.receivedMinor)} | Outstanding: ${fmt(workKpi.outstandingMinor)}`}
+          </Text>
+        </View>
+      )}
 
       <View style={styles.card}>
         <Text style={[styles.cardTitle, { textAlign: align }]}>

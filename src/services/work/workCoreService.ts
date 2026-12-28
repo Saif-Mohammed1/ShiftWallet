@@ -1,0 +1,1431 @@
+import type { Clock } from '../../core/domain/clock';
+import { DomainError } from '../../core/domain/errors';
+import type { IdGenerator } from '../../core/domain/ids';
+import {
+  DEFAULT_OVERTIME_POLICY,
+  type OvertimeAndModifierPolicy,
+  type PayAllowanceRule,
+  type PayDeductionRule,
+  type PayRateVersionSpec,
+  type ShiftStatus,
+  type WageMode,
+} from '../../core/domain/work/payrollEngine';
+import {
+  generateRotationOccurrences,
+  validateRotationPattern,
+  type RotationPatternSpec,
+  type RotationSlot,
+} from '../../core/domain/work/rotation';
+import {
+  addDaysToLocalDate,
+  computeNightOverlapMinutes,
+  computePaidMinutes,
+  computeShiftDurationMinutes,
+  computeUniqueWorkedMinutes,
+  daysInMonth,
+  detectShiftOverlaps,
+  formatLocalDate,
+  parseLocalDate,
+  resolveShiftInstants,
+  validateShiftBreaks,
+  type DstDisambiguation,
+  type ShiftBreakInterval,
+} from '../../core/domain/work/shiftTime';
+import type { SqlDriver } from '../../core/ports/storage';
+import { assertNonNegativeMinor, type MinorUnits } from '../../domain/money/money';
+
+export type ContractType = 'FULL_TIME' | 'PART_TIME' | 'CONTRACT' | 'FREELANCE' | 'MIXED';
+export type PayPeriodKind = 'WEEKLY' | 'BIWEEKLY' | 'SEMIMONTHLY' | 'MONTHLY' | 'CUSTOM';
+export type LeaveCode = 'ANNUAL' | 'SICK' | 'UNPAID' | 'COMPENSATORY' | 'PUBLIC_HOLIDAY' | 'CUSTOM';
+export type LeaveEventStatus = 'PLANNED' | 'APPROVED' | 'TAKEN' | 'CANCELLED';
+
+export interface JobRecord {
+  readonly id: string;
+  readonly bookId: string;
+  readonly titleEn: string;
+  readonly titleAr: string;
+  readonly employerName: string;
+  readonly workplaceName: string | null;
+  readonly contractType: ContractType;
+  readonly currencyCode: string;
+  readonly timezone: string;
+  readonly colorHex: string;
+  readonly iconGlyph: string;
+  readonly defaultPayPeriodKind: PayPeriodKind;
+  readonly cutoffDay: number;
+  readonly note: string | null;
+  readonly archivedAtUtc: string | null;
+  readonly createdAtUtc: string;
+}
+
+export interface ShiftTemplateRecord {
+  readonly id: string;
+  readonly jobId: string;
+  readonly nameEn: string;
+  readonly nameAr: string;
+  readonly abbreviation: string;
+  readonly colorHex: string;
+  readonly iconGlyph: string;
+  readonly startLocalMin: number;
+  readonly durationMin: number;
+  readonly unpaidBreakMin: number;
+  readonly paidBreakMin: number;
+  readonly isOffDay: boolean;
+  readonly defaultNote: string | null;
+  readonly archivedAtUtc: string | null;
+}
+
+export interface ShiftRecord {
+  readonly id: string;
+  readonly bookId: string;
+  readonly jobId: string;
+  readonly templateId: string | null;
+  readonly rotationPatternId: string | null;
+  readonly occurrenceKey: string | null;
+  readonly localDate: string;
+  readonly timezone: string;
+  readonly plannedStartUtc: string;
+  readonly plannedEndUtc: string;
+  readonly plannedDurationMin: number;
+  readonly plannedUnpaidBreakMin: number;
+  readonly plannedPaidBreakMin: number;
+  readonly actualStartUtc: string | null;
+  readonly actualEndUtc: string | null;
+  readonly actualDurationMin: number | null;
+  readonly actualUnpaidBreakMin: number | null;
+  readonly actualPaidBreakMin: number | null;
+  readonly status: ShiftStatus;
+  readonly isException: boolean;
+  readonly overlapAcknowledged: boolean;
+  readonly overlapReason: string | null;
+  readonly isHoliday: boolean;
+  readonly customColorHex: string | null;
+  readonly customLabel: string | null;
+  readonly note: string | null;
+}
+
+export interface LeaveTypeRecord {
+  readonly id: string;
+  readonly jobId: string;
+  readonly code: LeaveCode;
+  readonly nameEn: string;
+  readonly nameAr: string;
+  readonly isPaid: boolean;
+  readonly payFactorBps: number;
+  readonly annualQuotaMin: number;
+}
+
+export interface LeaveEventRecord {
+  readonly id: string;
+  readonly bookId: string;
+  readonly jobId: string;
+  readonly leaveTypeId: string;
+  readonly localDate: string;
+  readonly minutes: number;
+  readonly status: LeaveEventStatus;
+  readonly note: string | null;
+}
+
+export interface LeaveBalanceSummary {
+  readonly leaveType: LeaveTypeRecord;
+  readonly usedMinutes: number;
+  readonly plannedMinutes: number;
+  readonly remainingMinutes: number;
+}
+
+export interface CalendarDayCell {
+  readonly localDate: string;
+  readonly dayOfMonth: number;
+  readonly shifts: readonly ShiftRecord[];
+  readonly leaves: readonly LeaveEventRecord[];
+  readonly totalPlannedPaidMin: number;
+  readonly totalActualPaidMin: number;
+}
+
+interface JobRow {
+  id: string;
+  book_id: string;
+  title_en: string;
+  title_ar: string;
+  employer_name: string;
+  workplace_name: string | null;
+  contract_type: ContractType;
+  currency_code: string;
+  timezone: string;
+  color_hex: string;
+  icon_glyph: string;
+  default_pay_period_kind: PayPeriodKind;
+  cutoff_day: number;
+  note: string | null;
+  archived_at_utc: string | null;
+  created_at_utc: string;
+}
+
+interface RateRow {
+  id: string;
+  job_id: string;
+  version_number: number;
+  effective_from: string;
+  effective_to: string | null;
+  wage_mode: WageMode;
+  currency_code: string;
+  base_rate_minor: number;
+  monthly_salary_minor: number | null;
+  daily_standard_min: number;
+  weekly_standard_min: number;
+  expected_work_days_per_period: number;
+  prorate_fixed_salary: number;
+  overtime_policy_json: string;
+  allowances_json: string;
+  deductions_json: string;
+}
+
+interface TemplateRow {
+  id: string;
+  job_id: string;
+  name_en: string;
+  name_ar: string;
+  abbreviation: string;
+  color_hex: string;
+  icon_glyph: string;
+  start_local_min: number;
+  duration_min: number;
+  unpaid_break_min: number;
+  paid_break_min: number;
+  is_off_day: number;
+  default_note: string | null;
+  archived_at_utc: string | null;
+}
+
+interface ShiftRow {
+  id: string;
+  book_id: string;
+  job_id: string;
+  template_id: string | null;
+  rotation_pattern_id: string | null;
+  occurrence_key: string | null;
+  local_date: string;
+  timezone: string;
+  planned_start_utc: string;
+  planned_end_utc: string;
+  planned_duration_min: number;
+  planned_unpaid_break_min: number;
+  planned_paid_break_min: number;
+  actual_start_utc: string | null;
+  actual_end_utc: string | null;
+  actual_duration_min: number | null;
+  actual_unpaid_break_min: number | null;
+  actual_paid_break_min: number | null;
+  status: ShiftStatus;
+  is_exception: number;
+  overlap_acknowledged: number;
+  overlap_reason: string | null;
+  is_holiday: number;
+  custom_color_hex: string | null;
+  custom_label: string | null;
+  note: string | null;
+}
+
+function mapJob(r: JobRow): JobRecord {
+  return {
+    id: r.id,
+    bookId: r.book_id,
+    titleEn: r.title_en,
+    titleAr: r.title_ar,
+    employerName: r.employer_name,
+    workplaceName: r.workplace_name,
+    contractType: r.contract_type,
+    currencyCode: r.currency_code,
+    timezone: r.timezone,
+    colorHex: r.color_hex,
+    iconGlyph: r.icon_glyph,
+    defaultPayPeriodKind: r.default_pay_period_kind,
+    cutoffDay: r.cutoff_day,
+    note: r.note,
+    archivedAtUtc: r.archived_at_utc,
+    createdAtUtc: r.created_at_utc,
+  };
+}
+
+function mapRate(r: RateRow): PayRateVersionSpec {
+  const parsedPolicy = JSON.parse(r.overtime_policy_json) as Partial<OvertimeAndModifierPolicy>;
+  return {
+    id: r.id,
+    versionNumber: r.version_number,
+    effectiveFrom: r.effective_from,
+    effectiveTo: r.effective_to,
+    wageMode: r.wage_mode,
+    currencyCode: r.currency_code,
+    baseRateMinor: r.base_rate_minor,
+    monthlySalaryMinor: r.monthly_salary_minor,
+    dailyStandardMin: r.daily_standard_min,
+    weeklyStandardMin: r.weekly_standard_min,
+    expectedWorkDaysPerPeriod: r.expected_work_days_per_period,
+    prorateFixedSalary: r.prorate_fixed_salary === 1,
+    policy: { ...DEFAULT_OVERTIME_POLICY, ...parsedPolicy },
+    allowances: JSON.parse(r.allowances_json) as PayAllowanceRule[],
+    deductions: JSON.parse(r.deductions_json) as PayDeductionRule[],
+  };
+}
+
+function mapTemplate(r: TemplateRow): ShiftTemplateRecord {
+  return {
+    id: r.id,
+    jobId: r.job_id,
+    nameEn: r.name_en,
+    nameAr: r.name_ar,
+    abbreviation: r.abbreviation,
+    colorHex: r.color_hex,
+    iconGlyph: r.icon_glyph,
+    startLocalMin: r.start_local_min,
+    durationMin: r.duration_min,
+    unpaidBreakMin: r.unpaid_break_min,
+    paidBreakMin: r.paid_break_min,
+    isOffDay: r.is_off_day === 1,
+    defaultNote: r.default_note,
+    archivedAtUtc: r.archived_at_utc,
+  };
+}
+
+function mapShift(r: ShiftRow): ShiftRecord {
+  return {
+    id: r.id,
+    bookId: r.book_id,
+    jobId: r.job_id,
+    templateId: r.template_id,
+    rotationPatternId: r.rotation_pattern_id,
+    occurrenceKey: r.occurrence_key,
+    localDate: r.local_date,
+    timezone: r.timezone,
+    plannedStartUtc: r.planned_start_utc,
+    plannedEndUtc: r.planned_end_utc,
+    plannedDurationMin: r.planned_duration_min,
+    plannedUnpaidBreakMin: r.planned_unpaid_break_min,
+    plannedPaidBreakMin: r.planned_paid_break_min,
+    actualStartUtc: r.actual_start_utc,
+    actualEndUtc: r.actual_end_utc,
+    actualDurationMin: r.actual_duration_min,
+    actualUnpaidBreakMin: r.actual_unpaid_break_min,
+    actualPaidBreakMin: r.actual_paid_break_min,
+    status: r.status,
+    isException: r.is_exception === 1,
+    overlapAcknowledged: r.overlap_acknowledged === 1,
+    overlapReason: r.overlap_reason,
+    isHoliday: r.is_holiday === 1,
+    customColorHex: r.custom_color_hex,
+    customLabel: r.custom_label,
+    note: r.note,
+  };
+}
+
+/**
+ * Work Core Service (Phase 3 — W01..W10, W13, T23..T27, T30, T32).
+ *
+ * Guarantees:
+ * - Multiple jobs/employers with independent timezones, currencies, and rate version histories.
+ * - Completing or editing shifts NEVER posts a financial ledger entry (T32).
+ * - Rotation regeneration preserves user exceptions and actual recorded hours (T26, T27).
+ * - Break bounds & overlap validation and missing clock-out guard enforced before DB write (T24).
+ */
+export class WorkCoreService {
+  constructor(
+    private readonly driver: SqlDriver,
+    private readonly clock: Clock,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  async createJob(params: {
+    readonly bookId: string;
+    readonly titleEn: string;
+    readonly titleAr?: string;
+    readonly employerName: string;
+    readonly workplaceName?: string | null;
+    readonly contractType?: ContractType;
+    readonly currencyCode?: string;
+    readonly timezone?: string;
+    readonly colorHex?: string;
+    readonly iconGlyph?: string;
+    readonly defaultPayPeriodKind?: PayPeriodKind;
+    readonly cutoffDay?: number;
+    readonly note?: string | null;
+    readonly initialRate?: {
+      readonly effectiveFrom: string;
+      readonly wageMode: WageMode;
+      readonly baseRateMinor: MinorUnits;
+      readonly monthlySalaryMinor?: MinorUnits | null;
+      readonly dailyStandardMin?: number;
+      readonly weeklyStandardMin?: number;
+      readonly expectedWorkDaysPerPeriod?: number;
+      readonly prorateFixedSalary?: boolean;
+      readonly policy?: Partial<OvertimeAndModifierPolicy>;
+      readonly allowances?: readonly PayAllowanceRule[];
+      readonly deductions?: readonly PayDeductionRule[];
+      readonly note?: string | null;
+    };
+  }): Promise<{ readonly job: JobRecord; readonly initialRateVersion: PayRateVersionSpec | null }> {
+    const titleEn = params.titleEn.trim();
+    const titleAr = (params.titleAr ?? params.titleEn).trim();
+    const employerName = params.employerName.trim();
+    if (!titleEn || !employerName) {
+      throw new DomainError('INVALID_INPUT', 'Job title and employer name are required');
+    }
+
+    const now = this.clock.nowIso();
+    const jobId = this.ids.next('job');
+    const currencyCode = params.currencyCode ?? 'EGP';
+    const timezone = params.timezone ?? 'Africa/Cairo';
+    const contractType = params.contractType ?? 'FULL_TIME';
+    const colorHex = params.colorHex ?? '#6D28D9';
+    const iconGlyph = params.iconGlyph ?? '◷';
+    const defaultPayPeriodKind = params.defaultPayPeriodKind ?? 'MONTHLY';
+    const cutoffDay = params.cutoffDay ?? 1;
+
+    await this.driver.transaction(async (tx) => {
+      await tx.run(
+        `INSERT INTO jobs (
+          id, book_id, title_en, title_ar, employer_name, workplace_name, contract_type,
+          currency_code, timezone, color_hex, icon_glyph, default_pay_period_kind, cutoff_day,
+          note, created_at_utc, updated_at_utc
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          jobId,
+          params.bookId,
+          titleEn,
+          titleAr,
+          employerName,
+          params.workplaceName ?? null,
+          contractType,
+          currencyCode,
+          timezone,
+          colorHex,
+          iconGlyph,
+          defaultPayPeriodKind,
+          cutoffDay,
+          params.note ?? null,
+          now,
+          now,
+        ],
+      );
+
+      // Seed default leave types for this job (Annual paid, Sick paid, Unpaid absence)
+      const defaultLeaves: {
+        code: LeaveCode;
+        en: string;
+        ar: string;
+        paid: number;
+        bps: number;
+        quotaMin: number;
+      }[] = [
+        { code: 'ANNUAL', en: 'Annual Leave', ar: 'إجازة سنوية', paid: 1, bps: 10000, quotaMin: 21 * 480 },
+        { code: 'SICK', en: 'Sick Leave', ar: 'إجازة مرضية', paid: 1, bps: 10000, quotaMin: 14 * 480 },
+        { code: 'UNPAID', en: 'Unpaid Leave / Absence', ar: 'إجازة بدون أجر / غياب', paid: 0, bps: 0, quotaMin: 0 },
+      ];
+      for (const lv of defaultLeaves) {
+        await tx.run(
+          `INSERT INTO leave_types (id, job_id, code, name_en, name_ar, is_paid, pay_factor_bps, annual_quota_min, created_at_utc)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [this.ids.next('lvt'), jobId, lv.code, lv.en, lv.ar, lv.paid, lv.bps, lv.quotaMin, now],
+        );
+      }
+
+      await tx.run(
+        `INSERT INTO audit_events (id, book_id, entity_type, entity_id, action, after_json, created_at_utc)
+         VALUES (?, ?, 'job', ?, 'CREATE', ?, ?)`,
+        [this.ids.next('aud'), params.bookId, jobId, JSON.stringify({ titleEn, employerName }), now],
+      );
+    });
+
+    let initialRateVersion: PayRateVersionSpec | null = null;
+    if (params.initialRate) {
+      initialRateVersion = await this.createPayRateVersion({
+        jobId,
+        bookId: params.bookId,
+        currencyCode,
+        ...params.initialRate,
+      });
+    }
+
+    const job = await this.getJobOrThrow(jobId);
+    return { job, initialRateVersion };
+  }
+
+  async getJobOrThrow(jobId: string): Promise<JobRecord> {
+    const row = await this.driver.get<JobRow>('SELECT * FROM jobs WHERE id = ?', [jobId]);
+    if (!row) {
+      throw new DomainError('JOB_NOT_FOUND', `Job "${jobId}" not found`);
+    }
+    return mapJob(row);
+  }
+
+  async listJobs(bookId: string, includeArchived = false): Promise<readonly JobRecord[]> {
+    const rows = await this.driver.all<JobRow>(
+      includeArchived
+        ? 'SELECT * FROM jobs WHERE book_id = ? ORDER BY created_at_utc ASC'
+        : 'SELECT * FROM jobs WHERE book_id = ? AND archived_at_utc IS NULL ORDER BY created_at_utc ASC',
+      [bookId],
+    );
+    return rows.map(mapJob);
+  }
+
+  async archiveJob(jobId: string): Promise<void> {
+    const job = await this.getJobOrThrow(jobId);
+    const now = this.clock.nowIso();
+    await this.driver.run('UPDATE jobs SET archived_at_utc = ?, updated_at_utc = ? WHERE id = ?', [
+      now,
+      now,
+      job.id,
+    ]);
+  }
+
+  /**
+   * Adds an effective-dated pay rate version (W13, T30).
+   * Automatically closes `effective_to` on the immediately preceding open version to
+   * `effectiveFrom - 1 day` WITHOUT mutating prior historical amounts, and refuses
+   * retroactive effective dates that would alter an already FINALIZED pay period.
+   */
+  async createPayRateVersion(params: {
+    readonly jobId: string;
+    readonly bookId?: string;
+    readonly effectiveFrom: string;
+    readonly effectiveTo?: string | null;
+    readonly wageMode: WageMode;
+    readonly currencyCode?: string;
+    readonly baseRateMinor: MinorUnits;
+    readonly monthlySalaryMinor?: MinorUnits | null;
+    readonly dailyStandardMin?: number;
+    readonly weeklyStandardMin?: number;
+    readonly expectedWorkDaysPerPeriod?: number;
+    readonly prorateFixedSalary?: boolean;
+    readonly policy?: Partial<OvertimeAndModifierPolicy>;
+    readonly allowances?: readonly PayAllowanceRule[];
+    readonly deductions?: readonly PayDeductionRule[];
+    readonly note?: string | null;
+  }): Promise<PayRateVersionSpec> {
+    parseLocalDate(params.effectiveFrom);
+    if (params.effectiveTo) parseLocalDate(params.effectiveTo);
+    assertNonNegativeMinor(params.baseRateMinor, 'baseRateMinor');
+    if (params.monthlySalaryMinor !== undefined && params.monthlySalaryMinor !== null) {
+      assertNonNegativeMinor(params.monthlySalaryMinor, 'monthlySalaryMinor');
+    }
+
+    const job = await this.getJobOrThrow(params.jobId);
+    const now = this.clock.nowIso();
+    const rateId = this.ids.next('prv');
+    const policy: OvertimeAndModifierPolicy = {
+      ...DEFAULT_OVERTIME_POLICY,
+      ...(params.policy ?? {}),
+    };
+
+    await this.driver.transaction(async (tx) => {
+      // Guard T30: refuse adding a rate version whose effectiveFrom falls inside a FINALIZED period
+      const finalizedConflict = await tx.get<{ id: string; start_date: string; end_date: string }>(
+        `SELECT id, start_date, end_date FROM pay_periods
+         WHERE job_id = ? AND status = 'FINALIZED' AND end_date >= ?`,
+        [job.id, params.effectiveFrom],
+      );
+      if (finalizedConflict) {
+        throw new DomainError(
+          'PAY_PERIOD_LOCKED',
+          `Cannot apply new pay rate from ${params.effectiveFrom}: finalized pay period ${finalizedConflict.start_date}..${finalizedConflict.end_date} is immutable`,
+        );
+      }
+
+      const existing = await tx.all<RateRow>(
+        'SELECT * FROM pay_rate_versions WHERE job_id = ? ORDER BY version_number DESC',
+        [job.id],
+      );
+      const nextVersion = existing.length > 0 ? existing[0]!.version_number + 1 : 1;
+
+      if (existing.length > 0) {
+        const latest = existing[0]!;
+        if (params.effectiveFrom <= latest.effective_from) {
+          throw new DomainError(
+            'PAY_RATE_OVERLAP',
+            `New rate effectiveFrom (${params.effectiveFrom}) must be strictly after latest version effectiveFrom (${latest.effective_from})`,
+          );
+        }
+        // Close prior open-ended version cleanly at effectiveFrom - 1 day
+        if (latest.effective_to === null || latest.effective_to >= params.effectiveFrom) {
+          const closedTo = addDaysToLocalDate(params.effectiveFrom, -1);
+          await tx.run('UPDATE pay_rate_versions SET effective_to = ? WHERE id = ?', [
+            closedTo,
+            latest.id,
+          ]);
+        }
+      }
+
+      await tx.run(
+        `INSERT INTO pay_rate_versions (
+          id, job_id, version_number, effective_from, effective_to, wage_mode, currency_code,
+          base_rate_minor, monthly_salary_minor, daily_standard_min, weekly_standard_min,
+          expected_work_days_per_period, prorate_fixed_salary, overtime_policy_json,
+          allowances_json, deductions_json, note, created_at_utc
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          rateId,
+          job.id,
+          nextVersion,
+          params.effectiveFrom,
+          params.effectiveTo ?? null,
+          params.wageMode,
+          params.currencyCode ?? job.currencyCode,
+          params.baseRateMinor,
+          params.monthlySalaryMinor ?? null,
+          params.dailyStandardMin ?? 480,
+          params.weeklyStandardMin ?? 2400,
+          params.expectedWorkDaysPerPeriod ?? 22,
+          params.prorateFixedSalary ? 1 : 0,
+          JSON.stringify(policy),
+          JSON.stringify(params.allowances ?? []),
+          JSON.stringify(params.deductions ?? []),
+          params.note ?? null,
+          now,
+        ],
+      );
+
+      await tx.run(
+        `INSERT INTO audit_events (id, book_id, entity_type, entity_id, action, after_json, created_at_utc)
+         VALUES (?, ?, 'pay_rate_version', ?, 'CREATE', ?, ?)`,
+        [
+          this.ids.next('aud'),
+          params.bookId ?? job.bookId,
+          rateId,
+          JSON.stringify({
+            jobId: job.id,
+            versionNumber: nextVersion,
+            effectiveFrom: params.effectiveFrom,
+            wageMode: params.wageMode,
+            baseRateMinor: params.baseRateMinor,
+          }),
+          now,
+        ],
+      );
+    });
+
+    const row = await this.driver.get<RateRow>('SELECT * FROM pay_rate_versions WHERE id = ?', [
+      rateId,
+    ]);
+    return mapRate(row!);
+  }
+
+  async listPayRateVersions(jobId: string): Promise<readonly PayRateVersionSpec[]> {
+    const rows = await this.driver.all<RateRow>(
+      'SELECT * FROM pay_rate_versions WHERE job_id = ? ORDER BY version_number ASC',
+      [jobId],
+    );
+    return rows.map(mapRate);
+  }
+
+  async createShiftTemplate(params: {
+    readonly jobId: string;
+    readonly nameEn: string;
+    readonly nameAr?: string;
+    readonly abbreviation: string;
+    readonly colorHex?: string;
+    readonly iconGlyph?: string;
+    readonly startLocalMin: number;
+    readonly durationMin: number;
+    readonly unpaidBreakMin?: number;
+    readonly paidBreakMin?: number;
+    readonly isOffDay?: boolean;
+    readonly defaultNote?: string | null;
+  }): Promise<ShiftTemplateRecord> {
+    const job = await this.getJobOrThrow(params.jobId);
+    if (job.archivedAtUtc) {
+      throw new DomainError('JOB_ARCHIVED', `Job "${job.titleEn}" is archived`);
+    }
+    const nameEn = params.nameEn.trim();
+    const nameAr = (params.nameAr ?? params.nameEn).trim();
+    const abbr = params.abbreviation.trim().slice(0, 4);
+    if (!nameEn || !abbr) {
+      throw new DomainError('INVALID_INPUT', 'Template name and abbreviation are required');
+    }
+    if (params.durationMin <= 0 || params.durationMin > 1440) {
+      throw new DomainError('SHIFT_INVALID_TIME_RANGE', 'Template duration must be in 1..1440 min');
+    }
+    const unpaidBreakMin = params.unpaidBreakMin ?? 0;
+    const paidBreakMin = params.paidBreakMin ?? 0;
+    if (unpaidBreakMin < 0 || paidBreakMin < 0 || unpaidBreakMin >= params.durationMin) {
+      throw new DomainError('SHIFT_BREAK_OUT_OF_RANGE', 'Invalid template break minutes');
+    }
+
+    const id = this.ids.next('stpl');
+    const now = this.clock.nowIso();
+    await this.driver.run(
+      `INSERT INTO shift_templates (
+        id, job_id, name_en, name_ar, abbreviation, color_hex, icon_glyph,
+        start_local_min, duration_min, unpaid_break_min, paid_break_min, is_off_day,
+        default_note, created_at_utc
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        job.id,
+        nameEn,
+        nameAr,
+        abbr,
+        params.colorHex ?? job.colorHex,
+        params.iconGlyph ?? '☀',
+        params.startLocalMin,
+        params.durationMin,
+        unpaidBreakMin,
+        paidBreakMin,
+        params.isOffDay ? 1 : 0,
+        params.defaultNote ?? null,
+        now,
+      ],
+    );
+    const row = await this.driver.get<TemplateRow>('SELECT * FROM shift_templates WHERE id = ?', [id]);
+    return mapTemplate(row!);
+  }
+
+  async listShiftTemplates(jobId: string): Promise<readonly ShiftTemplateRecord[]> {
+    const rows = await this.driver.all<TemplateRow>(
+      'SELECT * FROM shift_templates WHERE job_id = ? AND archived_at_utc IS NULL ORDER BY created_at_utc ASC',
+      [jobId],
+    );
+    return rows.map(mapTemplate);
+  }
+
+  /**
+   * Creates a shift (supports overnight crossing midnight, DST disambiguation, breaks,
+   * and explicit overlap acknowledgement across jobs). NEVER touches financial ledger (T32).
+   */
+  async createShift(params: {
+    readonly bookId: string;
+    readonly jobId: string;
+    readonly localDate: string;
+    readonly startLocalMin?: number;
+    readonly endLocalMin?: number;
+    readonly templateId?: string | null;
+    readonly plannedStartUtc?: string;
+    readonly plannedEndUtc?: string;
+    readonly plannedUnpaidBreakMin?: number;
+    readonly plannedPaidBreakMin?: number;
+    readonly breaks?: readonly ShiftBreakInterval[];
+    readonly status?: Exclude<ShiftStatus, 'COMPLETED'>;
+    readonly isException?: boolean;
+    readonly isHoliday?: boolean;
+    readonly allowOverlap?: boolean;
+    readonly overlapReason?: string | null;
+    readonly startDisambiguation?: DstDisambiguation;
+    readonly endDisambiguation?: DstDisambiguation;
+    readonly customColorHex?: string | null;
+    readonly customLabel?: string | null;
+    readonly note?: string | null;
+    readonly rotationPatternId?: string | null;
+    readonly occurrenceKey?: string | null;
+  }): Promise<ShiftRecord> {
+    parseLocalDate(params.localDate);
+    const job = await this.getJobOrThrow(params.jobId);
+    if (job.archivedAtUtc) {
+      throw new DomainError('JOB_ARCHIVED', `Job "${job.titleEn}" is archived`);
+    }
+
+    let template: ShiftTemplateRecord | null = null;
+    if (params.templateId) {
+      const tRow = await this.driver.get<TemplateRow>(
+        'SELECT * FROM shift_templates WHERE id = ? AND job_id = ?',
+        [params.templateId, job.id],
+      );
+      if (!tRow) {
+        throw new DomainError('SHIFT_TEMPLATE_NOT_FOUND', `Shift template "${params.templateId}" not found`);
+      }
+      template = mapTemplate(tRow);
+    }
+
+    let plannedStartUtc: string;
+    let plannedEndUtc: string;
+    let plannedDurationMin: number;
+
+    if (params.plannedStartUtc && params.plannedEndUtc) {
+      plannedStartUtc = params.plannedStartUtc;
+      plannedEndUtc = params.plannedEndUtc;
+      plannedDurationMin = computeShiftDurationMinutes(plannedStartUtc, plannedEndUtc);
+    } else {
+      const startMin = params.startLocalMin ?? template?.startLocalMin;
+      let endMin = params.endLocalMin;
+      if (startMin === undefined) {
+        throw new DomainError('INVALID_INPUT', 'Either plannedStartUtc/EndUtc, startLocalMin, or templateId is required');
+      }
+      if (endMin === undefined && template) {
+        endMin = (startMin + template.durationMin) % 1440;
+      }
+      if (endMin === undefined) {
+        throw new DomainError('INVALID_INPUT', 'Shift endLocalMin or templateId is required');
+      }
+      const resolved = resolveShiftInstants({
+        localDate: params.localDate,
+        startLocalMin: startMin,
+        endLocalMin: endMin,
+        timeZone: job.timezone,
+        startDisambiguation: params.startDisambiguation,
+        endDisambiguation: params.endDisambiguation,
+      });
+      plannedStartUtc = resolved.startUtc;
+      plannedEndUtc = resolved.endUtc;
+      plannedDurationMin = resolved.durationMin;
+    }
+
+    let unpaidBreakMin = params.plannedUnpaidBreakMin ?? template?.unpaidBreakMin ?? 0;
+    let paidBreakMin = params.plannedPaidBreakMin ?? template?.paidBreakMin ?? 0;
+
+    if (params.breaks && params.breaks.length > 0) {
+      const validated = validateShiftBreaks(plannedStartUtc, plannedEndUtc, params.breaks);
+      unpaidBreakMin = validated.unpaidBreakMin;
+      paidBreakMin = validated.paidBreakMin;
+    } else {
+      computePaidMinutes(plannedDurationMin, unpaidBreakMin);
+    }
+
+    // Check overlap against non-cancelled shifts on neighboring dates (±1 day for overnight)
+    const prevDate = addDaysToLocalDate(params.localDate, -1);
+    const nextDate = addDaysToLocalDate(params.localDate, 1);
+    const nearbyRows = await this.driver.all<ShiftRow>(
+      `SELECT * FROM shifts
+       WHERE book_id = ? AND local_date >= ? AND local_date <= ? AND status NOT IN ('CANCELLED', 'MISSED')`,
+      [params.bookId, prevDate, nextDate],
+    );
+    const overlaps = detectShiftOverlaps(
+      { startUtc: plannedStartUtc, endUtc: plannedEndUtc },
+      nearbyRows.map((r) => ({
+        id: r.id,
+        jobId: r.job_id,
+        startUtc: r.actual_start_utc ?? r.planned_start_utc,
+        endUtc: r.actual_end_utc ?? r.planned_end_utc,
+      })),
+    );
+    if (overlaps.length > 0 && !params.allowOverlap) {
+      throw new DomainError(
+        'SHIFT_OVERLAP_UNACKNOWLEDGED',
+        `Shift overlaps with ${overlaps.length} existing shift(s); pass allowOverlap=true with a reason to acknowledge`,
+      );
+    }
+
+    const id = this.ids.next('shf');
+    const now = this.clock.nowIso();
+
+    await this.driver.transaction(async (tx) => {
+      await tx.run(
+        `INSERT INTO shifts (
+          id, book_id, job_id, template_id, rotation_pattern_id, occurrence_key,
+          local_date, timezone, planned_start_utc, planned_end_utc, planned_duration_min,
+          planned_unpaid_break_min, planned_paid_break_min, status, is_exception,
+          overlap_acknowledged, overlap_reason, is_holiday, custom_color_hex, custom_label,
+          note, created_at_utc, updated_at_utc
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          params.bookId,
+          job.id,
+          template?.id ?? null,
+          params.rotationPatternId ?? null,
+          params.occurrenceKey ?? null,
+          params.localDate,
+          job.timezone,
+          plannedStartUtc,
+          plannedEndUtc,
+          plannedDurationMin,
+          unpaidBreakMin,
+          paidBreakMin,
+          params.status ?? 'PLANNED',
+          params.isException ? 1 : 0,
+          overlaps.length > 0 && params.allowOverlap ? 1 : 0,
+          params.overlapReason ?? null,
+          params.isHoliday ? 1 : 0,
+          params.customColorHex ?? template?.colorHex ?? job.colorHex,
+          params.customLabel ?? template?.abbreviation ?? null,
+          params.note ?? template?.defaultNote ?? null,
+          now,
+          now,
+        ],
+      );
+
+      if (params.breaks && params.breaks.length > 0) {
+        for (const br of params.breaks) {
+          const bDur = computeShiftDurationMinutes(br.startUtc, br.endUtc);
+          await tx.run(
+            `INSERT INTO shift_breaks (id, shift_id, kind, start_utc, end_utc, duration_min, is_paid, created_at_utc)
+             VALUES (?, ?, 'PLANNED', ?, ?, ?, ?, ?)`,
+            [this.ids.next('sbr'), id, br.startUtc, br.endUtc, bDur, br.isPaid ? 1 : 0, now],
+          );
+        }
+      }
+    });
+
+    return this.getShiftOrThrow(id);
+  }
+
+  async getShiftOrThrow(shiftId: string): Promise<ShiftRecord> {
+    const row = await this.driver.get<ShiftRow>('SELECT * FROM shifts WHERE id = ?', [shiftId]);
+    if (!row) {
+      throw new DomainError('SHIFT_NOT_FOUND', `Shift "${shiftId}" not found`);
+    }
+    return mapShift(row);
+  }
+
+  /** Clock-in sets `actual_start_utc` and marks shift `IN_PROGRESS` (NOT completed — T24!). */
+  async clockInShift(shiftId: string, actualStartUtc?: string): Promise<ShiftRecord> {
+    const sh = await this.getShiftOrThrow(shiftId);
+    const now = this.clock.nowIso();
+    const startUtc = actualStartUtc ?? now;
+    if (!Number.isFinite(Date.parse(startUtc))) {
+      throw new DomainError('SHIFT_INVALID_TIME_RANGE', 'Invalid clock-in timestamp');
+    }
+    await this.driver.run(
+      `UPDATE shifts SET actual_start_utc = ?, status = 'IN_PROGRESS', is_exception = 1, updated_at_utc = ? WHERE id = ?`,
+      [startUtc, now, sh.id],
+    );
+    return this.getShiftOrThrow(sh.id);
+  }
+
+  /**
+   * Completes a shift with verified actual start/end and breaks (T23, T24, T32).
+   * - Refuses completion if `actualEndUtc` is missing (T24).
+   * - Validates non-overlapping breaks inside shift bounds (T24).
+   * - Marks `is_exception = 1` so future rotation regenerations NEVER overwrite actuals (T26).
+   * - NEVER creates a cash ledger entry (T32: affects Earned view only!).
+   */
+  async completeShift(params: {
+    readonly shiftId: string;
+    readonly actualStartUtc?: string | null;
+    readonly actualEndUtc?: string | null;
+    readonly actualUnpaidBreakMin?: number;
+    readonly actualPaidBreakMin?: number;
+    readonly actualBreaks?: readonly ShiftBreakInterval[];
+    readonly note?: string | null;
+  }): Promise<ShiftRecord> {
+    const sh = await this.getShiftOrThrow(params.shiftId);
+    const startUtc = params.actualStartUtc ?? sh.actualStartUtc ?? sh.plannedStartUtc;
+    const endUtc = params.actualEndUtc ?? sh.actualEndUtc;
+
+    if (!startUtc || !endUtc) {
+      throw new DomainError(
+        'SHIFT_ACTUAL_INCOMPLETE',
+        'Cannot mark shift COMPLETED without both actualStartUtc and actualEndUtc (T24)',
+      );
+    }
+
+    const actualDurationMin = computeShiftDurationMinutes(startUtc, endUtc);
+    let unpaidBreakMin = params.actualUnpaidBreakMin ?? sh.plannedUnpaidBreakMin;
+    let paidBreakMin = params.actualPaidBreakMin ?? sh.plannedPaidBreakMin;
+
+    if (params.actualBreaks && params.actualBreaks.length > 0) {
+      const validated = validateShiftBreaks(startUtc, endUtc, params.actualBreaks);
+      unpaidBreakMin = validated.unpaidBreakMin;
+      paidBreakMin = validated.paidBreakMin;
+    } else {
+      computePaidMinutes(actualDurationMin, unpaidBreakMin);
+    }
+
+    const now = this.clock.nowIso();
+    await this.driver.transaction(async (tx) => {
+      await tx.run(
+        `UPDATE shifts
+         SET actual_start_utc = ?, actual_end_utc = ?, actual_duration_min = ?,
+             actual_unpaid_break_min = ?, actual_paid_break_min = ?,
+             status = 'COMPLETED', is_exception = 1,
+             note = COALESCE(?, note), updated_at_utc = ?
+         WHERE id = ?`,
+        [
+          startUtc,
+          endUtc,
+          actualDurationMin,
+          unpaidBreakMin,
+          paidBreakMin,
+          params.note ?? null,
+          now,
+          sh.id,
+        ],
+      );
+
+      if (params.actualBreaks && params.actualBreaks.length > 0) {
+        await tx.run(`DELETE FROM shift_breaks WHERE shift_id = ? AND kind = 'ACTUAL'`, [sh.id]);
+        for (const br of params.actualBreaks) {
+          const bDur = computeShiftDurationMinutes(br.startUtc, br.endUtc);
+          await tx.run(
+            `INSERT INTO shift_breaks (id, shift_id, kind, start_utc, end_utc, duration_min, is_paid, created_at_utc)
+             VALUES (?, ?, 'ACTUAL', ?, ?, ?, ?, ?)`,
+            [this.ids.next('sbr'), sh.id, br.startUtc, br.endUtc, bDur, br.isPaid ? 1 : 0, now],
+          );
+        }
+      }
+
+      await tx.run(
+        `INSERT INTO audit_events (id, book_id, entity_type, entity_id, action, before_json, after_json, created_at_utc)
+         VALUES (?, ?, 'shift', ?, 'COMPLETE', ?, ?, ?)`,
+        [
+          this.ids.next('aud'),
+          sh.bookId,
+          sh.id,
+          JSON.stringify({ status: sh.status, plannedDurationMin: sh.plannedDurationMin }),
+          JSON.stringify({
+            status: 'COMPLETED',
+            actualDurationMin,
+            actualUnpaidBreakMin: unpaidBreakMin,
+          }),
+          now,
+        ],
+      );
+    });
+
+    return this.getShiftOrThrow(sh.id);
+  }
+
+  /** Marks a shift as manual exception (or cancels it without deleting documented history). */
+  async updateShiftStatus(
+    shiftId: string,
+    status: 'PLANNED' | 'CONFIRMED' | 'CANCELLED' | 'MISSED',
+    note?: string | null,
+  ): Promise<ShiftRecord> {
+    const sh = await this.getShiftOrThrow(shiftId);
+    const now = this.clock.nowIso();
+    await this.driver.run(
+      `UPDATE shifts SET status = ?, is_exception = 1, note = COALESCE(?, note), updated_at_utc = ? WHERE id = ?`,
+      [status, note ?? null, now, sh.id],
+    );
+    return this.getShiftOrThrow(sh.id);
+  }
+
+  async createRotationPattern(params: {
+    readonly jobId: string;
+    readonly nameEn: string;
+    readonly nameAr?: string;
+    readonly anchorDate: string;
+    readonly startDate: string;
+    readonly endDate?: string | null;
+    readonly isTemporary?: boolean;
+    readonly sequence: readonly RotationSlot[];
+  }): Promise<RotationPatternSpec> {
+    const job = await this.getJobOrThrow(params.jobId);
+    const id = this.ids.next('rot');
+    const spec: RotationPatternSpec = {
+      id,
+      anchorDate: params.anchorDate,
+      startDate: params.startDate,
+      endDate: params.endDate ?? null,
+      isTemporary: Boolean(params.isTemporary),
+      sequence: params.sequence,
+    };
+    validateRotationPattern(spec);
+
+    await this.driver.run(
+      `INSERT INTO rotation_patterns (
+        id, job_id, name_en, name_ar, anchor_date, start_date, end_date,
+        is_temporary, sequence_json, created_at_utc
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        job.id,
+        params.nameEn.trim(),
+        (params.nameAr ?? params.nameEn).trim(),
+        spec.anchorDate,
+        spec.startDate,
+        spec.endDate,
+        spec.isTemporary ? 1 : 0,
+        JSON.stringify(spec.sequence),
+        this.clock.nowIso(),
+      ],
+    );
+    return spec;
+  }
+
+  /**
+   * Generates/regenerates shifts from a base rotation pattern + optional temporary overrides
+   * across `[rangeStart, rangeEnd]`.
+   * - Preserves ALL user exceptions (`is_exception = 1`) and shifts with recorded actuals or
+   *   `COMPLETED` status (T26).
+   * - Temporary pattern covers only its `[startDate..endDate]` while prior dates stay intact
+   *   and base pattern resumes per its original `anchorDate` after `endDate` (T27).
+   */
+  async applyRotationPattern(params: {
+    readonly bookId: string;
+    readonly jobId: string;
+    readonly basePatternId: string;
+    readonly rangeStart: string;
+    readonly rangeEnd: string;
+  }): Promise<{
+    readonly createdCount: number;
+    readonly updatedCount: number;
+    readonly preservedExceptionsCount: number;
+  }> {
+    const job = await this.getJobOrThrow(params.jobId);
+    const rows = await this.driver.all<{
+      id: string;
+      anchor_date: string;
+      start_date: string;
+      end_date: string | null;
+      is_temporary: number;
+      sequence_json: string;
+    }>(
+      `SELECT id, anchor_date, start_date, end_date, is_temporary, sequence_json
+       FROM rotation_patterns
+       WHERE job_id = ? AND archived_at_utc IS NULL
+       ORDER BY created_at_utc ASC`,
+      [job.id],
+    );
+
+    const baseRow = rows.find((r) => r.id === params.basePatternId);
+    if (!baseRow) {
+      throw new DomainError('ROTATION_INVALID', `Rotation pattern "${params.basePatternId}" not found`);
+    }
+
+    const toSpec = (r: (typeof rows)[number]): RotationPatternSpec => ({
+      id: r.id,
+      anchorDate: r.anchor_date,
+      startDate: r.start_date,
+      endDate: r.end_date,
+      isTemporary: r.is_temporary === 1,
+      sequence: JSON.parse(r.sequence_json) as RotationSlot[],
+    });
+
+    const basePattern = toSpec(baseRow);
+    const temporaryOverrides = rows
+      .filter((r) => r.is_temporary === 1 && r.id !== baseRow.id)
+      .map(toSpec);
+
+    const occurrences = generateRotationOccurrences({
+      basePattern,
+      temporaryOverrides,
+      rangeStart: params.rangeStart,
+      rangeEnd: params.rangeEnd,
+    });
+
+    const templates = await this.listShiftTemplates(job.id);
+    const templateMap = new Map(templates.map((t) => [t.id, t]));
+
+    let createdCount = 0;
+    let updatedCount = 0;
+    let preservedExceptionsCount = 0;
+
+    for (const occ of occurrences) {
+      const existing = await this.driver.all<ShiftRow>(
+        'SELECT * FROM shifts WHERE job_id = ? AND local_date = ?',
+        [job.id, occ.localDate],
+      );
+
+      // Protect any exception, completed shift, or shift with actual clock-in/out (T26)
+      const hasProtected = existing.some(
+        (s) =>
+          s.is_exception === 1 ||
+          s.status === 'COMPLETED' ||
+          s.actual_start_utc !== null ||
+          s.actual_end_utc !== null,
+      );
+      if (hasProtected) {
+        preservedExceptionsCount += 1;
+        continue;
+      }
+
+      // Remove un-modified generated planned shifts on this date before placing updated occurrence
+      const nonProtectedGenerated = existing.filter((s) => s.rotation_pattern_id !== null);
+      if (occ.templateId === null) {
+        // Off day: clear non-protected generated planned shifts
+        for (const s of nonProtectedGenerated) {
+          await this.driver.run('DELETE FROM shift_breaks WHERE shift_id = ?', [s.id]);
+          await this.driver.run('DELETE FROM shifts WHERE id = ?', [s.id]);
+        }
+        continue;
+      }
+
+      const tpl = templateMap.get(occ.templateId);
+      if (!tpl || tpl.isOffDay) continue;
+
+      if (nonProtectedGenerated.length > 0) {
+        for (const s of nonProtectedGenerated) {
+          await this.driver.run('DELETE FROM shift_breaks WHERE shift_id = ?', [s.id]);
+          await this.driver.run('DELETE FROM shifts WHERE id = ?', [s.id]);
+        }
+        updatedCount += 1;
+      } else {
+        createdCount += 1;
+      }
+
+      await this.createShift({
+        bookId: params.bookId,
+        jobId: job.id,
+        localDate: occ.localDate,
+        templateId: tpl.id,
+        rotationPatternId: occ.patternId,
+        occurrenceKey: occ.occurrenceKey,
+        allowOverlap: true,
+        overlapReason: 'Rotation pattern generation',
+      });
+    }
+
+    return { createdCount, updatedCount, preservedExceptionsCount };
+  }
+
+  async listShiftsInRange(params: {
+    readonly bookId: string;
+    readonly startDate: string;
+    readonly endDate: string;
+    readonly jobId?: string;
+  }): Promise<readonly ShiftRecord[]> {
+    const rows = params.jobId
+      ? await this.driver.all<ShiftRow>(
+          `SELECT * FROM shifts WHERE book_id = ? AND job_id = ? AND local_date >= ? AND local_date <= ?
+           ORDER BY local_date ASC, planned_start_utc ASC`,
+          [params.bookId, params.jobId, params.startDate, params.endDate],
+        )
+      : await this.driver.all<ShiftRow>(
+          `SELECT * FROM shifts WHERE book_id = ? AND local_date >= ? AND local_date <= ?
+           ORDER BY local_date ASC, planned_start_utc ASC`,
+          [params.bookId, params.startDate, params.endDate],
+        );
+    return rows.map(mapShift);
+  }
+
+  /**
+   * Computes unique wall-clock worked minutes across multiple jobs in a date range
+   * without double-counting overlapping intervals (Master Spec 4.1).
+   */
+  async getUniqueWorkedMinutes(bookId: string, startDate: string, endDate: string): Promise<number> {
+    const shifts = await this.listShiftsInRange({ bookId, startDate, endDate });
+    const completed = shifts.filter(
+      (s) => s.status === 'COMPLETED' && s.actualStartUtc && s.actualEndUtc,
+    );
+    return computeUniqueWorkedMinutes(
+      completed.map((s) => ({
+        id: s.id,
+        jobId: s.jobId,
+        startUtc: s.actualStartUtc!,
+        endUtc: s.actualEndUtc!,
+      })),
+    );
+  }
+
+  async listLeaveTypes(jobId: string): Promise<readonly LeaveTypeRecord[]> {
+    const rows = await this.driver.all<{
+      id: string;
+      job_id: string;
+      code: LeaveCode;
+      name_en: string;
+      name_ar: string;
+      is_paid: number;
+      pay_factor_bps: number;
+      annual_quota_min: number;
+    }>('SELECT * FROM leave_types WHERE job_id = ? ORDER BY created_at_utc ASC', [jobId]);
+    return rows.map((r) => ({
+      id: r.id,
+      jobId: r.job_id,
+      code: r.code,
+      nameEn: r.name_en,
+      nameAr: r.name_ar,
+      isPaid: r.is_paid === 1,
+      payFactorBps: r.pay_factor_bps,
+      annualQuotaMin: r.annual_quota_min,
+    }));
+  }
+
+  async recordLeaveEvent(params: {
+    readonly bookId: string;
+    readonly jobId: string;
+    readonly leaveTypeId: string;
+    readonly localDate: string;
+    readonly minutes: number;
+    readonly status?: LeaveEventStatus;
+    readonly note?: string | null;
+  }): Promise<LeaveEventRecord> {
+    parseLocalDate(params.localDate);
+    if (!Number.isInteger(params.minutes) || params.minutes <= 0 || params.minutes > 1440) {
+      throw new DomainError('INVALID_INPUT', 'Leave minutes must be an integer in 1..1440');
+    }
+    const lt = await this.driver.get<{ id: string }>(
+      'SELECT id FROM leave_types WHERE id = ? AND job_id = ?',
+      [params.leaveTypeId, params.jobId],
+    );
+    if (!lt) {
+      throw new DomainError('LEAVE_TYPE_NOT_FOUND', `Leave type "${params.leaveTypeId}" not found`);
+    }
+
+    const id = this.ids.next('lve');
+    const status = params.status ?? 'TAKEN';
+    await this.driver.run(
+      `INSERT INTO leave_events (id, book_id, job_id, leave_type_id, local_date, minutes, status, note, created_at_utc)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        params.bookId,
+        params.jobId,
+        params.leaveTypeId,
+        params.localDate,
+        params.minutes,
+        status,
+        params.note ?? null,
+        this.clock.nowIso(),
+      ],
+    );
+    return {
+      id,
+      bookId: params.bookId,
+      jobId: params.jobId,
+      leaveTypeId: params.leaveTypeId,
+      localDate: params.localDate,
+      minutes: params.minutes,
+      status,
+      note: params.note ?? null,
+    };
+  }
+
+  async listLeaveEventsInRange(
+    jobId: string,
+    startDate: string,
+    endDate: string,
+  ): Promise<readonly LeaveEventRecord[]> {
+    const rows = await this.driver.all<{
+      id: string;
+      book_id: string;
+      job_id: string;
+      leave_type_id: string;
+      local_date: string;
+      minutes: number;
+      status: LeaveEventStatus;
+      note: string | null;
+    }>(
+      `SELECT * FROM leave_events WHERE job_id = ? AND local_date >= ? AND local_date <= ? ORDER BY local_date ASC`,
+      [jobId, startDate, endDate],
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      bookId: r.book_id,
+      jobId: r.job_id,
+      leaveTypeId: r.leave_type_id,
+      localDate: r.local_date,
+      minutes: r.minutes,
+      status: r.status,
+      note: r.note,
+    }));
+  }
+
+  async getLeaveBalances(jobId: string, year: number): Promise<readonly LeaveBalanceSummary[]> {
+    const types = await this.listLeaveTypes(jobId);
+    const events = await this.listLeaveEventsInRange(jobId, `${year}-01-01`, `${year}-12-31`);
+
+    return types.map((lt) => {
+      const matching = events.filter((e) => e.leaveTypeId === lt.id && e.status !== 'CANCELLED');
+      const usedMinutes = matching
+        .filter((e) => e.status === 'TAKEN' || e.status === 'APPROVED')
+        .reduce((s, e) => s + e.minutes, 0);
+      const plannedMinutes = matching
+        .filter((e) => e.status === 'PLANNED')
+        .reduce((s, e) => s + e.minutes, 0);
+      const remainingMinutes = Math.max(0, lt.annualQuotaMin - usedMinutes);
+      return { leaveType: lt, usedMinutes, plannedMinutes, remainingMinutes };
+    });
+  }
+
+  /** Builds a full month calendar grid (all days 1..N) with shifts, leaves, and paid minutes. */
+  async getMonthlyCalendar(params: {
+    readonly bookId: string;
+    readonly year: number;
+    readonly month: number; // 1..12
+    readonly jobId?: string;
+  }): Promise<readonly CalendarDayCell[]> {
+    const totalDays = daysInMonth(params.year, params.month);
+    const startDate = formatLocalDate(params.year, params.month, 1);
+    const endDate = formatLocalDate(params.year, params.month, totalDays);
+
+    const shifts = await this.listShiftsInRange({
+      bookId: params.bookId,
+      startDate,
+      endDate,
+      jobId: params.jobId,
+    });
+
+    const leaveRows = params.jobId
+      ? await this.driver.all<{
+          id: string;
+          book_id: string;
+          job_id: string;
+          leave_type_id: string;
+          local_date: string;
+          minutes: number;
+          status: LeaveEventStatus;
+          note: string | null;
+        }>(
+          'SELECT * FROM leave_events WHERE book_id = ? AND job_id = ? AND local_date >= ? AND local_date <= ?',
+          [params.bookId, params.jobId, startDate, endDate],
+        )
+      : await this.driver.all<{
+          id: string;
+          book_id: string;
+          job_id: string;
+          leave_type_id: string;
+          local_date: string;
+          minutes: number;
+          status: LeaveEventStatus;
+          note: string | null;
+        }>(
+          'SELECT * FROM leave_events WHERE book_id = ? AND local_date >= ? AND local_date <= ?',
+          [params.bookId, startDate, endDate],
+        );
+
+    const leavesByDate = new Map<string, LeaveEventRecord[]>();
+    for (const r of leaveRows) {
+      const list = leavesByDate.get(r.local_date) ?? [];
+      list.push({
+        id: r.id,
+        bookId: r.book_id,
+        jobId: r.job_id,
+        leaveTypeId: r.leave_type_id,
+        localDate: r.local_date,
+        minutes: r.minutes,
+        status: r.status,
+        note: r.note,
+      });
+      leavesByDate.set(r.local_date, list);
+    }
+
+    const shiftsByDate = new Map<string, ShiftRecord[]>();
+    for (const sh of shifts) {
+      const list = shiftsByDate.get(sh.localDate) ?? [];
+      list.push(sh);
+      shiftsByDate.set(sh.localDate, list);
+    }
+
+    const cells: CalendarDayCell[] = [];
+    for (let day = 1; day <= totalDays; day += 1) {
+      const localDate = formatLocalDate(params.year, params.month, day);
+      const dayShifts = shiftsByDate.get(localDate) ?? [];
+      const dayLeaves = leavesByDate.get(localDate) ?? [];
+
+      const totalPlannedPaidMin = dayShifts
+        .filter((s) => s.status !== 'CANCELLED' && s.status !== 'MISSED')
+        .reduce((sum, s) => sum + (s.plannedDurationMin - s.plannedUnpaidBreakMin), 0);
+      const totalActualPaidMin = dayShifts
+        .filter((s) => s.status === 'COMPLETED' && s.actualDurationMin !== null)
+        .reduce(
+          (sum, s) => sum + (s.actualDurationMin! - (s.actualUnpaidBreakMin ?? 0)),
+          0,
+        );
+
+      cells.push({
+        localDate,
+        dayOfMonth: day,
+        shifts: dayShifts,
+        leaves: dayLeaves,
+        totalPlannedPaidMin,
+        totalActualPaidMin,
+      });
+    }
+
+    return cells;
+  }
+
+  /** Helper used by PayrollService to compute exact night minutes for a shift. */
+  computeNightMinutesForShift(
+    shift: ShiftRecord,
+    nightStartMin: number,
+    nightEndMin: number,
+  ): number {
+    const startUtc =
+      shift.status === 'COMPLETED' && shift.actualStartUtc
+        ? shift.actualStartUtc
+        : shift.plannedStartUtc;
+    const endUtc =
+      shift.status === 'COMPLETED' && shift.actualEndUtc
+        ? shift.actualEndUtc
+        : shift.plannedEndUtc;
+    return computeNightOverlapMinutes(startUtc, endUtc, shift.timezone, nightStartMin, nightEndMin);
+  }
+}

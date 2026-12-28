@@ -24,10 +24,13 @@ import { ReconciliationService } from '../../services/reconciliationService';
 import { RefundHoldService } from '../../services/refundHoldService';
 import { AppLockService } from '../../services/security/appLockService';
 import {
+  computeKeyFingerprint,
   deriveWrongTestKeyHex,
   EncryptionKeyManager,
   isPlaintextSqliteHeader,
 } from '../../services/security/encryptionKeyManager';
+import { PayrollService } from '../../services/work/payrollService';
+import { WorkCoreService } from '../../services/work/workCoreService';
 import {
   deviceRestoreFileGateway,
   listSwbakFiles,
@@ -45,6 +48,7 @@ import { nativeKeyStore, nativeRandomBytes } from './secureStoreKeyStore';
 
 export interface EncryptionVerificationReport {
   readonly cipherVersion: string;
+  readonly keyFingerprint: string;
   readonly headerIsCiphertext: boolean;
   readonly wrongKeyRefused: boolean;
   readonly wrongKeyErrorCode: string | null;
@@ -59,6 +63,7 @@ export interface BootstrappedAppContext {
   readonly dbPath: string;
   readonly resolvedFilePath: string | null;
   readonly cipherVersion: string;
+  readonly keyFingerprint: string;
   readonly driver: ExpoSqliteDriver;
   readonly ledger: LedgerService;
   readonly peopleDebt: PeopleDebtService;
@@ -67,6 +72,8 @@ export interface BootstrappedAppContext {
   readonly budgets: BudgetService;
   readonly exporter: ExportService;
   readonly appLock: AppLockService;
+  readonly workCore: WorkCoreService;
+  readonly payroll: PayrollService;
   readonly bookId: string;
   readonly verifyEncryptionAtRest: () => Promise<EncryptionVerificationReport>;
   readonly createEncryptedBackup: (
@@ -93,9 +100,9 @@ async function readFirst16Bytes(path: string): Promise<Uint8Array> {
  * 1. Resolves canonical path under `SQLite.defaultDatabaseDirectory`.
  * 2. Obtains/provisions 256-bit master key from Android Keystore (fail-closed if DB exists without key).
  * 3. Opens SQLite via `openDatabaseAtPath(..., { requireSqlCipher: true, useNewConnection: true })`.
- * 4. Applies migrations (v1 + v2), enforces immutable `database_identity`, verifies `integrity_check` & `foreign_key_check`.
+ * 4. Applies migrations (v1 + v2 + v3), enforces immutable `database_identity`, verifies `integrity_check` & `foreign_key_check`.
  * 5. Ensures default personal book exists (ZERO financial transactions seeded).
- * 6. Wires all Phase 2 services (Ledger, People/IOUs, Refunds/Holds, Reconciliation, Budgets, Export, App Lock, Encrypted Backup & Atomic Restore).
+ * 6. Wires all Phase 2 & Phase 3 services (Ledger, People/IOUs, Refunds/Holds, Reconciliation, Budgets, Export, App Lock, Work Core, Payroll, Encrypted Backup & Atomic Restore).
  */
 export async function bootstrapEncryptedDatabase(
   kind: DatabaseKind = 'REAL',
@@ -106,6 +113,7 @@ export async function bootstrapEncryptedDatabase(
 
   const keyManager = new EncryptionKeyManager(nativeKeyStore, nativeRandomBytes);
   const encryptionKeyHex = await keyManager.getOrCreateDatabaseKeyHex({ databaseAlreadyExists });
+  const keyFingerprint = computeKeyFingerprint(encryptionKeyHex);
 
   const opened = await openDatabaseAtPath(dbPath, {
     encryptionKeyHex,
@@ -149,6 +157,8 @@ export async function bootstrapEncryptedDatabase(
     const budgets = new BudgetService(driver, clock, ids);
     const exporter = new ExportService(driver, ledger, clock);
     const appLock = new AppLockService(nativeKeyStore, nativeRandomBytes, nativeBiometricPort);
+    const workCore = new WorkCoreService(driver, clock, ids);
+    const payroll = new PayrollService(driver, workCore, ledger, clock, ids);
 
     const book = await ledger.bootstrapBook();
     await driver.execute('PRAGMA wal_checkpoint(TRUNCATE);');
@@ -194,6 +204,7 @@ export async function bootstrapEncryptedDatabase(
 
       return {
         cipherVersion: opened.cipherVersion!,
+        keyFingerprint,
         headerIsCiphertext,
         wrongKeyRefused,
         wrongKeyErrorCode,
@@ -264,6 +275,7 @@ export async function bootstrapEncryptedDatabase(
       dbPath,
       resolvedFilePath: opened.resolvedFilePath,
       cipherVersion: opened.cipherVersion,
+      keyFingerprint,
       driver,
       ledger,
       peopleDebt,
@@ -272,6 +284,8 @@ export async function bootstrapEncryptedDatabase(
       budgets,
       exporter,
       appLock,
+      workCore,
+      payroll,
       bookId: book.id,
       verifyEncryptionAtRest,
       createEncryptedBackup,

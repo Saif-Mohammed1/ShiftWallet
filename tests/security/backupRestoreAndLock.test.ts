@@ -26,6 +26,7 @@ import { LedgerService } from '../../src/services/ledgerService';
 import { PeopleDebtService } from '../../src/services/peopleDebtService';
 import { AppLockService } from '../../src/services/security/appLockService';
 import {
+  computeKeyFingerprint,
   EncryptionKeyManager,
   type KeyStorePort,
   type RandomBytesPort,
@@ -62,6 +63,49 @@ function createNodeFileGateway(): RestoreFileGateway {
       return existsSync(path);
     },
   };
+}
+
+async function buildPopulatedDb(
+  dir: string,
+  kind: 'REAL' | 'SYNTHETIC',
+): Promise<{
+  readonly dbPath: string;
+  readonly bookId: string;
+  readonly cashId: string;
+  readonly sealedBytes: Uint8Array;
+}> {
+  const dbPath = join(dir, `populated_${kind.toLowerCase()}.db`);
+  const clock = new FixedClock('2026-12-27T13:00:00.000Z');
+  const ids = new SequentialIdGenerator('p');
+  const driver = new BetterSqlite3Driver({ path: dbPath });
+  try {
+    await runMigrations(driver, MIGRATIONS, () => clock.nowIso());
+    await ensureDatabaseIdentity(driver, kind, () => clock.nowIso(), 'populated-fixture');
+    const ledger = new LedgerService(driver, clock, ids);
+    const book = await ledger.bootstrapBook();
+    const cash = await ledger.createAccount({
+      bookId: book.id,
+      accountClass: 'ASSET',
+      subType: 'CASH',
+      liquidityClass: 'LIQUID',
+      currencyCode: 'EGP',
+      nameEn: 'Cash',
+      nameAr: 'نقدي',
+    });
+    await ledger.postOpeningBalance({
+      bookId: book.id,
+      accountId: cash.id,
+      amountMinor: 75000,
+      localDate: '2026-12-01',
+    });
+    const snap = await createDatabaseSnapshot(driver, clock.nowIso());
+    const sealed = await sealEncryptedSwbak(snap, 'MyStrongPass#2026', testRandom, {
+      kdfIterations: 2_000,
+    });
+    return { dbPath, bookId: book.id, cashId: cash.id, sealedBytes: sealed.bytes };
+  } finally {
+    await driver.close();
+  }
 }
 
 describe('Encrypted .swbak Backup, Atomic Restore, Fresh-Install Recovery, Key Loss & App Lock (S01-S04, T19, T20, Mandates #4 & #5)', () => {
@@ -358,5 +402,127 @@ describe('Encrypted .swbak Backup, Atomic Restore, Fresh-Install Recovery, Key L
     expect(await lock.isLockEnabled()).toBe(true);
     expect(await lock.disableLock('2580')).toBe(true);
     expect(await lock.isLockEnabled()).toBe(false);
+  });
+
+  it('mid-swap interruption rollback: if swap fails AFTER moving live DB to .previous, rolls .previous back cleanly so original data survives intact', async () => {
+    const { dbPath: livePath, bookId, cashId, sealedBytes } = await buildPopulatedDb(dir, 'REAL');
+
+    // Mutate live DB so live balance = 777.00 while backup balance = 750.00
+    const liveDriver = new BetterSqlite3Driver({ path: livePath });
+    try {
+      const clock = new FixedClock('2026-12-28T00:00:00.000Z');
+      const ledger = new LedgerService(liveDriver, clock, new SequentialIdGenerator());
+      const inc = await ledger.getOrCreateSystemAccountId(bookId, 'INCOME_CONTROL', 'EGP');
+      await ledger.postJournal({
+        bookId,
+        kind: 'INCOME',
+        localDate: '2026-12-28',
+        primaryCurrency: 'EGP',
+        totalAmountMinor: 2700,
+        note: 'Live delta before interrupted swap',
+        postings: [
+          { accountId: cashId, currencyCode: 'EGP', nativeAmountMinor: 2700, bookAmountMinor: 2700, fxRateDecimal: '1' },
+          { accountId: inc, currencyCode: 'EGP', nativeAmountMinor: -2700, bookAmountMinor: -2700, fxRateDecimal: '1' },
+        ],
+      });
+    } finally {
+      await liveDriver.close();
+    }
+
+    const opened = openEncryptedSwbak(sealedBytes, 'MyStrongPass#2026');
+    const baseGw = createNodeFileGateway();
+    let swapCalls = 0;
+    const crashingSwapGw: RestoreFileGateway = {
+      removeIfExists: baseGw.removeIfExists,
+      exists: baseGw.exists,
+      async swap(activePath, newPath, previousPath) {
+        swapCalls += 1;
+        if (swapCalls === 1) {
+          // Simulate mid-swap crash: active moved to .previous, THEN I/O fails before newPath placed!
+          copyFileSync(activePath, previousPath);
+          unlinkSync(activePath);
+          throw new Error('Simulated mid-swap disk interruption');
+        }
+        // Recovery swap call from previousPath -> activePath succeeds
+        await baseGw.swap(activePath, newPath, previousPath);
+      },
+    };
+
+    await expect(
+      restoreSnapshotToNewDatabase(
+        opened.snapshot,
+        livePath,
+        `${livePath}.new`,
+        `${livePath}.previous`,
+        {
+          files: crashingSwapGw,
+          expectedVersion: LATEST_SCHEMA_VERSION,
+          now: () => '2026-12-28T01:00:00.000Z',
+          readTargetKind: async () => 'REAL',
+          openDatabaseAt: async (p) => new BetterSqlite3Driver({ path: p }),
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'RESTORE_SWAP_FAILED' });
+
+    // Live file MUST be restored from .previous with exact original 777.00 balance!
+    expect(existsSync(livePath)).toBe(true);
+    const verifyDriver = new BetterSqlite3Driver({ path: livePath });
+    try {
+      const ledger = new LedgerService(verifyDriver, new FixedClock('2026-12-28T01:00:00.000Z'), new SequentialIdGenerator());
+      expect(await ledger.getAccountNativeBalanceMinor(bookId, cashId)).toBe(77700);
+    } finally {
+      await verifyDriver.close();
+    }
+  });
+
+  it('post-swap open failure rollback: if opening the newly placed DB fails, automatically rolls .previous back to activePath', async () => {
+    const { dbPath: livePath, bookId, cashId, sealedBytes } = await buildPopulatedDb(dir, 'REAL');
+    const opened = openEncryptedSwbak(sealedBytes, 'MyStrongPass#2026');
+
+    let openCalls = 0;
+    await expect(
+      restoreSnapshotToNewDatabase(
+        opened.snapshot,
+        livePath,
+        `${livePath}.new`,
+        `${livePath}.previous`,
+        {
+          files: createNodeFileGateway(),
+          expectedVersion: LATEST_SCHEMA_VERSION,
+          now: () => '2026-12-28T01:00:00.000Z',
+          readTargetKind: async () => 'REAL',
+          openDatabaseAt: async (p) => {
+            openCalls += 1;
+            if (openCalls === 2) {
+              // Second open is post-swap verification of activePath -> simulate failure!
+              throw new Error('Simulated post-swap open corruption');
+            }
+            return new BetterSqlite3Driver({ path: p });
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'RESTORE_VERIFY_FAILED' });
+
+    const verifyDriver = new BetterSqlite3Driver({ path: livePath });
+    try {
+      const ledger = new LedgerService(verifyDriver, new FixedClock('2026-12-28T01:00:00.000Z'), new SequentialIdGenerator());
+      expect(await ledger.getAccountNativeBalanceMinor(bookId, cashId)).toBe(75000);
+    } finally {
+      await verifyDriver.close();
+    }
+  });
+
+  it('computeKeyFingerprint proves two fresh-install keys are distinct without exposing raw key material', () => {
+    const keyA = 'a'.repeat(64);
+    const keyB = 'b'.repeat(64);
+    const fpA1 = computeKeyFingerprint(keyA);
+    const fpA2 = computeKeyFingerprint(keyA.toUpperCase());
+    const fpB = computeKeyFingerprint(keyB);
+
+    expect(fpA1).toMatch(/^[0-9a-f]{16}$/);
+    expect(fpA1).toBe(fpA2);
+    expect(fpA1).not.toBe(fpB);
+    expect(keyA).not.toContain(fpA1);
+    expect(keyB).not.toContain(fpB);
   });
 });

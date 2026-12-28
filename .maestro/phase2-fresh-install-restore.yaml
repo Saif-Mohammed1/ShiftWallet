@@ -107,3 +107,5 @@ appId: com.shiftwallet.app
     id: diag-isolation-pass
 - assertVisible:
     id: diag-ledger-balanced-pass
+- assertVisible:
+    id: diag-key-fingerprint

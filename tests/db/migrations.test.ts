@@ -34,7 +34,7 @@ describe('SQLite migrations, checksum tamper guard, rollback & reproducibility (
       const first = await runMigrations(driver, MIGRATIONS, () => clock.nowIso());
       expect(first.fromVersion).toBe(0);
       expect(first.toVersion).toBe(LATEST_SCHEMA_VERSION);
-      expect(first.applied).toEqual([1, 2]);
+      expect(first.applied).toEqual([1, 2, 3]);
 
       const second = await runMigrations(driver, MIGRATIONS, () => clock.nowIso());
       expect(second.applied).toEqual([]);

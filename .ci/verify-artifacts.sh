@@ -54,6 +54,13 @@ for name in logcat.txt maestro.log maestro.xml report.txt; do
   fi
 done
 
+# Strict ANR audit (Owner Requirement #4): suppressing headless Pixel Launcher ANR dialogs
+# must NEVER mask an actual ANR inside com.shiftwallet.app.
+if [ -f "$dir/logcat.txt" ] && grep -qiE "ANR in com\.shiftwallet\.app|Application Not Responding.*com\.shiftwallet\.app" "$dir/logcat.txt"; then
+  echo "FAIL logcat.txt contains an ANR in com.shiftwallet.app"
+  failures=1
+fi
+
 # Every flow the run executed leaves its own directory, and each one carries its own evidence: a
 # log, Maestro's log and JUnit report, and the flow's own verdict line. A group that reported seven
 # flows while five of them left nothing behind would read as seven results and be one.

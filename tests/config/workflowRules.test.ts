@@ -73,10 +73,24 @@ describe('Android E2E workflow & harness safety guards (ported from Language Not
     expect(WORKFLOW).toContain('settings put secure anr_show_background 0');
   });
 
-  it('runs all 4 isolated Phase 2 scenarios in one emulator boot including fresh-install restore (Mandates #5 & #7)', () => {
+  it('runs all isolated Phase 2 & Phase 3 scenarios in one emulator boot including fresh-install restore', () => {
     expect(WORKFLOW).toContain('phase2-sqlcipher-smoke.yaml');
     expect(WORKFLOW).toContain('phase2-finance-people-budgets.yaml');
+    expect(WORKFLOW).toContain('phase3-work-payroll.yaml');
     expect(WORKFLOW).toContain('phase2-backup-restore.yaml');
     expect(WORKFLOW).toContain('run-fresh-install-restore.sh');
+  });
+
+  it('supports arm64-v8a Release APK verification and keeps upload/download artifact names aligned (Requirement #7)', () => {
+    expect(WORKFLOW).toContain('arm64-v8a');
+    expect(WORKFLOW).toContain('-PreactNativeArchitectures="${TARGET_ABI}"');
+    expect(WORKFLOW).toContain('lib/${TARGET_ABI}/libexpo-sqlite\\.so');
+    const artifactMatches = WORKFLOW.match(/name:\s*apk-\$\{\{\s*env\.TARGET_ABI\s*\}\}-\$\{\{\s*github\.sha\s*\}\}/g) ?? [];
+    expect(artifactMatches.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('audits logcat.txt explicitly for com.shiftwallet.app ANRs instead of relying on dialog suppression (Requirement #4)', () => {
+    const verifyScript = readFileSync(join(ROOT, '.ci/verify-artifacts.sh'), 'utf8');
+    expect(verifyScript).toContain('ANR in com\\.shiftwallet\\.app');
   });
 });

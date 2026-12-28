@@ -51,6 +51,7 @@ export type RestoreFailureCode =
   | 'ROW_COUNT_MISMATCH'
   | 'CHECKSUM_MISMATCH_AFTER_RESTORE'
   | 'LEDGER_UNBALANCED_AFTER_RESTORE'
+  | 'RESTORE_SWAP_FAILED'
   | 'RESTORE_VERIFY_FAILED';
 
 export class RestoreToNewFileError extends Error {
@@ -76,6 +77,13 @@ const REQUIRED_APPEND_ONLY_TRIGGERS: readonly string[] = [
   'prevent_audit_events_delete',
   'debt_events_no_update',
   'debt_events_no_delete',
+  'pay_rate_versions_no_delete',
+  'pay_period_adjustments_no_update',
+  'pay_period_adjustments_no_delete',
+  'pay_receipts_no_update',
+  'pay_receipts_no_delete',
+  'pay_allocations_no_update',
+  'pay_allocations_no_delete',
 ];
 
 const DERIVED_TABLES = new Set(['schema_migration', 'database_identity']);
@@ -408,13 +416,32 @@ export async function restoreSnapshotToNewDatabase(
     }
     await driver.close();
 
-    // 7. Atomic swap keeping previous file
-    await deps.files.swap(activePath, newPath, previousPath);
+    // 7. Atomic swap keeping previous file — recover previousPath if swap fails mid-move
+    try {
+      await deps.files.swap(activePath, newPath, previousPath);
+    } catch (swapError) {
+      let recovery = 'live database untouched';
+      try {
+        const activeMissing = !(await deps.files.exists(activePath));
+        const previousExists = await deps.files.exists(previousPath);
+        if (activeMissing && previousExists) {
+          await deps.files.swap(activePath, previousPath, `${previousPath}.swap-failed`);
+          recovery = 'previous file restored cleanly after mid-swap failure';
+        }
+      } catch {
+        recovery = 'previous file could not be restored automatically';
+      }
+      throw new RestoreToNewFileError(
+        'RESTORE_SWAP_FAILED',
+        `File swap failed (${(swapError as Error).message}); ${recovery}`,
+      );
+    }
 
     // 8. Re-open placed file to verify no stale WAL resurrected old rows (B-119 / B-133)
     let placedError: string | null = null;
-    const placed = await deps.openDatabaseAt(activePath);
+    let placed: SqlDriver | null = null;
     try {
+      placed = await deps.openDatabaseAt(activePath);
       const placedTables: SnapshotTable[] = [];
       for (const t of dataTables) {
         const rows = await placed.all<Record<string, SqlValue>>(`SELECT * FROM "${t.name}"`);
@@ -435,7 +462,9 @@ export async function restoreSnapshotToNewDatabase(
     } catch (error) {
       placedError = (error as Error).message;
     } finally {
-      await placed.close();
+      if (placed) {
+        await placed.close().catch(() => undefined);
+      }
     }
 
     if (placedError !== null) {
