@@ -200,7 +200,7 @@
 
 ---
 
-## 15. دروس هندسية مستخلصة من تنفيذ ShiftWallet (Phase 1–2 / B-001 إلى B-008)
+## 15. دروس هندسية مستخلصة من تنفيذ ShiftWallet (Phase 1–3 / B-001 إلى B-010)
 
 تم توثيق العيوب التالية بعد التحقق الفعلي على Android 36 وSQLCipher في [BUGS.md](./BUGS.md) لتحويلها إلى قواعد دائمة واختبارات منع تكرار:
 
@@ -212,3 +212,7 @@
 - **درس 48 (B-006 — حجب نوافذ ANR النظامية للـ Launcher في محاكي Android 36 دون إخفاء أخطاء التطبيق):** قد يعرض محاكي Android 36 نافذة `Pixel Launcher isn't responding` فوق التطبيق فتحجب شجرة Accessibility عن Maestro. القاعدة: ضبط `hide_error_dialogs 1` و`anr_show_background 0` وإرسال `CLOSE_SYSTEM_DIALOGS` بعد `boot_completed` فقط لتجاوز نافذة نظام المحاكي، **مع التأكيد الصارم أن إخفاء نوافذ ANR لا يُعدّ أبدًا دليلًا على إصلاح سبب أي ANR**؛ يجب فحص `logcat.txt` صراحةً لرفض أي `ANR in com.shiftwallet.app` ومعالجة جذره إن ظهر.
 - **درس 49 (B-007 — Android 36 Edge-to-Edge SafeArea والتبويبات السفلية + منع الضغط المزدوج):** وضع التبويبات الافتراضية ملاصقًا لشريط إيماءات Android 36 يعرض الضغط للالتقاط من `TouchInteractionService` ويجعل الأزرار صعبة الاستخدام على الجهاز الحقيقي. القاعدة: بناء شريط تبويبات صريح ([`ShiftWalletTabBar`](../src/features/shell/ShiftWalletTabBar.tsx)) يطبّق `paddingBottom: Math.max(insets.bottom, 24) + 8` و`minHeight >= 56dp` وأيقونات حقيقية، وحماية كل زر مالي بـ [`useActionLock`](../src/ui/hooks/useActionLock.ts) (قفل `useRef` متزامن) لمنع تكرار المعاملة عند الضغط المزدوج في نفس الإطار.
 - **درس 50 (B-008 — مطابقة إصدار `npm` عند توليد `package-lock.json` + انضباط التمرير ولوحة المفاتيح في Maestro):** قد يختلف سلوك Arborist بين `npm 12` محليًا و`npm 10.9.9` على GitHub Actions Node 22 فيكسر `npm ci` بـ `EUSAGE`. القاعدة: ولّد `package-lock.json` بنفس إصدار `npm` الموجود على الـ runner (`npx npm@10.9.9 install && npx npm@10.9.9 ci`) وتحقق من Fast CI قبل إطلاق Android E2E؛ وفي اختبارات Maestro للنماذج الطويلة أضف `hideKeyboard` و`scrollUntilVisible` قبل كل حقل أو زر يلي إدخال نصي، واستفد من `apk-pointer` لإعادة استخدام الـ APK عند تعديل الاختبارات فقط.
+- **درس 51 (Phase 3 — Rollback أثناء تبديل ملفات الاستعادة + بصمة المفتاح الآمنة + ARM64 + B-009/B-010):**
+  1. في الاستعادة الذرّية ([`restoreToNewFile.ts`](../src/services/backup/restoreToNewFile.ts) و[`backupFiles.ts`](../src/platform/native/backupFiles.ts)) يجب حماية خطوة `swap()` وخطوة `openDatabaseAt(activePath)` بعد التبديل مع استعادة تلقائية لـ `.previous` إلى المسار النشط عند أي تعثر، واختبار ذلك بحقن الأعطال.
+  2. لإثبات اختلاف مفاتيح SQLCipher عبر التثبيتات الجديدة دون كشف أي بايت من المفتاح الخام، استعمل بصمة أحادية الاتجاه مفصولة النطاق (`SHA-256("shiftwallet-sqlcipher-key-fp-v1:" + keyHex)` بطول 16 خانة ست عشرية).
+  3. لا تعتمد على حزمة `emulator` المثبتة مسبقًا في صور `ubuntu-latest` (B-009)، وتحقّق من `arm64-v8a` Release APK فعليًا قبل أي إصدار للهاتف الحقيقي، واستخدم `try/catch` عند اختبار أخطاء `better-sqlite3` الأصلية داخل Jest لتجنب تعارض العوالم (B-010).

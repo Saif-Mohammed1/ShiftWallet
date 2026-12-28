@@ -85,3 +85,21 @@ Every defect discovered in ShiftWallet is recorded with: description, impact, re
 - **Evidence:** Fast CI run [52197236079](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52197236079) passed all 5 steps in 49s, followed by green APK builds in [52197382543](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52197382543) and [52203864111](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52203864111).
 - **Lesson Learned:** Always generate `package-lock.json` with the exact `npm` major/minor version bundled on the CI runner (`npm@10.9.9` for Node 22) and verify Fast CI before dispatching Android E2E.
 
+---
+
+### B-009 (verified fixed in run 52225377953) Updated GitHub `ubuntu-latest` runner omitted Android SDK `emulator` package
+- **Date:** 2026-12-28
+- **Impact:** In run [52223173178](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52223173178), the Phase 3 Release APK built cleanly (12m 57s) and saved `apk-pointer`, but the emulator step failed at 2m 40s with `Error: "emulator" package must be installed!`.
+- **Verified Root Cause:** `.github/workflows/android-e2e.yml` invoked `sdkmanager` only for `system-images;android-34;google_apis;x86_64` assuming `emulator` was preinstalled on the runner image.
+- **Fix:** Checked `[ ! -x "$SDK/emulator/emulator" ]` and installed `"emulator"` alongside the system image via `sdkmanager` (with SIGPIPE guard).
+- **Evidence:** Run [52225377953](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52225377953) reused the verified Phase 3 APK in 2m 3s, booted KVM Android cleanly, and passed all 3 isolated flows (`phase3-work-payroll`, `phase2-backup-restore`, `phase2-fresh-install-restore`) in 12m 34s with zero app ANRs.
+
+---
+
+### B-010 (fixed locally in commit bc40e84) Cross-realm `better-sqlite3` `SqliteError` caused false negative with Jest `rejects.toThrow` after RN UI suite
+- **Date:** 2026-12-28
+- **Impact:** When `tests/ui/shellScreens.test.tsx` ran before `tests/db/phase3WorkAndPayroll.test.ts`, Jest's `expect(promise).rejects.toThrow(/append-only/i)` reported `"Received function did not throw"` even though SQLite's `BEFORE DELETE` trigger genuinely threw `SqliteError`.
+- **Verified Root Cause:** Native C++ `better-sqlite3` constructs `SqliteError` in the host Node realm, which fails `instanceof Error` inside Jest's `jest-expo` VM realm after React Native UI tests load.
+- **Fix:** Asserted native SQLite trigger errors via explicit `try { await driver.run(...); } catch (e) { ... }` checking `e.message`, matching `ledgerPersistence.test.ts` and `phase2FinanceServices.test.ts`.
+
+

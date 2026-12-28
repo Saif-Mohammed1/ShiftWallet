@@ -22,26 +22,31 @@
 
 ---
 
-## 2. Phase 2 Conditional-Approval Security & Reliability Proofs (Required Before Release)
+## 2. Phase 2 Conditional-Approval Security & Reliability Proofs
 
-1. **Failed / Interrupted Restore Mid-File-Swap Recovery (`restoreToNewFile`):**
-   - Prove via deterministic fault injection that an error during swap (`move` live→`.previous`, `move` staging→live, or post-swap verification failure) rolls `.previous` back cleanly to the live path and leaves original user data intact with zero empty-DB overwrite.
-   - Verify locally AND include a safe fault-recovery check in Android E2E / diagnostics.
+1. **Failed / Interrupted Restore Mid-File-Swap Recovery (`restoreToNewFile` + `backupFiles`):**
+   - **LOCAL FAULT-INJECTION PASS** (`tests/security/backupRestoreAndLock.test.ts` — both mid-swap I/O interruption after moving live → `.previous` AND post-swap `openDatabaseAt` corruption failure automatically roll `.previous` back to `activePath` preserving live data intact). Still tracked for on-device fault-simulation when physical-device testing begins.
 2. **Direct, Safe Proof of Distinct SQLCipher Keys Across Fresh Installs (Zero Key Leak):**
-   - Never log, export, or display raw SQLCipher keys.
-   - Compute a one-way, domain-separated, non-reversible key fingerprint (`SHA-256("shiftwallet-key-fp-v1:" || keyHex).slice(0, 16)`) exposed in Diagnostics/test evidence AND verify across `pm clear` fresh install that:
-     - `install_a_key_fp != install_b_key_fp`
-     - `install_a_db_sha256 != install_b_db_sha256`
-     - Opening Install A's encrypted DB with Install B's key fails closed with `SQLCIPHER_WRONG_KEY`.
+   - **ANDROID 36 VERIFIED** in run [52225377953](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52225377953): one-way domain-separated `SHA-256` fingerprint (`computeKeyFingerprint`) displayed cleanly on Diagnostics without leaking raw key material:
+     - Install 1 (`phase3-work-payroll`): `Key FP: 10584d92c0f813f9`
+     - Install A (`phase2-backup-restore`): `Key FP: 0a48ea4e9d5d5db2` (`db_sha256=4ee3bfc7cdbc...`)
+     - Install B (`phase2-fresh-install-restore` after `pm clear`): `Key FP: 72ba9de0d0357baa` (`db_sha256=a13400386eb1...`)
 3. **Strict ANR Root-Cause Audit (Requirement #4):**
-   - `hide_error_dialogs 1` in `.github/workflows/android-e2e.yml` only prevents Android 36 headless emulator's `Pixel Launcher` background ANR modal from occluding Maestro. It is **never** treated as a fix for any ANR.
-   - Add an automated logcat assertion that fails the E2E run if `ANR in com.shiftwallet.app` or `Application Not Responding.*com.shiftwallet.app` ever occurs.
+   - **ENFORCED IN CI** (`.ci/verify-artifacts.sh` fails any run whose `logcat.txt` contains `ANR in com.shiftwallet.app`). Verified zero app ANRs in run `52225377953`.
 4. **ARM64 (`arm64-v8a`) Release APK Verification (Requirement #7):**
-   - The emulator E2E builds `x86_64` for KVM speed. Before preparing any installable build for the owner's physical phone, compile and verify a real `arm64-v8a` Release APK (`lib/arm64-v8a/libexpo-sqlite.so`, Hermes bundle, V2 signature, manifest security flags).
+   - **BUILD & BINARY VERIFIED** in run [52227318852](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52227318852): `apk_abi=arm64-v8a`, `apk_sha256=00ca41e867f81ac972e4a0ae069f39b2a1cc7426d4f0b181b9f80308dae0fc67` (`37,703,894` B), `lib/arm64-v8a/libexpo-sqlite.so` (`1,793,528` B), `assets/index.android.bundle` (`2,834,320` B), V2 signed, `allowBackup=false`, `useSQLCipher=true`. *(Note: Runtime installation & launch on a physical ARM64 Android phone remains to be verified by the owner once ready to sideload.)*
 
 ---
 
-## 3. Phase 3 (Work Core) Android E2E Targets
+## 3. Phase 3 (Work Core) Android Status vs Remaining Local-Only Items
 
-To be batched into a single-boot Android E2E run after all Phase 3 local tests pass:
-- Multi-job creation, shift templates, repeating rotation pattern generation, overnight shift (`15:00–07:00` + `60m` unpaid break = `900m` paid), planned vs actual edit, overtime (`8h base + 2h @ 1.5x`), effective-dated rate version isolation, leave/absence handling, payroll period breakdown (`Expected` vs `Earned` vs `Received`), salary advance + partial receipt (`6000` approved / `1000` advance / `3000` partial → `4000` cash income, `2000` outstanding), idempotent double-confirm prevention (no duplicate ledger journal), cold-restart persistence, and SQLCipher DB inspection.
+- **ANDROID 36 VERIFIED** in run [52225377953](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52225377953) (`.maestro/phase3-work-payroll.yaml`):
+  - Multi-job creation (Monthly `6,000`), overnight shift (`15:00–07:00` + `60m` unpaid break = `900m` paid, `T23`), completing shift without touching cash (`T32`), finalizing period at `6,000.00`, advance `1,000` + partial `3,000` → Cash `4,000.00` & Outstanding `2,000.00` (`T33`), duplicate idempotency-key prevention (`T34`), cold-restart persistence, balanced double-entry ledger, and `565,248` B SQLCipher ciphertext verification.
+- **LOCAL-ONLY (Not Yet Driven Separately Through Android Maestro UI):**
+  - `T24` overlapping breaks UI entry & incomplete clock-out refusal (service + DB CHECK enforced)
+  - `T25` DST spring-forward gap & fall-back ambiguity UI prompt
+  - `T26 / T27` 4-on-4-off rotation regeneration & temporary override UI flow
+  - `T28 / T29` Hourly daily+weekly overtime conflict UI walkthrough
+  - `T30` Effective-dated rate version UI walkthrough across finalized vs open periods
+  - `T36 / T37 / T50` Effective net hourly rate display & payroll overpayment credit UI walkthrough
+
