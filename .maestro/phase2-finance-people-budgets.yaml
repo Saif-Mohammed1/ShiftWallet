@@ -205,6 +205,12 @@ appId: com.shiftwallet.app
 - tapOn:
     id: budget-name-input
 - inputText: "Monthly"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: budget-limit-input
+    direction: DOWN
+    timeout: 10000
 - tapOn:
     id: budget-limit-input
 - inputText: "500"
