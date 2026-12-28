@@ -1,15 +1,16 @@
 import React from 'react';
 
-import { PhaseStatusScreen } from '../../src/features/shell/PhaseStatusScreen';
-import { STRINGS } from '../../src/i18n/strings';
+import { HomeScreenRoute } from '../../src/features/home/HomeScreenRoute';
+import { useAppRuntime } from '../../src/features/shell/AppContext';
 
 export default function HomeTab(): React.JSX.Element {
+  const { context, locale, revision } = useAppRuntime();
   return (
-    <PhaseStatusScreen
-      screenId="home"
-      title={STRINGS.ar.tabs.home}
-      description={STRINGS.ar.phase1Notice}
-      accent="finance"
+    <HomeScreenRoute
+      ledger={context.ledger}
+      bookId={context.bookId}
+      locale={locale}
+      revision={revision}
     />
   );
 }

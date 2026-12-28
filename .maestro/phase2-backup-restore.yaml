@@ -1,0 +1,217 @@
+appId: com.shiftwallet.app
+---
+# Isolated Phase 2 Flow 3A: Encrypted .swbak Backup + Mutation + Wrong-Password Refusal + Atomic Restore + Cold Restart
+# Proves S02, S03, S04, T19, T20 on real Android with SQLCipher.
+
+- launchApp:
+    clearState: true
+    stopApp: true
+- tapOn:
+    text: "Close app"
+    optional: true
+
+# 1. Create Cash 1000 and Expense 120 -> 880.00
+- extendedWaitUntil:
+    visible:
+      id: tab-finance
+    timeout: 30000
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: screen-finance
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: finance-account-name-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-account-name-input
+- inputText: "Cash"
+- tapOn:
+    id: finance-opening-balance-input
+- inputText: "1000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-create-account-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-create-account-btn
+- scrollUntilVisible:
+    element:
+      id: finance-expense-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-expense-amount-input
+- inputText: "120"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-post-expense-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-post-expense-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*880\\.00.*"
+
+# 2. Go to Settings and create encrypted .swbak backup with password ShiftPass2026
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: backup-password-input
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: backup-password-input
+- inputText: "ShiftPass2026"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: backup-create-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: backup-create-btn
+- extendedWaitUntil:
+    visible:
+      id: backup-create-status-ok
+    timeout: 20000
+
+# 3. Mutate live data: spend another 200 -> 680.00
+- tapOn:
+    id: tab-finance
+- scrollUntilVisible:
+    element:
+      id: finance-expense-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-expense-amount-input
+- inputText: "200"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-post-expense-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-post-expense-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*680\\.00.*"
+
+# 4. Attempt restore with WRONG password -> MUST fail closed and leave 680.00 untouched (T19)!
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: backup-password-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: backup-password-input
+- eraseText: 30
+- inputText: "WrongPass9999"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: backup-restore-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: backup-restore-btn
+- extendedWaitUntil:
+    visible:
+      id: backup-restore-status-failed
+    timeout: 20000
+
+# Confirm live data STILL 680.00
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: finance-available-liquid
+    timeout: 15000
+- assertVisible: ".*680\\.00.*"
+
+# 5. Restore with CORRECT password ShiftPass2026 -> atomic restore & reload -> 880.00 (T20)!
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: backup-password-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: backup-password-input
+- eraseText: 30
+- inputText: "ShiftPass2026"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: backup-restore-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: backup-restore-btn
+# After restore succeeds, AppBootstrapProvider reloads the swapped SQLCipher DB cleanly!
+- extendedWaitUntil:
+    visible:
+      id: tab-finance
+    timeout: 30000
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: finance-available-liquid
+    timeout: 15000
+- assertVisible: ".*880\\.00.*"
+
+# 6. Cold restart -> verify 880.00 persisted & SQLCipher + balanced ledger pass
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: tab-finance
+    timeout: 30000
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: finance-available-liquid
+    timeout: 15000
+- assertVisible: ".*880\\.00.*"
+
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: diag-run-security-check
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: diag-run-security-check
+- extendedWaitUntil:
+    visible:
+      id: diag-verdict-pass
+    timeout: 15000
+- assertVisible:
+    id: diag-wrong-key-pass
+- assertVisible:
+    id: diag-isolation-pass
+- assertVisible:
+    id: diag-ledger-balanced-pass

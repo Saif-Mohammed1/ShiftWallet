@@ -8,6 +8,9 @@ export default function FinanceTab(): React.JSX.Element {
   return (
     <FinanceScreenRoute
       ledger={context.ledger}
+      peopleDebt={context.peopleDebt}
+      reconciliation={context.reconciliation}
+      budgets={context.budgets}
       bookId={context.bookId}
       locale={locale}
       revision={revision}

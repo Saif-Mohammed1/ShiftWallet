@@ -4,6 +4,12 @@ import { DiagnosticsScreenRoute } from '../../src/features/settings/DiagnosticsS
 import { useAppRuntime } from '../../src/features/shell/AppContext';
 
 export default function SettingsTab(): React.JSX.Element {
-  const { context, locale } = useAppRuntime();
-  return <DiagnosticsScreenRoute runtime={context} locale={locale} />;
+  const { context, locale, reloadRuntime } = useAppRuntime();
+  return (
+    <DiagnosticsScreenRoute
+      runtime={context}
+      locale={locale}
+      onRestored={reloadRuntime}
+    />
+  );
 }

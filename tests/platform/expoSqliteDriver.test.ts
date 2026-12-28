@@ -122,4 +122,50 @@ describe('ExpoSqliteDriver: B-003 SQLCipher keyed-connection transaction & queue
       'get:OUTSIDE_READ',
     ]);
   });
+
+  it('serializes two concurrent transactions so postings from TX1 finish before TX2 begins (Mandate #2)', async () => {
+    const { db, calls } = createMockNativeDb();
+    const driver = new ExpoSqliteDriver(db);
+
+    let releaseFirst!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const tx1 = driver.transaction(async (tx) => {
+      await tx.run('POSTING_1_DEBIT');
+      await gate;
+      await tx.run('POSTING_1_CREDIT');
+    });
+
+    const tx2 = driver.transaction(async (tx) => {
+      await tx.run('POSTING_2_DEBIT');
+      await tx.run('POSTING_2_CREDIT');
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls).toEqual(['exec:BEGIN IMMEDIATE', 'run:POSTING_1_DEBIT']);
+
+    releaseFirst();
+    await Promise.all([tx1, tx2]);
+
+    expect(calls).toEqual([
+      'exec:BEGIN IMMEDIATE',
+      'run:POSTING_1_DEBIT',
+      'run:POSTING_1_CREDIT',
+      'exec:COMMIT',
+      'exec:BEGIN IMMEDIATE',
+      'run:POSTING_2_DEBIT',
+      'run:POSTING_2_CREDIT',
+      'exec:COMMIT',
+    ]);
+  });
+
+  it('fails closed with DATABASE_CLOSED if queried after close()', async () => {
+    const { db } = createMockNativeDb();
+    const driver = new ExpoSqliteDriver(db);
+    await driver.close();
+    await expect(driver.get('SELECT 1')).rejects.toThrow('closed database handle');
+  });
 });

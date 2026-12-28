@@ -17,6 +17,7 @@ export interface AppRuntimeState {
   readonly setLocale: (next: AppLocale) => void;
   readonly revision: number;
   readonly notifyDataChanged: () => void;
+  readonly reloadRuntime: () => void;
 }
 
 const AppRuntimeContext = createContext<AppRuntimeState | null>(null);
@@ -66,6 +67,11 @@ export function AppBootstrapProvider({
   const startBootstrap = useCallback(() => {
     const runId = activeRunIdRef.current + 1;
     activeRunIdRef.current = runId;
+    const prev = currentCtxRef.current;
+    currentCtxRef.current = null;
+    if (prev) {
+      void prev.close().catch(() => undefined);
+    }
     setStatus('loading');
     setBootError(null);
 
@@ -78,6 +84,7 @@ export function AppBootstrapProvider({
         }
         currentCtxRef.current = result;
         setBootCtx(result);
+        setRevision((n) => n + 1);
         setStatus('ready');
       })
       .catch((error: unknown) => {
@@ -148,6 +155,7 @@ export function AppBootstrapProvider({
         setLocale,
         revision,
         notifyDataChanged,
+        reloadRuntime: startBootstrap,
       }}
     >
       {children}

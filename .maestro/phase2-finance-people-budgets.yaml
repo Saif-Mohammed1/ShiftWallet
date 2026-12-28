@@ -1,0 +1,258 @@
+appId: com.shiftwallet.app
+---
+# Isolated Phase 2 Flow 2: People/IOUs + Explicit Mutual Offset + Budgets + Reconciliation + Cold Restart
+# Verifies T05, T06, T07, T14, T57 on real Android with SQLCipher + balanced double-entry ledger.
+
+- launchApp:
+    clearState: true
+    stopApp: true
+- tapOn:
+    text: "Close app"
+    optional: true
+
+- extendedWaitUntil:
+    visible:
+      id: tab-finance
+    timeout: 30000
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: screen-finance
+    timeout: 15000
+
+# 1. Create Cash with 1000 opening balance
+- scrollUntilVisible:
+    element:
+      id: finance-account-name-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-account-name-input
+- inputText: "Cash"
+- tapOn:
+    id: finance-opening-balance-input
+- inputText: "1000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-create-account-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-create-account-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*1,000\\.00.*"
+
+# 2. Switch to People & IOUs: Add Alice, Lend 100, Recover 40, Borrow 30, Repay 12, Offset 18 -> Cash 958.00, Rec 42.00
+- tapOn:
+    id: finance-section-people
+- extendedWaitUntil:
+    visible:
+      id: people-name-input
+    timeout: 10000
+- tapOn:
+    id: people-name-input
+- inputText: "Alice"
+- hideKeyboard
+- tapOn:
+    id: people-create-btn
+- extendedWaitUntil:
+    visible:
+      id: people-statement-box
+    timeout: 15000
+
+# Lend 100
+- scrollUntilVisible:
+    element:
+      id: people-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: people-amount-input
+- inputText: "100"
+- hideKeyboard
+- tapOn:
+    id: people-lend-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*900\\.00.*"
+
+# Recover 40
+- scrollUntilVisible:
+    element:
+      id: people-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: people-amount-input
+- inputText: "40"
+- hideKeyboard
+- tapOn:
+    id: people-recover-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*940\\.00.*"
+
+# Borrow 30
+- scrollUntilVisible:
+    element:
+      id: people-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: people-amount-input
+- inputText: "30"
+- hideKeyboard
+- tapOn:
+    id: people-borrow-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*970\\.00.*"
+
+# Repay 12 -> Cash 958.00
+- scrollUntilVisible:
+    element:
+      id: people-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: people-amount-input
+- inputText: "12"
+- hideKeyboard
+- tapOn:
+    id: people-repay-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*958\\.00.*"
+
+# Explicit consent + Mutual Offset 18 -> Receivable 42.00, Liability 0.00, Cash UNCHANGED (958.00)
+- scrollUntilVisible:
+    element:
+      id: people-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: people-amount-input
+- inputText: "18"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: people-offset-consent-toggle
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: people-offset-consent-toggle
+- tapOn:
+    id: people-offset-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*958\\.00.*"
+- scrollUntilVisible:
+    element:
+      id: people-receivable-total
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*42\\.00.*"
+
+# 3. Switch to Budgets & Reconciliation: Create 500 budget + Reconcile 958 -> 980 (+22 adjustment)
+- scrollUntilVisible:
+    element:
+      id: finance-section-budgets
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: finance-section-budgets
+- scrollUntilVisible:
+    element:
+      id: budget-name-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: budget-name-input
+- inputText: "Monthly"
+- tapOn:
+    id: budget-limit-input
+- inputText: "500"
+- hideKeyboard
+- tapOn:
+    id: budget-create-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+
+- scrollUntilVisible:
+    element:
+      id: recon-actual-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: recon-actual-input
+- inputText: "980"
+- hideKeyboard
+- tapOn:
+    id: recon-start-btn
+- extendedWaitUntil:
+    visible:
+      id: recon-confirm-btn
+    timeout: 15000
+- tapOn:
+    id: recon-confirm-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*980\\.00.*"
+
+# 4. Cold restart -> verify 980.00 persisted & balanced ledger in SQLCipher
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: tab-finance
+    timeout: 30000
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: finance-available-liquid
+    timeout: 15000
+- assertVisible: ".*980\\.00.*"
+
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: diag-run-security-check
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: diag-run-security-check
+- extendedWaitUntil:
+    visible:
+      id: diag-verdict-pass
+    timeout: 15000
+- assertVisible:
+    id: diag-ledger-balanced-pass

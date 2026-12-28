@@ -838,6 +838,8 @@ export class LedgerService {
     readonly note?: string | null;
     readonly source?: TransactionSource;
     readonly externalKey?: string | null;
+    readonly payeeId?: string | null;
+    readonly refundOfId?: string | null;
     readonly reversalOfId?: string | null;
     readonly reversalOfEntryId?: string | null;
   }): Promise<PostedTransactionResult> {
@@ -891,9 +893,9 @@ export class LedgerService {
       await tx.run(
         `INSERT INTO financial_transactions (
           id, book_id, kind, status, local_date, occurred_at_utc, timezone, primary_currency,
-          total_amount_minor, note, normalized_note, source, external_key, reversal_of_id,
-          revision, is_reconciled, created_at_utc
-        ) VALUES (?, ?, ?, 'POSTED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)`,
+          total_amount_minor, payee_id, note, normalized_note, source, external_key,
+          reversal_of_id, refund_of_id, revision, is_reconciled, created_at_utc
+        ) VALUES (?, ?, ?, 'POSTED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)`,
         [
           txnId,
           params.bookId,
@@ -903,11 +905,13 @@ export class LedgerService {
           book.timezone,
           params.primaryCurrency,
           total,
+          params.payeeId ?? null,
           cleanNote,
           normNote,
           source,
           params.externalKey ?? null,
           params.reversalOfId ?? null,
+          params.refundOfId ?? null,
           now,
         ],
       );
@@ -1393,6 +1397,164 @@ export class LedgerService {
       [bookId, categoryId],
     );
     return row?.total ?? 0;
+  }
+
+  /**
+   * Public accessor for canonical system control accounts (used by Refund, Reconciliation, etc.).
+   */
+  async getOrCreateSystemAccountId(
+    bookId: string,
+    role: SystemAccountRole,
+    currencyCode: string,
+  ): Promise<string> {
+    return this.getSystemAccountId(bookId, role, currencyCode);
+  }
+
+  /**
+   * Bilingual normalized search & filter over transactions (F10).
+   * Matches Arabic/English notes, transaction kind, or category names without duplicating totals.
+   */
+  async searchTransactions(
+    bookId: string,
+    options?: {
+      readonly query?: string;
+      readonly kind?: TransactionKind;
+      readonly includeReversed?: boolean;
+      readonly limit?: number;
+    },
+  ): Promise<
+    readonly {
+      readonly id: string;
+      readonly kind: TransactionKind;
+      readonly status: 'POSTED' | 'REVERSED' | 'VOIDED';
+      readonly localDate: string;
+      readonly primaryCurrency: string;
+      readonly totalAmountMinor: MinorUnits;
+      readonly note: string | null;
+      readonly reversalOfId: string | null;
+      readonly refundOfId: string | null;
+    }[]
+  > {
+    const clauses = ['ft.book_id = ?'];
+    const params: (string | number)[] = [bookId];
+
+    if (options?.kind) {
+      clauses.push('ft.kind = ?');
+      params.push(options.kind);
+    }
+    if (!options?.includeReversed) {
+      clauses.push("ft.status = 'POSTED'");
+    }
+    const cleanQuery = options?.query?.trim();
+    if (cleanQuery) {
+      const norm = normalizeSearchText(cleanQuery);
+      clauses.push(
+        `(ft.normalized_note LIKE ? OR LOWER(COALESCE(ft.note, '')) LIKE ? OR EXISTS (
+          SELECT 1 FROM journal_entries je
+          JOIN journal_postings jp ON jp.entry_id = je.id
+          LEFT JOIN categories c ON c.id = jp.category_id
+          WHERE je.transaction_id = ft.id
+            AND (LOWER(COALESCE(c.name_en, '')) LIKE ? OR LOWER(COALESCE(c.name_ar, '')) LIKE ?)
+        ))`,
+      );
+      const pattern = `%${norm}%`;
+      const rawPattern = `%${cleanQuery.toLowerCase()}%`;
+      params.push(pattern, rawPattern, rawPattern, rawPattern);
+    }
+
+    const limit = Math.max(1, Math.min(options?.limit ?? 100, 500));
+    params.push(limit);
+
+    const rows = await this.driver.all<{
+      id: string;
+      kind: TransactionKind;
+      status: 'POSTED' | 'REVERSED' | 'VOIDED';
+      local_date: string;
+      primary_currency: string;
+      total_amount_minor: number;
+      note: string | null;
+      reversal_of_id: string | null;
+      refund_of_id: string | null;
+    }>(
+      `SELECT ft.id, ft.kind, ft.status, ft.local_date, ft.primary_currency,
+              ft.total_amount_minor, ft.note, ft.reversal_of_id, ft.refund_of_id
+       FROM financial_transactions ft
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY ft.local_date DESC, ft.created_at_utc DESC
+       LIMIT ?`,
+      params,
+    );
+
+    return rows.map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      status: r.status,
+      localDate: r.local_date,
+      primaryCurrency: r.primary_currency,
+      totalAmountMinor: r.total_amount_minor,
+      note: r.note,
+      reversalOfId: r.reversal_of_id,
+      refundOfId: r.refund_of_id,
+    }));
+  }
+
+  async listCategories(
+    bookId: string,
+    kind?: 'EXPENSE' | 'INCOME',
+  ): Promise<
+    readonly {
+      readonly id: string;
+      readonly parentId: string | null;
+      readonly kind: 'EXPENSE' | 'INCOME';
+      readonly nameEn: string;
+      readonly nameAr: string;
+    }[]
+  > {
+    const rows = kind
+      ? await this.driver.all<{
+          id: string;
+          parent_id: string | null;
+          kind: 'EXPENSE' | 'INCOME';
+          name_en: string;
+          name_ar: string;
+        }>(
+          `SELECT id, parent_id, kind, name_en, name_ar
+           FROM categories
+           WHERE book_id = ? AND kind = ? AND archived_at_utc IS NULL
+           ORDER BY sort_order ASC, name_en ASC`,
+          [bookId, kind],
+        )
+      : await this.driver.all<{
+          id: string;
+          parent_id: string | null;
+          kind: 'EXPENSE' | 'INCOME';
+          name_en: string;
+          name_ar: string;
+        }>(
+          `SELECT id, parent_id, kind, name_en, name_ar
+           FROM categories
+           WHERE book_id = ? AND archived_at_utc IS NULL
+           ORDER BY kind ASC, sort_order ASC, name_en ASC`,
+          [bookId],
+        );
+
+    return rows.map((r) => ({
+      id: r.id,
+      parentId: r.parent_id,
+      kind: r.kind,
+      nameEn: r.name_en,
+      nameAr: r.name_ar,
+    }));
+  }
+
+  async listTags(bookId: string): Promise<
+    readonly { readonly id: string; readonly nameEn: string; readonly nameAr: string }[]
+  > {
+    const rows = await this.driver.all<{ id: string; name_en: string; name_ar: string }>(
+      `SELECT id, name_en, name_ar FROM tags WHERE book_id = ? AND archived_at_utc IS NULL ORDER BY name_en ASC`,
+      [bookId],
+    );
+    return rows.map((r) => ({ id: r.id, nameEn: r.name_en, nameAr: r.name_ar }));
   }
 
   private async getSystemAccountId(

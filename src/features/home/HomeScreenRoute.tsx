@@ -1,0 +1,179 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { arabicAlign } from '../../i18n/direction';
+import type { AppLocale } from '../../i18n/formatDate';
+import { formatMoneyDisplay } from '../../i18n/formatMoney';
+import type { BookBalancesSummary, LedgerService } from '../../services/ledgerService';
+import { LIGHT_PALETTE, RADIUS, SPACING, TYPOGRAPHY } from '../../ui/theme/tokens';
+
+export interface HomeScreenRouteProps {
+  readonly ledger: LedgerService;
+  readonly bookId: string;
+  readonly locale?: AppLocale;
+  readonly revision?: number;
+}
+
+/**
+ * Live Home Overview screen derived strictly from `journal_postings` (Master Spec §2.1 & §7).
+ * Separates Available Liquid, Allocated Savings, Receivables, Liabilities, and Net Worth
+ * without ever double-counting funds.
+ */
+export function HomeScreenRoute({
+  ledger,
+  bookId,
+  locale = 'ar',
+  revision = 0,
+}: HomeScreenRouteProps): React.JSX.Element {
+  const [summary, setSummary] = useState<BookBalancesSummary | null>(null);
+  const [txnCount, setTxnCount] = useState(0);
+  const align = locale === 'ar' ? arabicAlign(true) : 'left';
+
+  const load = useCallback(async () => {
+    const [bal, txns] = await Promise.all([
+      ledger.getBookBalancesSummary(bookId),
+      ledger.searchTransactions(bookId, { limit: 100 }),
+    ]);
+    setSummary(bal);
+    setTxnCount(txns.length);
+  }, [bookId, ledger]);
+
+  useEffect(() => {
+    void load();
+  }, [load, revision]);
+
+  const fmt = (minor: number | undefined) =>
+    summary && minor !== undefined
+      ? formatMoneyDisplay(minor, 2, summary.bookCurrency, locale)
+      : '—';
+
+  return (
+    <ScrollView
+      testID="screen-home"
+      style={styles.scroll}
+      contentContainerStyle={styles.container}
+    >
+      <View style={styles.heroCard}>
+        <Text testID="screen-home-title" style={[styles.heroLabel, { textAlign: align }]}>
+          {locale === 'ar' ? 'السيولة المتاحة للصرف' : 'Available Liquid'}
+        </Text>
+        <Text testID="home-available-liquid" style={[styles.heroAmount, { textAlign: align }]}>
+          {fmt(summary?.availableLiquidMinor)}
+        </Text>
+        <Text style={[styles.heroSub, { textAlign: align }]}>
+          {locale === 'ar'
+            ? `صافي الثروة: ${fmt(summary?.netWorthMinor)}`
+            : `Net Worth: ${fmt(summary?.netWorthMinor)}`}
+        </Text>
+      </View>
+
+      <View style={styles.grid}>
+        <View style={styles.metricCard}>
+          <Text style={[styles.metricLabel, { textAlign: align }]}>
+            {locale === 'ar' ? 'لك عند الناس' : 'Receivables'}
+          </Text>
+          <Text testID="home-receivables" style={[styles.metricValue, { textAlign: align }]}>
+            {fmt(summary?.receivablesMinor)}
+          </Text>
+        </View>
+        <View style={styles.metricCard}>
+          <Text style={[styles.metricLabel, { textAlign: align }]}>
+            {locale === 'ar' ? 'عليك للناس' : 'Liabilities'}
+          </Text>
+          <Text testID="home-liabilities" style={[styles.metricValue, { textAlign: align }]}>
+            {fmt(summary?.liabilitiesMinor)}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={[styles.cardTitle, { textAlign: align }]}>
+          {locale === 'ar' ? 'ملخص الدفتر المشفّر' : 'Encrypted Ledger Summary'}
+        </Text>
+        <Text testID="home-net-worth" style={[styles.detail, { textAlign: align }]}>
+          {locale === 'ar'
+            ? `المدخرات المخصصة: ${fmt(summary?.allocatedSavingsMinor)}`
+            : `Allocated Savings: ${fmt(summary?.allocatedSavingsMinor)}`}
+        </Text>
+        <Text testID="home-txn-count" style={[styles.detail, { textAlign: align }]}>
+          {locale === 'ar'
+            ? `عدد المعاملات المرحّلة: ${txnCount}`
+            : `Posted transactions: ${txnCount}`}
+        </Text>
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  scroll: {
+    flex: 1,
+    backgroundColor: LIGHT_PALETTE.background,
+  },
+  container: {
+    padding: SPACING.md,
+    gap: SPACING.md,
+  },
+  heroCard: {
+    backgroundColor: LIGHT_PALETTE.financePrimary,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.lg,
+    gap: SPACING.xs,
+  },
+  heroLabel: {
+    color: LIGHT_PALETTE.financeSoft,
+    fontSize: TYPOGRAPHY.captionSize,
+    fontWeight: '600',
+  },
+  heroAmount: {
+    color: LIGHT_PALETTE.onAccent,
+    fontSize: 28,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  heroSub: {
+    color: LIGHT_PALETTE.financeSoft,
+    fontSize: TYPOGRAPHY.bodySize,
+    fontWeight: '600',
+  },
+  grid: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+  },
+  metricCard: {
+    flex: 1,
+    backgroundColor: LIGHT_PALETTE.surface,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: LIGHT_PALETTE.border,
+    padding: SPACING.md,
+    gap: SPACING.xs,
+  },
+  metricLabel: {
+    fontSize: TYPOGRAPHY.captionSize,
+    color: LIGHT_PALETTE.textSecondary,
+  },
+  metricValue: {
+    fontSize: TYPOGRAPHY.headingSize,
+    fontWeight: '700',
+    color: LIGHT_PALETTE.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  card: {
+    backgroundColor: LIGHT_PALETTE.surface,
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: LIGHT_PALETTE.border,
+    padding: SPACING.md,
+    gap: SPACING.xs,
+  },
+  cardTitle: {
+    fontSize: TYPOGRAPHY.headingSize,
+    fontWeight: '700',
+    color: LIGHT_PALETTE.textPrimary,
+  },
+  detail: {
+    fontSize: TYPOGRAPHY.bodySize,
+    color: LIGHT_PALETTE.textSecondary,
+  },
+});

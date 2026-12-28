@@ -198,3 +198,18 @@
 
 بعد مراجعة Phase 0 واعتمادها، ابدأ التنفيذ حسب المواصفات. الهدف: تطوير أسرع وأكثر أمانًا بالاستفادة من الخبرة السابقة؛ لا تكرار أشهر من الإعداد ولا قبول اختبارات خضراء بلا دليل.
 
+---
+
+## 15. دروس هندسية مستخلصة من تنفيذ ShiftWallet (Phase 1–2 / B-001 إلى B-006)
+
+تم توثيق العيوب التالية بعد التحقق الفعلي على Android 36 وSQLCipher في [BUGS.md](./BUGS.md) لتحويلها إلى قواعد دائمة واختبارات منع تكرار:
+
+- **درس 43 (B-001 — تثبيت تبعيات C++ العابرة في `overrides`):** حتى مع `save-exact=true` على التبعيات المباشرة، قد تسحب التبعيات العابرة (`react-native-worklets: "*"`) إصدارًا يكسر بناء CMake Release (`WORKLETS_STABLE_API_TARGET`). القاعدة: اختبر `assembleRelease` مبكرًا وثبّت التبعيات العابرة الحساسة (`react-native-reanimated@4.8.1`, `react-native-worklets@0.14.2`) في `package.json#overrides` مع حارس في `tests/config/workflowRules.test.ts`.
+- **درس 44 (B-002 — `SIGPIPE` في `yes | sdkmanager` و`$work` في `publish.sh`):** تحت `bash -eo pipefail` يؤدي إغلاق `sdkmanager` لـ stdin بعد اكتمال التحميل إلى خروج `yes` برمز `141`؛ كما يجب حذف `logcat.txt` الفارغ وحماية `${work:-}` عند تنظيف المجلد المؤقت.
+- **درس 45 (B-003 — `withExclusiveTransactionAsync` لا ينقل `PRAGMA key` مع SQLCipher):** في `expo-sqlite` تفتح `withExclusiveTransactionAsync` اتصالًا جديدًا (`useNewConnection: true`) بدون `PRAGMA key` وبدون `PRAGMA foreign_keys = ON` مما يفشل فورًا على قاعدة SQLCipher مشفّرة. القاعدة: تسلسل كل العمليات (`execute`, `run`, `get`, `all`, `transaction`, `close`) عبر صف وعود واحد في [`ExpoSqliteDriver`](../src/platform/native/expoSqliteDriver.ts) وتنفيذ `BEGIN IMMEDIATE / COMMIT / ROLLBACK` على نفس الاتصال المفكوك تشفيره، مع حارس ساكن واختبار تزامن وRollback.
+- **درس 46 (B-004 — عزل اتصالات SQLCipher عبر `{ useNewConnection: true }`):** تعيد `expo-sqlite` استخدام الاتصال المخبّأ افتراضيًا إن لم يُمرّر `useNewConnection: true`، ما يهدد فحص المفتاح الخاطئ (`verifyEncryptionAtRest`) وتبديل الملفات في الاستعادة الذرّية. القاعدة: تمرير `{ useNewConnection: true }` افتراضيًا في [`openDatabaseAtPath`](../src/platform/native/openDatabaseAt.ts) مع `PRAGMA busy_timeout = 5000`.
+- **درس 47 (B-005 — منع حلقات التهيئة اللانهائية في React Providers):** وضع دالة سهمية افتراضية داخل معاملات مكوّن (`bootstrap = () => ...`) وتضمينها في `useCallback/useEffect` يولّد مرجعًا جديدًا في كل render ويدخل التطبيق في حلقة إعادة تهيئة تستنزف المعالج. القاعدة: رفع الدالة الافتراضية لمستوى الوحدة واستخدام `useRef` واختبار استدعاء `bootstrap` مرة واحدة فقط في النجاح والفشل.
+- **درس 48 (B-006 — حجب نوافذ ANR النظامية في محاكي Android 36):** قد يعرض محاكي Android 36 نافذة `Pixel Launcher isn't responding` فوق التطبيق فتحجب شجرة Accessibility عن Maestro. القاعدة: ضبط `hide_error_dialogs 1` و`anr_show_background 0` وإرسال `CLOSE_SYSTEM_DIALOGS` بعد `boot_completed`.
+- **درس 49 (Android 36 Edge-to-Edge SafeArea والتبويبات السفلية + منع الضغط المزدوج):** وضع التبويبات الافتراضية ملاصقًا لشريط إيماءات Android 36 يعرض الضغط للالتقاط من `TouchInteractionService` ويجعل الأزرار صعبة الاستخدام على الجهاز الحقيقي. القاعدة: بناء شريط تبويبات صريح ([`ShiftWalletTabBar`](../src/features/shell/ShiftWalletTabBar.tsx)) يطبّق `paddingBottom: Math.max(insets.bottom, 24) + 8` و`minHeight >= 56dp` وأيقونات حقيقية، وحماية كل زر مالي بـ [`useActionLock`](../src/ui/hooks/useActionLock.ts) (قفل `useRef` متزامن) لمنع تكرار المعاملة عند الضغط المزدوج في نفس الإطار.
+
+

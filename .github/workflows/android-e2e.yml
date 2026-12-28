@@ -19,9 +19,9 @@ on:
           - build-only
           - full-e2e
       flow:
-        description: 'Maestro flow path to run (when mode=full-e2e)'
+        description: 'Maestro flow path to run, or "all" for the full grouped Phase 2 suite in one emulator boot'
         required: false
-        default: '.maestro/phase2-sqlcipher-smoke.yaml'
+        default: 'all'
         type: string
   push:
     tags:
@@ -40,7 +40,7 @@ env:
   APP_ID: com.shiftwallet.app
   APK_PATH: android/app/build/outputs/apk/release/app-release.apk
   GRADLE_USER_HOME: /home/runner/.gradle
-  DEFAULT_FLOW: .maestro/phase2-sqlcipher-smoke.yaml
+  DEFAULT_FLOW: all
 
 concurrency:
   group: android-e2e-${{ github.ref }}
@@ -301,7 +301,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p artifacts
-          chmod +x .ci/publish.sh .ci/verify-artifacts.sh .ci/run-one-flow.sh
+          chmod +x .ci/publish.sh .ci/verify-artifacts.sh .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh
           bash .ci/publish.sh emulator-prepare || true
 
       - name: Download APK from build job
@@ -444,14 +444,43 @@ jobs:
           adb shell input keyevent 82 || true
 
           # Install release APK
+          chmod +x .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh
           adb install -r "$APK_PATH" 2>&1 | tee artifacts/install-verdict.txt
 
-          # Run target flow (default: phase2-sqlcipher-smoke.yaml)
+          # Run grouped Phase 2 suite in a SINGLE emulator boot (Mandates #5, #7, #8)
           target_flow="${{ inputs.flow || env.DEFAULT_FLOW }}"
-          flow_name="$(basename "$target_flow" .yaml)"
-          ARTIFACTS_DIR="artifacts/flows/$flow_name" APP_ID="$APP_ID" \
-            bash .ci/run-one-flow.sh "$target_flow"
-          flow_rc=$?
+          flow_rc=0
+          : > artifacts/suite-summary.txt
+
+          run_isolated() {
+            local f="$1"
+            local fname
+            fname="$(basename "$f" .yaml)"
+            local rc=0
+            ARTIFACTS_DIR="artifacts/flows/$fname" APP_ID="$APP_ID" \
+              bash .ci/run-one-flow.sh "$f" || rc=$?
+            echo "$fname rc=$rc" | tee -a artifacts/suite-summary.txt
+            if [ "$rc" -ne 0 ]; then
+              flow_rc=1
+            fi
+          }
+
+          if [ "$target_flow" = "all" ]; then
+            run_isolated ".maestro/phase2-sqlcipher-smoke.yaml"
+            run_isolated ".maestro/phase2-finance-people-budgets.yaml"
+            run_isolated ".maestro/phase2-backup-restore.yaml"
+
+            # Flow 3B (Mandate #5): TRUE fresh-install restore using Install A's `.swbak` after `pm clear`!
+            fresh_rc=0
+            ARTIFACTS_DIR="artifacts/flows/phase2-fresh-install-restore" APP_ID="$APP_ID" \
+              bash .ci/run-fresh-install-restore.sh || fresh_rc=$?
+            echo "phase2-fresh-install-restore rc=$fresh_rc" | tee -a artifacts/suite-summary.txt
+            if [ "$fresh_rc" -ne 0 ]; then
+              flow_rc=1
+            fi
+          else
+            run_isolated "$target_flow"
+          fi
 
           # Record pointer ONLY on verified green run
           if [ "$flow_rc" -eq 0 ]; then

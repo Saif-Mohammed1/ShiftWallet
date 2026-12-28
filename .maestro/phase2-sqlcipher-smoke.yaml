@@ -46,6 +46,8 @@ appId: com.shiftwallet.app
 - assertVisible:
     id: diag-wrong-key-pass
 - assertVisible:
+    id: diag-isolation-pass
+- assertVisible:
     id: diag-ledger-balanced-pass
 
 # 2. Go to Finance, create Cash (1000 opening) and post 120 expense

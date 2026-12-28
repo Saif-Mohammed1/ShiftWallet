@@ -60,7 +60,9 @@ describe('openDatabaseAtPath: B-131 split, PRAGMA database_list, and fail-closed
       { useNewConnection: true },
       '/data/user/0/com.shiftwallet.app/files/SQLite',
     );
-    expect(fakeDb.execAsync).toHaveBeenCalledWith('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
+    expect(fakeDb.execAsync).toHaveBeenCalledWith(
+      'PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;',
+    );
   });
 
   it('fails closed when requireSqlCipher is true without a valid key (zero plaintext fallback)', async () => {

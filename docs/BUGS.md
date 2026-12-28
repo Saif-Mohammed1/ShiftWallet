@@ -56,9 +56,19 @@ Every defect discovered in ShiftWallet is recorded with: description, impact, re
 
 ---
 
-### B-006 (fixed, verifying with reused APK) Android 36 emulator `Pixel Launcher isn't responding` modal occluded app accessibility tree during Maestro start
+### B-006 (verified fixed in run 52115202624) Android 36 emulator `Pixel Launcher isn't responding` modal occluded app accessibility tree during Maestro start
 - **Date:** 2026-12-27
-- **Impact:** In run [52112742212](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52112742212), `com.shiftwallet.app` booted cleanly behind the modal (screenshot `after-flow.png` shows all 5 tabs rendered and `shiftwallet_real.db` = 266,240 bytes encrypted), but Android's own `Pixel Launcher isn't responding` ANR modal sat in foreground focus so Maestro could not see `tab-settings`.
-- **Verified Root Cause:** On headless GitHub Actions Android API 36 `google_apis` emulators, `com.google.android.apps.nexuslauncher` occasionally triggers a background ANR modal on cold boot when `hide_error_dialogs` is not set.
-- **Fix:** Set `adb shell settings put global hide_error_dialogs 1`, `adb shell settings put secure anr_show_background 0`, and broadcast `CLOSE_SYSTEM_DIALOGS` in `.github/workflows/android-e2e.yml` right after boot; added optional `tapOn: "Close app"` in `.maestro/phase2-sqlcipher-smoke.yaml` (zero app-code edits -> full APK reuse via `apk-pointer`).
-- **Regression Test:** Added guard in `tests/config/workflowRules.test.ts` verifying `hide_error_dialogs 1` and `anr_show_background 0`.
+- **Impact:** In run [52112742212](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52112742212), `com.shiftwallet.app` booted cleanly behind the modal, but Android's `Pixel Launcher isn't responding` ANR modal sat in foreground focus so Maestro could not see `tab-settings`.
+- **Verified Root Cause:** On headless GitHub Actions Android API 36 `google_apis` emulators, `com.google.android.apps.nexuslauncher` triggers a background ANR modal on cold boot when `hide_error_dialogs` is not set.
+- **Fix:** Set `adb shell settings put global hide_error_dialogs 1`, `adb shell settings put secure anr_show_background 0`, and broadcast `CLOSE_SYSTEM_DIALOGS` in `.github/workflows/android-e2e.yml` right after boot.
+- **Evidence:** In run [52115202624](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52115202624), `after-flow.png` showed the clean Arabic app screen with zero system ANR popups.
+- **Regression Test:** Guard in `tests/config/workflowRules.test.ts`.
+
+---
+
+### B-007 (fixed, verifying in grouped Phase 2 Android E2E) Default bottom tab bar sat inside Android 36 edge-to-edge gesture exclusion zone and rendered `MissingIcon` glyphs
+- **Date:** 2026-12-27
+- **Impact:** In run [52115202624](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52115202624), tapping `tab-settings` at `(972, 2273)` near the bottom gesture bar was logged by `TouchInteractionService` without switching tabs, and all 5 tabs showed `[X]` missing-icon glyphs flush against the gesture pill.
+- **Verified Root Cause:** Default Expo Router `BottomTabBar` used `49dp` height with minimal bottom inset and `MissingIcon`, placing tab touch targets inside Android 36's bottom gesture navigation zone and making them unreliable on real devices.
+- **Fix:** Built dedicated [`ShiftWalletTabBar`](../src/features/shell/ShiftWalletTabBar.tsx) passed via `<Tabs tabBar={...}>` with explicit `paddingBottom: Math.max(insets.bottom, 24) + 8`, `minHeight: 56dp` direct `Pressable` touch targets, `initialWindowMetrics` on `SafeAreaProvider`, and real crisp tab glyphs.
+- **Regression Test:** Added `ShiftWalletTabBar` SafeArea & press navigation test in `tests/ui/shellScreens.test.tsx`.

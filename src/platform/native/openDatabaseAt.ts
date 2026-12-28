@@ -94,7 +94,7 @@ export async function openDatabaseAtPath(
       }
     }
 
-    await db.execAsync('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
+    await db.execAsync('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
 
     const dbList = await db.getAllAsync<DatabaseListRow>('PRAGMA database_list');
     const mainDb = dbList.find((row) => row.name === 'main');
