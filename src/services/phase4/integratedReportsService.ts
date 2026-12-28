@@ -1,3 +1,4 @@
+import type { EffectiveHourlyRateBasis } from '../../core/domain/work/payrollEngine';
 import { parseLocalDate } from '../../core/domain/work/shiftTime';
 import type { SqlDriver } from '../../core/ports/storage';
 import type {
@@ -44,6 +45,8 @@ export interface IntegratedReport {
     readonly trueNetWorkProfitMinor: number;
     readonly completedPaidMinutes: number;
     readonly overallEffectiveNetHourlyMinor: number | null;
+    readonly overallEstimatedStandardHourlyMinor: number | null;
+    readonly overallHourlyRateBasis: EffectiveHourlyRateBasis;
   };
   readonly jobReports: readonly JobProfitabilityReport[];
   readonly workVsOffDays: WorkVsOffDaySpendingReport;
@@ -121,10 +124,48 @@ export class IntegratedReportsService {
     const netWorkCostMinor = jobReports.reduce((s, r) => s + r.netWorkCostMinor, 0);
     const trueNetWorkProfitMinor = earnedNetMinor - netWorkCostMinor;
     const completedPaidMinutes = jobReports.reduce((s, r) => s + r.completedPaidMinutes, 0);
-    const overallEffectiveNetHourlyMinor =
-      completedPaidMinutes > 0
-        ? Math.round((trueNetWorkProfitMinor * 60) / completedPaidMinutes)
-        : null;
+
+    // Aggregate hourly rate ONLY from jobs with complete/shift-scaled hours; never inflate by
+    // dividing a full fixed monthly salary over partial shifts!
+    const hasIncompleteFixed = jobReports.some(
+      (r) => r.hourlyRateBasis === 'INCOMPLETE_FIXED_PERIOD',
+    );
+    const verifiedHourlyJobs = jobReports.filter((r) => r.effectiveNetHourlyRateMinor !== null);
+    const verifiedMinutes = verifiedHourlyJobs.reduce((s, r) => s + r.completedPaidMinutes, 0);
+    const verifiedProfit = verifiedHourlyJobs.reduce((s, r) => s + r.trueNetWorkProfitMinor, 0);
+
+    let overallEffectiveNetHourlyMinor: number | null = null;
+    let overallEstimatedStandardHourlyMinor: number | null = null;
+    let overallHourlyRateBasis: EffectiveHourlyRateBasis = 'NO_HOURS';
+
+    if (hasIncompleteFixed && verifiedMinutes === 0) {
+      overallHourlyRateBasis = 'INCOMPLETE_FIXED_PERIOD';
+      const totalExpectedMin = jobReports.reduce((s, r) => s + r.expectedPeriodMinutes, 0);
+      if (totalExpectedMin > 0) {
+        overallEstimatedStandardHourlyMinor = Math.round(
+          (trueNetWorkProfitMinor * 60) / totalExpectedMin,
+        );
+      }
+    } else if (verifiedMinutes > 0 && !hasIncompleteFixed) {
+      overallEffectiveNetHourlyMinor = Math.round((verifiedProfit * 60) / verifiedMinutes);
+      overallHourlyRateBasis = verifiedHourlyJobs.every(
+        (r) => r.hourlyRateBasis === 'FINALIZED_FIXED_PERIOD',
+      )
+        ? 'FINALIZED_FIXED_PERIOD'
+        : 'ACTUAL_WORKED_HOURS';
+    } else if (verifiedMinutes > 0 && hasIncompleteFixed) {
+      // Mixed jobs where at least one fixed-monthly job is incomplete: avoid misleading blended hourly rate
+      overallHourlyRateBasis = 'INCOMPLETE_FIXED_PERIOD';
+      const totalExpectedMin = jobReports.reduce(
+        (s, r) => s + (r.expectedPeriodMinutes > 0 ? r.expectedPeriodMinutes : r.completedPaidMinutes),
+        0,
+      );
+      if (totalExpectedMin > 0) {
+        overallEstimatedStandardHourlyMinor = Math.round(
+          (trueNetWorkProfitMinor * 60) / totalExpectedMin,
+        );
+      }
+    }
 
     // 2. Spending on Work Days vs Off Days (X08)
     // Shift attribution: shift's `local_date` (start local date for overnight shifts).
@@ -190,6 +231,8 @@ export class IntegratedReportsService {
         trueNetWorkProfitMinor,
         completedPaidMinutes,
         overallEffectiveNetHourlyMinor,
+        overallEstimatedStandardHourlyMinor,
+        overallHourlyRateBasis,
       },
       jobReports,
       workVsOffDays: {

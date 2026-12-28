@@ -648,6 +648,21 @@ export function calculatePayrollPeriod(params: {
   };
 }
 
+export type EffectiveHourlyRateBasis =
+  | 'NO_HOURS'
+  | 'ACTUAL_WORKED_HOURS'
+  | 'FINALIZED_FIXED_PERIOD'
+  | 'INCOMPLETE_FIXED_PERIOD';
+
+export interface EffectiveHourlyRateEvaluation {
+  /** Verified actual net hourly rate, or `null` when hours are 0 or a fixed monthly period is incomplete. */
+  readonly effectiveNetHourlyRateMinor: number | null;
+  /** Standard full-period estimate for fixed monthly salaries (`netAfterCost / expectedPeriodHours`). */
+  readonly estimatedStandardHourlyMinor: number | null;
+  readonly basis: EffectiveHourlyRateBasis;
+  readonly expectedPeriodMinutes: number;
+}
+
 /**
  * Computes effective net hourly rate in minor units per hour:
  * `(earnedNetMinor - linkedWorkCostMinor) / (paidMinutes / 60)`.
@@ -661,4 +676,71 @@ export function computeEffectiveNetHourlyRateMinor(
   if (paidMinutes <= 0) return null;
   const netAfterCost = earnedNetMinor - linkedWorkCostMinor;
   return mulDivRoundHalfUp(netAfterCost, 60, paidMinutes);
+}
+
+/**
+ * Honest effective net hourly rate evaluation for both shift-scaled and fixed-monthly jobs:
+ * - For `MONTHLY` fixed salaries (`!prorateFixedSalary`), NEVER divides a full monthly salary by
+ *   a single partial shift (e.g., 6,000 / 15h = 400/hr). While the period is OPEN or logged hours
+ *   are below the expected period hours (`max(scheduledPaidMin, expectedWorkDays * dailyStandardMin)`),
+ *   returns `effectiveNetHourlyRateMinor: null` with `basis: 'INCOMPLETE_FIXED_PERIOD'` and an
+ *   explicitly labeled `estimatedStandardHourlyMinor` based on the full standard period hours.
+ */
+export function evaluateEffectiveNetHourlyRate(params: {
+  readonly earnedNetMinor: number;
+  readonly linkedWorkCostMinor: number;
+  readonly completedPaidMinutes: number;
+  readonly isFixedMonthly: boolean;
+  readonly allPeriodsFinalized: boolean;
+  readonly expectedPeriodMinutes: number;
+}): EffectiveHourlyRateEvaluation {
+  const netAfterCost = params.earnedNetMinor - params.linkedWorkCostMinor;
+  const standardMin = Math.max(0, params.expectedPeriodMinutes);
+
+  if (params.completedPaidMinutes <= 0) {
+    return {
+      effectiveNetHourlyRateMinor: null,
+      estimatedStandardHourlyMinor:
+        params.isFixedMonthly && standardMin > 0 && params.earnedNetMinor > 0
+          ? mulDivRoundHalfUp(netAfterCost, 60, standardMin)
+          : null,
+      basis: 'NO_HOURS',
+      expectedPeriodMinutes: standardMin,
+    };
+  }
+
+  if (params.isFixedMonthly) {
+    const estimatedStandardHourlyMinor =
+      standardMin > 0 ? mulDivRoundHalfUp(netAfterCost, 60, standardMin) : null;
+    const isComplete =
+      params.allPeriodsFinalized &&
+      (standardMin === 0 || params.completedPaidMinutes >= standardMin);
+
+    if (!isComplete) {
+      return {
+        effectiveNetHourlyRateMinor: null,
+        estimatedStandardHourlyMinor,
+        basis: 'INCOMPLETE_FIXED_PERIOD',
+        expectedPeriodMinutes: standardMin,
+      };
+    }
+
+    return {
+      effectiveNetHourlyRateMinor: mulDivRoundHalfUp(
+        netAfterCost,
+        60,
+        params.completedPaidMinutes,
+      ),
+      estimatedStandardHourlyMinor,
+      basis: 'FINALIZED_FIXED_PERIOD',
+      expectedPeriodMinutes: standardMin,
+    };
+  }
+
+  return {
+    effectiveNetHourlyRateMinor: mulDivRoundHalfUp(netAfterCost, 60, params.completedPaidMinutes),
+    estimatedStandardHourlyMinor: null,
+    basis: 'ACTUAL_WORKED_HOURS',
+    expectedPeriodMinutes: params.completedPaidMinutes,
+  };
 }

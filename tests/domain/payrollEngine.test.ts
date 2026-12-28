@@ -2,6 +2,7 @@ import {
   calculatePayrollPeriod,
   computeEffectiveNetHourlyRateMinor,
   DEFAULT_OVERTIME_POLICY,
+  evaluateEffectiveNetHourlyRate,
   type PayRateVersionSpec,
 } from '../../src/core/domain/work/payrollEngine';
 
@@ -283,5 +284,56 @@ describe('Pure Payroll Engine (T28, T29, T30, T31, T33, T36, T37, T50)', () => {
     expect(overpaid.outstandingMinor).toBe(0);
     expect(overpaid.overpaymentCreditMinor).toBe(50000);
     expect(overpaid.receivedMinor).toBe(650000);
+  });
+
+  it('refuses misleading hourly rate for fixed monthly salary with incomplete hours and computes exact standard estimate', () => {
+    // 6,000 EGP fixed monthly salary with only 1 shift (15h) out of 176h standard (22 x 8h)
+    const incomplete = evaluateEffectiveNetHourlyRate({
+      earnedNetMinor: 600_000,
+      linkedWorkCostMinor: 0,
+      completedPaidMinutes: 15 * 60,
+      isFixedMonthly: true,
+      allPeriodsFinalized: true,
+      expectedPeriodMinutes: 22 * 480,
+    });
+    expect(incomplete.basis).toBe('INCOMPLETE_FIXED_PERIOD');
+    expect(incomplete.effectiveNetHourlyRateMinor).toBeNull(); // Never 400.00 EGP/hr!
+    expect(incomplete.estimatedStandardHourlyMinor).toBe(3_409); // 6,000 / 176h = 34.09 EGP/hr
+
+    // Open fixed monthly period even with full hours is still INCOMPLETE_FIXED_PERIOD
+    const openMonth = evaluateEffectiveNetHourlyRate({
+      earnedNetMinor: 600_000,
+      linkedWorkCostMinor: 0,
+      completedPaidMinutes: 22 * 480,
+      isFixedMonthly: true,
+      allPeriodsFinalized: false,
+      expectedPeriodMinutes: 22 * 480,
+    });
+    expect(openMonth.basis).toBe('INCOMPLETE_FIXED_PERIOD');
+    expect(openMonth.effectiveNetHourlyRateMinor).toBeNull();
+
+    // Finalized fixed monthly period with full 176h logged reports verified rate
+    const finalizedFull = evaluateEffectiveNetHourlyRate({
+      earnedNetMinor: 600_000,
+      linkedWorkCostMinor: 0,
+      completedPaidMinutes: 22 * 480,
+      isFixedMonthly: true,
+      allPeriodsFinalized: true,
+      expectedPeriodMinutes: 22 * 480,
+    });
+    expect(finalizedFull.basis).toBe('FINALIZED_FIXED_PERIOD');
+    expect(finalizedFull.effectiveNetHourlyRateMinor).toBe(3_409);
+
+    // Hourly job scales directly with actual worked hours (T36)
+    const hourly = evaluateEffectiveNetHourlyRate({
+      earnedNetMinor: 37_500,
+      linkedWorkCostMinor: 6_500,
+      completedPaidMinutes: 15 * 60,
+      isFixedMonthly: false,
+      allPeriodsFinalized: false,
+      expectedPeriodMinutes: 15 * 60,
+    });
+    expect(hourly.basis).toBe('ACTUAL_WORKED_HOURS');
+    expect(hourly.effectiveNetHourlyRateMinor).toBe(2_067);
   });
 });

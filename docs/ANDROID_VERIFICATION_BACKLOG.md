@@ -49,6 +49,8 @@
   - **Full Integrated DB encrypted `.swbak` backup (`36,107` B) & atomic restore** on BOTH same install (rolling back decoy `500` expense) AND fresh `pm clear` install (new Keystore key `92b4c842ae3bc7be`).
 - **LOCAL-ONLY (Not Yet Driven Separately Through Android Maestro UI):**
   - Phase 3 edge UI flows: `T24` overlapping breaks UI, `T25` DST ambiguity UI, `T26/T27` rotation override UI, `T28/T29` daily+weekly OT conflict UI, `T30` effective-dated rate version UI, `T50` overpayment credit UI.
-  - Phase 4 edge UI flows: `T48` skip + template edit UI, Installment plan & Savings Goal (`ALLOCATED_SAVINGS`) UI taps, `T35` work-expense refund UI & double-link refusal UI, `T37` zero-hour `N/A` hourly UI, `X08` multi-day work-vs-off-day spend comparison UI, `v2 → v3 → v4` on-device upgrade from an older installed APK, and physical ARM64 phone install of a Phase 4 `arm64-v8a` APK (`EXPO_PUBLIC_ENABLE_TEST_DIAGNOSTICS=0`).
+  - Phase 4 edge UI flows: `T48` skip + template edit UI, Installment plan & Savings Goal (`ALLOCATED_SAVINGS`) UI taps, `T35` work-expense refund UI & double-link refusal UI, `T37` zero-hour `N/A` hourly UI, `X08` multi-day work-vs-off-day spend comparison UI, `v2 → v3 → v4` on-device upgrade from an older installed APK.
+  - **Real OS Notification Delivery (`W09 / T40` Granted-Permission Path):** Currently `honestDeniedNotificationPort` discloses `PERMISSION_DENIED` honestly (no fake `SCHEDULED` success). End-to-end delivery of real local Android notifications **after granting OS notification permission** (via `expo-notifications` native module integration & real device trigger verification) remains tracked here for a future phase.
+  - **Physical ARM64 Phone Verification:** Runtime installation, UX review, and future in-place update compatibility on the owner's physical ARM64 Android phone.
 
 

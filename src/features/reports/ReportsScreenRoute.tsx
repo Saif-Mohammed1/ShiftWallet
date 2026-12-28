@@ -249,9 +249,22 @@ export function ReportsScreenRoute({
               : `Total True Net Work Profit: ${fmt(report.workTotals.trueNetWorkProfitMinor)}`}
           </Text>
           <Text testID="reports-total-work-hourly" style={[styles.detail, { textAlign: align }]}>
-            {locale === 'ar'
-              ? `صافي أجر الساعة الفعلي: ${fmt(report.workTotals.overallEffectiveNetHourlyMinor)} (مصاريف العمل الصافية: ${fmt(report.workTotals.netWorkCostMinor)})`
-              : `Effective Net Hourly: ${fmt(report.workTotals.overallEffectiveNetHourlyMinor)} (Net Work Cost: ${fmt(report.workTotals.netWorkCostMinor)})`}
+            {(() => {
+              const wt = report.workTotals;
+              const rateText =
+                wt.overallHourlyRateBasis === 'INCOMPLETE_FIXED_PERIOD'
+                  ? locale === 'ar'
+                    ? wt.overallEstimatedStandardHourlyMinor !== null
+                      ? `غير مكتمل (راتب شهري ثابت — تقدير قياسي: ${fmt(wt.overallEstimatedStandardHourlyMinor)}/س)`
+                      : 'غير مكتمل (راتب شهري ثابت)'
+                    : wt.overallEstimatedStandardHourlyMinor !== null
+                      ? `Incomplete fixed month (std est: ${fmt(wt.overallEstimatedStandardHourlyMinor)}/hr)`
+                      : 'Incomplete fixed month'
+                  : fmt(wt.overallEffectiveNetHourlyMinor);
+              return locale === 'ar'
+                ? `صافي أجر الساعة الفعلي: ${rateText} (مصاريف العمل الصافية: ${fmt(wt.netWorkCostMinor)})`
+                : `Effective Net Hourly: ${rateText} (Net Work Cost: ${fmt(wt.netWorkCostMinor)})`;
+            })()}
           </Text>
 
           {report.jobReports.length === 0 ? (
@@ -270,9 +283,13 @@ export function ReportsScreenRoute({
                     : `Earned: ${fmt(jr.earnedNetMinor)} | Work Cost: ${fmt(jr.netWorkCostMinor)} | Net Profit: ${fmt(jr.trueNetWorkProfitMinor)}`}
                 </Text>
                 <Text style={[styles.caption, { textAlign: align }]}>
-                  {locale === 'ar'
-                    ? `الساعات المدفوعة: ${(jr.completedPaidMinutes / 60).toFixed(1)} س | صافي الساعة: ${fmt(jr.effectiveNetHourlyRateMinor)}`
-                    : `Paid hours: ${(jr.completedPaidMinutes / 60).toFixed(1)}h | Net/hr: ${fmt(jr.effectiveNetHourlyRateMinor)}`}
+                  {jr.hourlyRateBasis === 'INCOMPLETE_FIXED_PERIOD'
+                    ? locale === 'ar'
+                      ? `الساعات المسجّلة: ${(jr.completedPaidMinutes / 60).toFixed(1)} س من ${(jr.expectedPeriodMinutes / 60).toFixed(0)} س قياسية | صافي الساعة: غير مكتمل (تقدير قياسي ${fmt(jr.estimatedStandardHourlyMinor)}/س)`
+                      : `Logged: ${(jr.completedPaidMinutes / 60).toFixed(1)}h / ${(jr.expectedPeriodMinutes / 60).toFixed(0)}h std | Net/hr: Incomplete (std est ${fmt(jr.estimatedStandardHourlyMinor)}/hr)`
+                    : locale === 'ar'
+                      ? `الساعات المدفوعة: ${(jr.completedPaidMinutes / 60).toFixed(1)} س | صافي الساعة: ${fmt(jr.effectiveNetHourlyRateMinor)}`
+                      : `Paid hours: ${(jr.completedPaidMinutes / 60).toFixed(1)}h | Net/hr: ${fmt(jr.effectiveNetHourlyRateMinor)}`}
                 </Text>
               </View>
             ))

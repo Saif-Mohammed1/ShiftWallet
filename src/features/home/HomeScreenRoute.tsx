@@ -130,17 +130,24 @@ export function HomeScreenRoute({
           </Text>
           {integrated !== null && (
             <Text testID="home-work-profitability" style={[styles.detail, { textAlign: align }]}>
-              {locale === 'ar'
-                ? `صافي ربح العمل بعد المصاريف: ${fmt(integrated.workTotals.trueNetWorkProfitMinor)} | صافي الساعة: ${
-                    integrated.workTotals.overallEffectiveNetHourlyMinor !== null
-                      ? fmt(integrated.workTotals.overallEffectiveNetHourlyMinor)
-                      : 'N/A'
-                  }`
-                : `True Net Work Profit: ${fmt(integrated.workTotals.trueNetWorkProfitMinor)} | Net/hr: ${
-                    integrated.workTotals.overallEffectiveNetHourlyMinor !== null
-                      ? fmt(integrated.workTotals.overallEffectiveNetHourlyMinor)
-                      : 'N/A'
-                  }`}
+              {(() => {
+                const wt = integrated.workTotals;
+                const hourlyLabel =
+                  wt.overallHourlyRateBasis === 'INCOMPLETE_FIXED_PERIOD'
+                    ? locale === 'ar'
+                      ? wt.overallEstimatedStandardHourlyMinor !== null
+                        ? `غير مكتمل (راتب شهري ثابت — تقدير قياسي ${fmt(wt.overallEstimatedStandardHourlyMinor)}/س)`
+                        : 'غير مكتمل (راتب شهري ثابت)'
+                      : wt.overallEstimatedStandardHourlyMinor !== null
+                        ? `Incomplete fixed month (std est ${fmt(wt.overallEstimatedStandardHourlyMinor)}/hr)`
+                        : 'Incomplete fixed month'
+                    : wt.overallEffectiveNetHourlyMinor !== null
+                      ? fmt(wt.overallEffectiveNetHourlyMinor)
+                      : 'N/A';
+                return locale === 'ar'
+                  ? `صافي ربح العمل بعد المصاريف: ${fmt(wt.trueNetWorkProfitMinor)} | صافي الساعة: ${hourlyLabel}`
+                  : `True Net Work Profit: ${fmt(wt.trueNetWorkProfitMinor)} | Net/hr: ${hourlyLabel}`;
+              })()}
             </Text>
           )}
         </View>

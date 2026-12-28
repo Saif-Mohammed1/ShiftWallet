@@ -231,14 +231,22 @@ jobs:
           bash .ci/publish.sh build || true
 
       - name: Prove APK integrity, signature, applicationId, bundle, and SQLCipher native lib
+        env:
+          EXPECTED_DIAG_FLAG: ${{ env.TARGET_ABI == 'x86_64' && '1' || '0' }}
         shell: bash
         run: |
           set -euo pipefail
           test -f "$APK_PATH" || { echo "no APK at $APK_PATH"; exit 1; }
+          if [ "${TARGET_ABI}" = "arm64-v8a" ] && [ "${EXPECTED_DIAG_FLAG}" != "0" ]; then
+            echo "FAIL: arm64-v8a personal APK must have test diagnostics disabled"
+            exit 1
+          fi
           AAPT="$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/aapt2 2>/dev/null | tail -1)"
           SIGNER="$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner 2>/dev/null | tail -1)"
           {
+            echo "commit=${{ github.sha }}"
             echo "apk_abi=${TARGET_ABI}"
+            echo "test_diagnostics_enabled=${EXPECTED_DIAG_FLAG}"
             echo "apk_sha256=$(sha256sum "$APK_PATH" | cut -d' ' -f1)"
             echo "apk_bytes=$(stat -c %s "$APK_PATH")"
             echo "apk_inputs_hash=${{ steps.inputs.outputs.hash }}"

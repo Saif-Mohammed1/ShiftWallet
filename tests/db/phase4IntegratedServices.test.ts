@@ -499,6 +499,14 @@ describe('Phase 4 Integrated Product Services (T11, T17, T18, T35-T38, T40, T48 
     expect(repBeforeIncome.workVsOffDays.workDaysCount).toBe(1);
     expect(repBeforeIncome.workVsOffDays.workDayExpenseMinor).toBe(10_000);
     expect(repBeforeIncome.workVsOffDays.offDayExpenseMinor).toBe(25_000);
+    // Monthly fixed 6,000 EGP with only 1 shift (8h out of 176h standard) MUST NOT show misleading 750 EGP/hr!
+    expect(repBeforeIncome.workTotals.overallHourlyRateBasis).toBe('INCOMPLETE_FIXED_PERIOD');
+    expect(repBeforeIncome.workTotals.overallEffectiveNetHourlyMinor).toBeNull();
+    // Standard estimate = 6,000 EGP / (22 days * 8h = 176h) = 34.09 EGP/hr (3409 minor)
+    expect(repBeforeIncome.workTotals.overallEstimatedStandardHourlyMinor).toBe(3_409);
+    expect(repBeforeIncome.jobReports[0]?.hourlyRateBasis).toBe('INCOMPLETE_FIXED_PERIOD');
+    expect(repBeforeIncome.jobReports[0]?.effectiveNetHourlyRateMinor).toBeNull();
+    expect(repBeforeIncome.jobReports[0]?.estimatedStandardHourlyMinor).toBe(3_409);
 
     // Receive partial 1,000 EGP salary -> Income = 1,000 EGP, Expense = 350 EGP -> Savings Rate = 65%!
     await payroll.recordPayReceipt({

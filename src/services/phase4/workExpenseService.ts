@@ -1,7 +1,10 @@
 import type { Clock } from '../../core/domain/clock';
 import { DomainError } from '../../core/domain/errors';
 import type { IdGenerator } from '../../core/domain/ids';
-import { computeEffectiveNetHourlyRateMinor } from '../../core/domain/work/payrollEngine';
+import {
+  evaluateEffectiveNetHourlyRate,
+  type EffectiveHourlyRateBasis,
+} from '../../core/domain/work/payrollEngine';
 import type { SqlDriver } from '../../core/ports/storage';
 import { assertPositiveMinor, type MinorUnits } from '../../domain/money/money';
 import type { PayrollService } from '../work/payrollService';
@@ -28,6 +31,7 @@ export interface JobProfitabilityReport {
   readonly jobTitleAr: string;
   readonly currencyCode: string;
   readonly completedPaidMinutes: number;
+  readonly expectedPeriodMinutes: number;
   readonly earnedNetMinor: number;
   readonly receivedCashMinor: number;
   readonly grossWorkCostMinor: number;
@@ -36,8 +40,11 @@ export interface JobProfitabilityReport {
   readonly workCostByKind: Readonly<Record<WorkExpenseKind, number>>;
   readonly trueNetWorkProfitMinor: number; // earnedNetMinor - netWorkCostMinor
   readonly receivedCashNetMinor: number; // receivedCashMinor - netWorkCostMinor
-  /** Exact minor units per hour, or `null` (`N/A`) when `completedPaidMinutes === 0` (T36, T37). */
+  /** Exact minor units per hour, or `null` when 0 hours (T37) or fixed monthly period is incomplete. */
   readonly effectiveNetHourlyRateMinor: number | null;
+  /** Standard full-period estimate for fixed monthly salaries with incomplete logged hours. */
+  readonly estimatedStandardHourlyMinor: number | null;
+  readonly hourlyRateBasis: EffectiveHourlyRateBasis;
 }
 
 /**
@@ -49,7 +56,8 @@ export interface JobProfitabilityReport {
  * - Refunding a work-linked expense reduces `netWorkCostMinor` ONCE while leaving gross
  *   earnings completely unchanged (T35).
  * - Net effective hourly rate = `(earnedNetMinor - netWorkCostMinor) / paidHours`, returning
- *   `null` (`N/A`) at 0 hours — never `Infinity` or guessed `0` (T36, T37).
+ *   `null` (`N/A`) at 0 hours — and NEVER dividing a full fixed monthly salary by a single
+ *   incomplete shift without explicit disclosure!
  */
 export class WorkExpenseService {
   constructor(
@@ -162,17 +170,39 @@ export class WorkExpenseService {
     const job = await this.workCore.getJobOrThrow(jobId);
 
     // 1. Gather earned & received pay from periods overlapping [startDate, endDate]
-    const periods = await this.payroll.listPayPeriods(bookId, job.id);
+    const [periods, rateVersions] = await Promise.all([
+      this.payroll.listPayPeriods(bookId, job.id),
+      this.workCore.listPayRateVersions(job.id),
+    ]);
     const overlapping = periods.filter((p) => p.endDate >= startDate && p.startDate <= endDate);
 
     let earnedNetMinor = 0;
     let receivedCashMinor = 0;
     let completedPaidMinutes = 0;
+    let expectedScheduledPaidMinutes = 0;
+    let standardExpectedMinutes = 0;
+    let isFixedMonthly = false;
+    let allPeriodsFinalized = overlapping.length > 0;
+
     for (const p of overlapping) {
       const s = await this.payroll.calculatePayPeriodSummary(p.id);
       earnedNetMinor += s.calculation.payableNetMinor;
       receivedCashMinor += s.calculation.receivedMinor;
       completedPaidMinutes += s.calculation.earned.totalPaidMinutes;
+      expectedScheduledPaidMinutes += s.calculation.expected.totalPaidMinutes;
+      if (p.status !== 'FINALIZED') {
+        allPeriodsFinalized = false;
+      }
+
+      const activeRate =
+        rateVersions.find(
+          (r) => r.effectiveFrom <= p.startDate && (r.effectiveTo === null || r.effectiveTo >= p.startDate),
+        ) ?? rateVersions[rateVersions.length - 1];
+      if (activeRate && activeRate.wageMode === 'MONTHLY' && !activeRate.prorateFixedSalary) {
+        isFixedMonthly = true;
+        const stdPerPeriod = activeRate.expectedWorkDaysPerPeriod * activeRate.dailyStandardMin;
+        standardExpectedMinutes += Math.max(stdPerPeriod, s.calculation.expected.totalPaidMinutes);
+      }
     }
 
     // 2. Gather linked work expenses within [startDate, endDate] and subtract refunds ONCE (T35)
@@ -224,11 +254,15 @@ export class WorkExpenseService {
     const netWorkCostMinor = Math.max(0, grossWorkCostMinor - refundedWorkCostMinor);
     const trueNetWorkProfitMinor = earnedNetMinor - netWorkCostMinor;
     const receivedCashNetMinor = receivedCashMinor - netWorkCostMinor;
-    const effectiveNetHourlyRateMinor = computeEffectiveNetHourlyRateMinor(
+
+    const hourlyEval = evaluateEffectiveNetHourlyRate({
       earnedNetMinor,
-      netWorkCostMinor,
+      linkedWorkCostMinor: netWorkCostMinor,
       completedPaidMinutes,
-    );
+      isFixedMonthly,
+      allPeriodsFinalized,
+      expectedPeriodMinutes: Math.max(standardExpectedMinutes, expectedScheduledPaidMinutes),
+    });
 
     return {
       jobId: job.id,
@@ -236,6 +270,7 @@ export class WorkExpenseService {
       jobTitleAr: job.titleAr,
       currencyCode: job.currencyCode,
       completedPaidMinutes,
+      expectedPeriodMinutes: hourlyEval.expectedPeriodMinutes,
       earnedNetMinor,
       receivedCashMinor,
       grossWorkCostMinor,
@@ -244,7 +279,9 @@ export class WorkExpenseService {
       workCostByKind,
       trueNetWorkProfitMinor,
       receivedCashNetMinor,
-      effectiveNetHourlyRateMinor,
+      effectiveNetHourlyRateMinor: hourlyEval.effectiveNetHourlyRateMinor,
+      estimatedStandardHourlyMinor: hourlyEval.estimatedStandardHourlyMinor,
+      hourlyRateBasis: hourlyEval.basis,
     };
   }
 }
