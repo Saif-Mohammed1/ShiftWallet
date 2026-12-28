@@ -271,11 +271,14 @@ appId: com.shiftwallet.app
 - assertVisible: ".*200\\.00 EGP.*"
 - assertVisible: ".*300\\.00 EGP.*"
 - scrollUntilVisible:
-    element:
-      id: finance-txn-list
+    element: ".*DecBreakfast.*"
     direction: DOWN
     timeout: 10000
 - assertVisible: ".*DecBreakfast.*"
+- scrollUntilVisible:
+    element: ".*DecTaxi.*"
+    direction: DOWN
+    timeout: 10000
 - assertVisible: ".*DecTaxi.*"
 - takeScreenshot: p41-02-finance-register
 
@@ -288,7 +291,10 @@ appId: com.shiftwallet.app
 - tapOn:
     id: finance-search-input
 - inputText: "DecBreakfast"
-- assertVisible: ".*طعام ومشروبات / إفطار.*"
+- scrollUntilVisible:
+    element: ".*طعام ومشروبات / إفطار.*"
+    direction: DOWN
+    timeout: 10000
 - takeScreenshot: p41-03-search-keyboard-open
 - tapOn: ".*طعام ومشروبات / إفطار.*"
 - extendedWaitUntil:
@@ -298,6 +304,11 @@ appId: com.shiftwallet.app
 - tapOn:
     id: modal-close-btn
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-clear-filters-btn
+    direction: UP
+    timeout: 10000
 - tapOn:
     id: finance-clear-filters-btn
 
@@ -309,8 +320,16 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: finance-month-next
-- assertVisible:
-    id: finance-empty-month
+- scrollUntilVisible:
+    element:
+      id: finance-empty-month
+    direction: DOWN
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: finance-add-txn-btn
+    direction: UP
+    timeout: 10000
 - tapOn:
     id: finance-add-txn-btn
 - extendedWaitUntil:
@@ -367,22 +386,32 @@ appId: com.shiftwallet.app
 - assertVisible: ".*500\\.00 EGP.*"
 - assertVisible: ".*200\\.00 EGP.*"
 - scrollUntilVisible:
-    element:
-      id: reports-expense-breakdown
+    element: ".*طعام ومشروبات.*"
     direction: DOWN
     timeout: 10000
 - assertVisible: ".*طعام ومشروبات.*"
 - assertVisible: ".*60%.*"
-- assertVisible: ".*مواصلات وتنقل.*"
+- scrollUntilVisible:
+    element: ".*مواصلات وتنقل.*"
+    direction: DOWN
+    timeout: 10000
 - assertVisible: ".*40%.*"
 - takeScreenshot: p41-04-reports-spending-bars
 # Expand Food & Drinks parent bar & drill down into Finance Ledger
 - tapOn: ".*طعام ومشروبات.*"
+- scrollUntilVisible:
+    element: ".*عرض معاملات.*"
+    direction: DOWN
+    timeout: 10000
 - assertVisible: ".*إفطار.*"
 - tapOn: ".*عرض معاملات.*"
 - extendedWaitUntil:
     visible:
       id: screen-finance
+    timeout: 10000
+- scrollUntilVisible:
+    element: ".*DecBreakfast.*"
+    direction: DOWN
     timeout: 10000
 - assertVisible: ".*DecBreakfast.*"
 
@@ -406,8 +435,11 @@ appId: com.shiftwallet.app
     direction: DOWN
     timeout: 10000
 - assertVisible: ".*15\\.0.*"
-- assertVisible:
-    id: work-no-job-hint
+- scrollUntilVisible:
+    element:
+      id: work-no-job-hint
+    direction: DOWN
+    timeout: 10000
 
 # 9. Settings Preferences (Live Language Toggle) + Bottom SQLCipher Security Verification
 - tapOn:
@@ -434,6 +466,11 @@ appId: com.shiftwallet.app
     visible:
       id: diag-verdict-pass
     timeout: 25000
+- scrollUntilVisible:
+    element:
+      id: diag-ledger-balanced-pass
+    direction: DOWN
+    timeout: 10000
 - assertVisible:
     id: diag-header-encrypted
 - assertVisible:
@@ -452,6 +489,11 @@ appId: com.shiftwallet.app
       id: screen-home
     timeout: 25000
 - assertVisible: ".*1,270\\.00 EGP.*"
+- takeScreenshot: p41-07-home-populated-after-restart
+- scrollUntilVisible:
+    element:
+      id: home-latest-txns
+    direction: DOWN
+    timeout: 10000
 - assertVisible:
     id: home-latest-txns
-- takeScreenshot: p41-07-home-populated-after-restart
