@@ -254,6 +254,61 @@ export function WorkScreenRoute({
       }
     });
 
+  const handleDismissReminder = (reminderId: string) =>
+    runExclusive(async () => {
+      if (!reminders) return;
+      try {
+        await reminders.dismissReminder(reminderId);
+        await loadAll();
+        onDataChanged?.();
+        notifyOk(locale === 'ar' ? 'تم إغلاق التذكير.' : 'Reminder dismissed.');
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleArchiveJob = () =>
+    runExclusive(async () => {
+      if (!selectedJobId) return;
+      try {
+        await workCore.archiveJob(selectedJobId);
+        setSelectedJobId(null);
+        await loadAll();
+        onDataChanged?.();
+        notifyOk(
+          locale === 'ar'
+            ? 'تمت أرشفة الوظيفة مع الحفاظ على سجل الورديات والرواتب التاريخي.'
+            : 'Job archived with shift & payroll history preserved.',
+        );
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleClockInShift = (sh: ShiftRecord) =>
+    runExclusive(async () => {
+      try {
+        await workCore.clockInShift(sh.id);
+        await loadAll();
+        onDataChanged?.();
+        notifyOk(locale === 'ar' ? 'تم تسجيل حضور الوردية (Clock-In).' : 'Shift clocked in.');
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleCancelShift = (sh: ShiftRecord) =>
+    runExclusive(async () => {
+      try {
+        await workCore.updateShiftStatus(sh.id, 'CANCELLED', 'Cancelled from calendar');
+        await loadAll();
+        onDataChanged?.();
+        notifyOk(locale === 'ar' ? 'تم إلغاء الوردية مع توثيق حالتها.' : 'Shift marked cancelled.');
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
   const handleCreateJob = () =>
     runExclusive(async () => {
       try {
@@ -905,20 +960,48 @@ export function WorkScreenRoute({
                         {sh.status} | {locale === 'ar' ? 'مدفوع:' : 'Paid:'} {paidMin}m (
                         {(paidMin / 60).toFixed(2)}h)
                       </Text>
-                      {sh.status !== 'COMPLETED' && (
-                        <View testID="work-complete-shift-btn">
-                          <Pressable
-                            accessibilityRole="button"
-                            disabled={busy}
-                            onPress={() => void handleCompleteShift(sh)}
-                            style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
-                          >
-                            <Text style={styles.secondaryBtnText}>
-                              {locale === 'ar'
-                                ? 'تأكيد الساعات الفعلية (إكمال)'
-                                : 'Confirm Actual Hours (Complete)'}
-                            </Text>
-                          </Pressable>
+                      {sh.status !== 'COMPLETED' && sh.status !== 'CANCELLED' && (
+                        <View style={styles.listGap}>
+                          <View testID="work-complete-shift-btn">
+                            <Pressable
+                              accessibilityRole="button"
+                              disabled={busy}
+                              onPress={() => void handleCompleteShift(sh)}
+                              style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+                            >
+                              <Text style={styles.secondaryBtnText}>
+                                {locale === 'ar'
+                                  ? 'تأكيد الساعات الفعلية (إكمال)'
+                                  : 'Confirm Actual Hours (Complete)'}
+                              </Text>
+                            </Pressable>
+                          </View>
+                          <View style={[styles.row, { flexDirection: rowDir }]}>
+                            {sh.status === 'PLANNED' && (
+                              <Pressable
+                                testID="work-clockin-shift-btn"
+                                accessibilityRole="button"
+                                disabled={busy}
+                                onPress={() => void handleClockInShift(sh)}
+                                style={[styles.half, styles.miniBtn, busy && styles.buttonDisabled]}
+                              >
+                                <Text style={styles.miniBtnText}>
+                                  {locale === 'ar' ? 'تسجيل حضور' : 'Clock In'}
+                                </Text>
+                              </Pressable>
+                            )}
+                            <Pressable
+                              testID="work-cancel-shift-btn"
+                              accessibilityRole="button"
+                              disabled={busy}
+                              onPress={() => void handleCancelShift(sh)}
+                              style={[styles.half, styles.miniBtn, busy && styles.buttonDisabled]}
+                            >
+                              <Text style={styles.miniBtnText}>
+                                {locale === 'ar' ? 'إلغاء الوردية' : 'Cancel Shift'}
+                              </Text>
+                            </Pressable>
+                          </View>
                         </View>
                       )}
                     </View>
@@ -975,9 +1058,22 @@ export function WorkScreenRoute({
                   </Pressable>
                 </View>
                 {reminderList.slice(0, 3).map((r) => (
-                  <Text key={r.id} testID="work-reminder-item" style={styles.detail}>
-                    {`${r.titleAr} — ${r.status}`}
-                  </Text>
+                  <View key={r.id} style={[styles.leaveRow, { flexDirection: rowDir }]}>
+                    <Text testID="work-reminder-item" style={[styles.detail, styles.half]}>
+                      {`${r.titleAr} — ${r.status}`}
+                    </Text>
+                    <Pressable
+                      testID={`work-dismiss-reminder-${r.id}`}
+                      accessibilityRole="button"
+                      disabled={busy}
+                      onPress={() => void handleDismissReminder(r.id)}
+                      style={styles.smallBtn}
+                    >
+                      <Text style={styles.smallBtnText}>
+                        {locale === 'ar' ? 'إغلاق' : 'Dismiss'}
+                      </Text>
+                    </Pressable>
+                  </View>
                 ))}
               </View>
             )}
@@ -1120,6 +1216,17 @@ export function WorkScreenRoute({
                     </Text>
                   </Pressable>
                 </View>
+                <Pressable
+                  testID="work-archive-job-btn"
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => void handleArchiveJob()}
+                  style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+                >
+                  <Text style={styles.secondaryBtnText}>
+                    {locale === 'ar' ? 'أرشفة الوظيفة المحددة' : 'Archive Selected Job'}
+                  </Text>
+                </Pressable>
               </View>
 
               <View style={styles.card}>

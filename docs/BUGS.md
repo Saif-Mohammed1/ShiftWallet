@@ -163,6 +163,39 @@ Every defect discovered in ShiftWallet is recorded with: description, impact, re
 - **Fix:** Updated `.maestro/phase41-ux-acceptance.yaml` (commit `7967e22`) to `scrollUntilVisible` directly on row text (`".*DecBreakfast.*"`, `".*DecTaxi.*"`, `".*عرض معاملات.*"`) rather than a tall parent container ID.
 - **Status:** Fixed in `7967e22`; re-run `52281737284` could not start because the GitHub Actions free-tier monthly account quota reached 0 remaining minutes at `2026-12-28T11:03:26Z`.
 
+---
+
+### B-018 (fixed & verified locally) Finance Period Summary strip diverged from Reports on Shared Bills (`T08`), Transfer Fees (`T03`), multi-currency accounts, and refund-heavy months
+- **Date:** 2026-12-28
+- **Impact:** [`FinanceScreenRoute.tsx`](../src/features/finance/FinanceScreenRoute.tsx) previously summed `item.totalAmountMinor` client-side across register items. As a result, a `200 EGP` shared bill (`120` personal expense + `80` receivable) displayed `200.00` expense in Finance while Reports correctly displayed `120.00`; transfer fees (`5 EGP`) were omitted (`0.00` instead of `5.00`); multi-currency items mixed raw currencies; and refund-heavy months were clamped at `0`.
+- **Verified Root Cause:** Duplicated client-side aggregation instead of reading strictly from `EXPENSE_CONTROL` and `INCOME_CONTROL` `journal_postings.book_amount_minor`.
+- **Fix:** Extended [`LedgerService.getPeriodIncomeExpenseSummary`](../src/services/ledgerService.ts) to support the exact register filters (`accountId`, `categoryId`, `tagId`, `kind`, `query`) directly over `EXPENSE_CONTROL`/`INCOME_CONTROL` in book reporting currency, and wired `FinanceScreenRoute.tsx` to read `periodTotals` directly from it.
+- **Regression Test:** `tests/db/phase41RegisterAndAnalytics.test.ts` (`Shared Bills (T08), Transfer Fees (T03), Cross-Currency FX (T12)`) and `tests/ui/phase41UxUpgrade.test.tsx` (`125.00` strictly, never `200.00`).
+
+---
+
+### B-019 (fixed & verified locally) Android keyboard double-shrinking / stuck bottom gap from combining `adjustResize` with `KeyboardAvoidingView behavior="height"`
+- **Date:** 2026-12-28
+- **Impact:** [`app.json`](../app.json) sets `android.softwareKeyboardLayoutMode: "resize"` (`windowSoftInputMode="adjustResize"`), while [`ScreenShell.tsx`](../src/ui/components/ScreenShell.tsx) and [`ActionSheetModal.tsx`](../src/ui/components/ActionSheetModal.tsx) also set `KeyboardAvoidingView behavior="height"` on Android. On Android 12–14 this causes double-shrinking and can leave a stuck blank gap after keyboard dismissal; inside `<Modal statusBarTranslucent>`, `behavior="height"` can trap the sheet shrunk after dismissing the keyboard.
+- **Fix:** In [`ScreenShell.tsx`](../src/ui/components/ScreenShell.tsx), use `behavior={Platform.OS === 'ios' ? 'padding' : undefined}` paired with `Keyboard.addListener('keyboardDidShow' / 'keyboardDidHide')` dynamic bottom scroll padding (cleanly resets to base `bottomPadding` on hide). In [`ActionSheetModal.tsx`](../src/ui/components/ActionSheetModal.tsx), use `behavior="padding"` on both platforms.
+- **Regression Test:** `tests/ui/phase41UxUpgrade.test.tsx` (`avoids Android double-shrink in ScreenShell and adds reversible keyboard scroll padding on keyboardDidShow/Hide`).
+
+---
+
+### B-020 (fixed & verified locally) `getMonthlySpendingAnalytics` `topExpenses` ignored shared-bill personal split & filters, and previous-period math drifted on 28/29/30/31-day months
+- **Date:** 2026-12-28
+- **Impact:** (1) `topExpenses` queried `ft.total_amount_minor` without `EXPENSE_CONTROL` or active filters, listing a `200 EGP` shared bill (`120` personal) as `200.00`. (2) For March 1–31 (31 days), subtracting 31 days from March 1 pulled Jan 29–31 into February's comparison window. (3) Negative net categories in refund-heavy months still drew a 4% width bar.
+- **Fix:** Updated [`IntegratedReportsService.getMonthlySpendingAnalytics`](../src/services/phase4/integratedReportsService.ts) to compute `topExpenses` strictly from `EXPENSE_CONTROL` `SUM(jp.book_amount_minor)` with active filters, added calendar-aware `computePreviousPeriodBounds` (exact previous calendar month / calendar year, leap-year safe), passed filters into `prevFlow`, and guarded negative bars (`widthPct = 0`) in [`ReportsScreenRoute.tsx`](../src/features/reports/ReportsScreenRoute.tsx).
+- **Regression Test:** `tests/db/phase41RegisterAndAnalytics.test.ts` (Leap Feb 2024 vs March 2024, Jan 30 excluded, refund-heavy negative month, shared bill `topExpenses = 12,000`).
+
+---
+
+### B-021 (fixed & verified locally) Legacy Maestro flows still targeted inline `finance-account-name-input` & top-of-Settings `diag-status-ready` after Phase 4.1 progressive disclosure
+- **Date:** 2026-12-28
+- **Impact:** `.maestro/phase2-finance-people-budgets.yaml`, `.maestro/phase3-work-payroll.yaml`, and `.maestro/phase4-integrated.yaml` did not tap `finance-add-account-btn` before typing into `finance-account-name-input`, and `.maestro/phase2-sqlcipher-smoke.yaml` / `.maestro/phase4-integrated.yaml` did not scroll down past Preferences in Settings before interacting with SQLCipher diagnostics.
+- **Fix:** Updated all affected `.maestro/*.yaml` flows locally to open the Add Account modal via `finance-add-account-btn` and scroll cleanly to Settings diagnostics rows, verified with `tests/config/maestroFlowIds.test.ts` (0 CI minutes consumed).
+
+
 
 
 

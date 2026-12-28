@@ -24,10 +24,11 @@ appId: com.shiftwallet.app
     visible:
       id: screen-finance
     timeout: 15000
-- scrollUntilVisible:
-    element:
+- tapOn:
+    id: finance-add-account-btn
+- extendedWaitUntil:
+    visible:
       id: finance-account-name-input
-    direction: DOWN
     timeout: 10000
 - tapOn:
     id: finance-account-name-input

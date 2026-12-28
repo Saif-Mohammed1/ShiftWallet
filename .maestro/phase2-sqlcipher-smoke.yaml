@@ -24,9 +24,10 @@ appId: com.shiftwallet.app
 # 1. Go to Settings & Security Diagnostics and prove SQLCipher + wrong-key refusal
 - tapOn:
     id: tab-settings
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: diag-status-ready
+    direction: DOWN
     timeout: 15000
 - assertVisible:
     id: diag-cipher-version
@@ -41,6 +42,11 @@ appId: com.shiftwallet.app
     visible:
       id: diag-verdict-pass
     timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: diag-ledger-balanced-pass
+    direction: DOWN
+    timeout: 10000
 - assertVisible:
     id: diag-header-encrypted
 - assertVisible:

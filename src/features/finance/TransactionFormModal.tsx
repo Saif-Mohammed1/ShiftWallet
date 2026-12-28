@@ -61,6 +61,9 @@ export function TransactionFormModal({
   const [secondAccountId, setSecondAccountId] = useState<string | null>(null);
   const [amountInput, setAmountInput] = useState('');
   const [secondAmountInput, setSecondAmountInput] = useState('');
+  const [fxToAmountInput, setFxToAmountInput] = useState('');
+  const [fxFromToBookInput, setFxFromToBookInput] = useState('1');
+  const [fxToToBookInput, setFxToToBookInput] = useState('1');
   const [feeInput, setFeeInput] = useState('');
   const [localDate, setLocalDate] = useState(defaultDate ?? getTodayLocalDate());
   const [note, setNote] = useState('');
@@ -83,6 +86,9 @@ export function TransactionFormModal({
       setExpenseSubMode('SIMPLE');
       setAmountInput('');
       setSecondAmountInput('');
+      setFxToAmountInput('');
+      setFxFromToBookInput('1');
+      setFxToToBookInput('1');
       setFeeInput('');
       setLocalDate(defaultDate ?? getTodayLocalDate());
       setNote('');
@@ -126,7 +132,13 @@ export function TransactionFormModal({
   };
 
   const selectedAccount = accounts.find((a) => a.id === accountId) ?? null;
+  const destinationAccount = accounts.find((a) => a.id === secondAccountId) ?? null;
   const currency = selectedAccount?.currencyCode ?? 'EGP';
+  const isCrossCurrencyTransfer =
+    mode === 'TRANSFER' &&
+    selectedAccount !== null &&
+    destinationAccount !== null &&
+    selectedAccount.currencyCode !== destinationAccount.currencyCode;
 
   const disabledReason = useMemo(() => {
     if (accounts.length === 0) {
@@ -149,12 +161,28 @@ export function TransactionFormModal({
       if (!secondAccountId || secondAccountId === accountId) {
         return locale === 'ar' ? 'اختر حساب وجهة مختلف عن حساب المصدر.' : 'Choose a different destination account.';
       }
+      if (isCrossCurrencyTransfer && !fxToAmountInput.trim()) {
+        return locale === 'ar'
+          ? 'أدخل المبلغ المستلم بعملة حساب الوجهة.'
+          : 'Enter the received amount in destination currency.';
+      }
     }
     if (mode === 'EXPENSE' && expenseSubMode === 'SHARED_BILL' && !sharedPersonId) {
       return locale === 'ar' ? 'أضف شخصًا في تبويب السلف أولًا لتقسيم فاتورة مشتركة.' : 'Add a person in People tab first.';
     }
     return null;
-  }, [accountId, accounts.length, amountInput, expenseSubMode, locale, mode, secondAccountId, sharedPersonId]);
+  }, [
+    accountId,
+    accounts.length,
+    amountInput,
+    expenseSubMode,
+    fxToAmountInput,
+    isCrossCurrencyTransfer,
+    locale,
+    mode,
+    secondAccountId,
+    sharedPersonId,
+  ]);
 
   const handleSave = () =>
     runExclusive(async () => {
@@ -188,21 +216,51 @@ export function TransactionFormModal({
             note: cleanNote || (locale === 'ar' ? 'دخل' : 'Income'),
           });
         } else if (mode === 'TRANSFER') {
-          if (!secondAccountId || secondAccountId === accountId) return;
+          if (!secondAccountId || secondAccountId === accountId || !destinationAccount) return;
           const feeMinor = feeInput.trim() && feeInput.trim() !== '0'
             ? parseMajorToMinor(feeInput.trim(), 2)
             : 0;
-          await ledger.postTransfer({
-            bookId,
-            fromAccountId: accountId,
-            toAccountId: secondAccountId,
-            currencyCode: currency,
-            amountMinor: totalMinor,
-            feeMinor,
-            localDate: cleanDate,
-            tagIds: selectedTagIds.length > 0 ? selectedTagIds : undefined,
-            note: cleanNote || (locale === 'ar' ? 'تحويل بين الحسابات' : 'Account transfer'),
-          });
+          if (isCrossCurrencyTransfer) {
+            const toMinor = parseMajorToMinor(fxToAmountInput.trim(), 2);
+            // Auto-derive implied FX rate when user leaves default '1' and one side is EGP
+            let fromToBook = fxFromToBookInput.trim() || '1';
+            let toToBook = fxToToBookInput.trim() || '1';
+            if (fromToBook === '1' && toToBook === '1' && totalMinor > 0 && toMinor > 0) {
+              if (destinationAccount.currencyCode === 'EGP') {
+                fromToBook = (toMinor / totalMinor).toFixed(6);
+                toToBook = '1';
+              } else if (currency === 'EGP') {
+                fromToBook = '1';
+                toToBook = (totalMinor / toMinor).toFixed(6);
+              }
+            }
+            await ledger.postFxExchange({
+              bookId,
+              fromAccountId: accountId,
+              fromCurrency: currency,
+              fromAmountMinor: totalMinor,
+              fromToBookFxRate: fromToBook,
+              toAccountId: secondAccountId,
+              toCurrency: destinationAccount.currencyCode,
+              toAmountMinor: toMinor,
+              toToBookFxRate: toToBook,
+              feeInFromCurrencyMinor: feeMinor,
+              localDate: cleanDate,
+              note: cleanNote || (locale === 'ar' ? 'تحويل عملات (FX)' : 'FX currency exchange'),
+            });
+          } else {
+            await ledger.postTransfer({
+              bookId,
+              fromAccountId: accountId,
+              toAccountId: secondAccountId,
+              currencyCode: currency,
+              amountMinor: totalMinor,
+              feeMinor,
+              localDate: cleanDate,
+              tagIds: selectedTagIds.length > 0 ? selectedTagIds : undefined,
+              note: cleanNote || (locale === 'ar' ? 'تحويل بين الحسابات' : 'Account transfer'),
+            });
+          }
         } else if (mode === 'HOLD') {
           if (!refundHold) return;
           await refundHold.placeHold({
@@ -436,6 +494,31 @@ export function TransactionFormModal({
         locale={locale}
         testID="txn-amount-input"
       />
+
+      {mode === 'TRANSFER' && isCrossCurrencyTransfer && destinationAccount && (
+        <View testID="txn-fx-exchange-box" style={styles.block}>
+          <LabeledField
+            label={
+              locale === 'ar'
+                ? `المبلغ المستلم بعملة الوجهة (${destinationAccount.currencyCode})`
+                : `Received Amount (${destinationAccount.currencyCode})`
+            }
+            required
+            unit={destinationAccount.currencyCode}
+            value={fxToAmountInput}
+            onChangeText={setFxToAmountInput}
+            keyboardType="decimal-pad"
+            placeholder="5000"
+            helperText={
+              locale === 'ar'
+                ? `تحويل عملات (${currency} ← ${destinationAccount.currencyCode}) عبر قيد FX متوازن بدون دخل وهمي.`
+                : `Cross-currency FX (${currency} → ${destinationAccount.currencyCode}) via balanced FX clearing.`
+            }
+            locale={locale}
+            testID="txn-fx-to-amount-input"
+          />
+        </View>
+      )}
 
       {mode === 'TRANSFER' && (
         <LabeledField

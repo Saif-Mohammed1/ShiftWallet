@@ -22,10 +22,11 @@ appId: com.shiftwallet.app
     timeout: 15000
 
 # 1. Create Cash with 1000 opening balance
-- scrollUntilVisible:
-    element:
+- tapOn:
+    id: finance-add-account-btn
+- extendedWaitUntil:
+    visible:
       id: finance-account-name-input
-    direction: DOWN
     timeout: 10000
 - tapOn:
     id: finance-account-name-input

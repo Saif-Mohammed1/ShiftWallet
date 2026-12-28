@@ -449,39 +449,50 @@ export class IntegratedReportsService {
       [bookId, startDate, endDate, ...extraParams],
     );
 
-    // 3. Top 5 posted expenses in period
+    // 3. Top 5 posted expenses in period strictly from EXPENSE_CONTROL book amounts (respects shared bills, multi-currency & filters)
     const topRows = await this.driver.all<{
       id: string;
       local_date: string;
       note: string | null;
-      total_amount_minor: number;
+      expense_minor: number;
       cat_name_en: string | null;
       cat_name_ar: string | null;
     }>(
-      `SELECT ft.id, ft.local_date, ft.note, ft.total_amount_minor,
-              (SELECT c.name_en FROM journal_entries je2
-               JOIN journal_postings jp2 ON jp2.entry_id = je2.id
+      `SELECT ft.id,
+              ft.local_date,
+              ft.note,
+              COALESCE(SUM(jp.book_amount_minor), 0) AS expense_minor,
+              (SELECT c.name_en FROM journal_postings jp2
                JOIN categories c ON c.id = jp2.category_id
-               WHERE je2.transaction_id = ft.id LIMIT 1) AS cat_name_en,
-              (SELECT c.name_ar FROM journal_entries je2
-               JOIN journal_postings jp2 ON jp2.entry_id = je2.id
+               WHERE jp2.entry_id = je.id LIMIT 1) AS cat_name_en,
+              (SELECT c.name_ar FROM journal_postings jp2
                JOIN categories c ON c.id = jp2.category_id
-               WHERE je2.transaction_id = ft.id LIMIT 1) AS cat_name_ar
-       FROM financial_transactions ft
-       WHERE ft.book_id = ? AND ft.kind = 'EXPENSE' AND ft.status = 'POSTED'
-         AND ft.local_date >= ? AND ft.local_date <= ?
-       ORDER BY ft.total_amount_minor DESC, ft.local_date DESC
+               WHERE jp2.entry_id = je.id LIMIT 1) AS cat_name_ar
+       FROM journal_postings jp
+       INNER JOIN journal_entries je ON je.id = jp.entry_id
+       INNER JOIN financial_transactions ft ON ft.id = je.transaction_id
+       INNER JOIN accounts a ON a.id = jp.account_id
+       WHERE je.book_id = ?
+         AND ft.status = 'POSTED'
+         AND a.system_role = 'EXPENSE_CONTROL'
+         AND je.entry_date >= ? AND je.entry_date <= ?${extraSql}
+       GROUP BY ft.id
+       HAVING expense_minor > 0
+       ORDER BY expense_minor DESC, ft.local_date DESC
        LIMIT 5`,
-      [bookId, startDate, endDate],
+      [bookId, startDate, endDate, ...extraParams],
     );
 
-    // 4. Previous period comparison (same day span immediately preceding startDate)
+    // 4. Calendar-aware previous period comparison (exact previous month for full calendar months,
+    //    exact previous year for full calendar years, or same-length preceding span for custom ranges)
     const startMs = Date.parse(`${startDate}T00:00:00Z`);
     const endMs = Date.parse(`${endDate}T00:00:00Z`);
     const daysDenominator = Math.max(1, Math.round((endMs - startMs) / 86_400_000) + 1);
-    const prevEnd = new Date(startMs - 86_400_000).toISOString().slice(0, 10);
-    const prevStart = new Date(startMs - daysDenominator * 86_400_000).toISOString().slice(0, 10);
-    const prevFlow = await this.ledger.getPeriodIncomeExpenseSummary(bookId, prevStart, prevEnd);
+    const { prevStart, prevEnd } = computePreviousPeriodBounds(startDate, endDate, startMs, daysDenominator);
+    const prevFlow = await this.ledger.getPeriodIncomeExpenseSummary(bookId, prevStart, prevEnd, {
+      accountId: options?.accountId ?? null,
+      tagId: options?.tagId ?? null,
+    });
 
     const netFlowMinor = grossIncomeMinor - grossExpenseMinor;
     const savingsRatePercent =
@@ -513,12 +524,62 @@ export class IntegratedReportsService {
         id: t.id,
         localDate: t.local_date,
         note: t.note,
-        amountMinor: t.total_amount_minor,
+        amountMinor: t.expense_minor,
         categoryNameEn: t.cat_name_en ?? 'Uncategorized',
         categoryNameAr: t.cat_name_ar ?? 'غير مصنّف',
       })),
     };
   }
+}
+
+/**
+ * Computes exact calendar-aware previous period bounds (B-020):
+ * - Full calendar month (YYYY-MM-01..lastDayOfMonth) -> exact previous calendar month (handles 28/29/30/31 days & Jan->Dec)
+ * - Full calendar year (YYYY-01-01..YYYY-12-31) -> exact previous calendar year (handles leap years)
+ * - Any other custom range -> same day span immediately preceding startDate
+ */
+function computePreviousPeriodBounds(
+  startDate: string,
+  endDate: string,
+  startMs: number,
+  daysDenominator: number,
+): { readonly prevStart: string; readonly prevEnd: string } {
+  const sParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startDate);
+  const eParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endDate);
+  if (sParts && eParts) {
+    const sy = Number(sParts[1]);
+    const sm = Number(sParts[2]);
+    const sd = Number(sParts[3]);
+    const ey = Number(eParts[1]);
+    const em = Number(eParts[2]);
+    const ed = Number(eParts[3]);
+
+    // Exact full calendar year
+    if (sy === ey && sm === 1 && sd === 1 && em === 12 && ed === 31) {
+      const py = sy - 1;
+      return { prevStart: `${py}-01-01`, prevEnd: `${py}-12-31` };
+    }
+
+    // Exact full calendar month
+    if (sy === ey && sm === em && sd === 1) {
+      const lastDay = new Date(Date.UTC(sy, sm, 0)).getUTCDate();
+      if (ed === lastDay) {
+        const py = sm === 1 ? sy - 1 : sy;
+        const pm = sm === 1 ? 12 : sm - 1;
+        const prevLastDay = new Date(Date.UTC(py, pm, 0)).getUTCDate();
+        const pad = (n: number) => String(n).padStart(2, '0');
+        return {
+          prevStart: `${py}-${pad(pm)}-01`,
+          prevEnd: `${py}-${pad(pm)}-${pad(prevLastDay)}`,
+        };
+      }
+    }
+  }
+
+  return {
+    prevEnd: new Date(startMs - 86_400_000).toISOString().slice(0, 10),
+    prevStart: new Date(startMs - daysDenominator * 86_400_000).toISOString().slice(0, 10),
+  };
 }
 
 export interface CategoryBreakdownRow {

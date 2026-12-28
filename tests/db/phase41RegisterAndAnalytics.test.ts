@@ -293,4 +293,192 @@ describe('Phase 4.1 §11 Synthetic Fixture — Monthly Register, Categories, Spe
     // 6. All journals balanced
     expect((await ledger.verifyAllJournalsBalanced()).ok).toBe(true);
   });
+
+  it('maintains single-source-of-truth parity on Shared Bills (T08), Transfer Fees (T03), Cross-Currency FX (T12), and topExpenses (B-018 / B-020)', async () => {
+    await ledger.applyMoneyManagerSeedPack(bookId, 'EGP', { includeStarterAccounts: false });
+    const cats = await ledger.listCategories(bookId, 'EXPENSE');
+    const foodSub = cats.find((c) => c.id === 'seed_cat_expense_food_dinner')!;
+
+    const cashEgp = await ledger.createAccount({
+      bookId,
+      accountClass: 'ASSET',
+      subType: 'CASH',
+      liquidityClass: 'LIQUID',
+      currencyCode: 'EGP',
+      nameEn: 'Cash EGP',
+      nameAr: 'نقدي مصري',
+    });
+    const bankEgp = await ledger.createAccount({
+      bookId,
+      accountClass: 'ASSET',
+      subType: 'BANK',
+      liquidityClass: 'LIQUID',
+      currencyCode: 'EGP',
+      nameEn: 'Bank EGP',
+      nameAr: 'بنك مصري',
+    });
+    const usdWallet = await ledger.createAccount({
+      bookId,
+      accountClass: 'ASSET',
+      subType: 'EWALLET',
+      liquidityClass: 'LIQUID',
+      currencyCode: 'USD',
+      nameEn: 'USD Wallet',
+      nameAr: 'محفظة دولار',
+    });
+
+    await ledger.postOpeningBalance({ bookId, accountId: cashEgp.id, amountMinor: 100_000, localDate: '2026-12-01' });
+    await ledger.postOpeningBalance({
+      bookId,
+      accountId: usdWallet.id,
+      amountMinor: 20_000, // 200 USD
+      localDate: '2026-12-01',
+    });
+
+    // T08 Shared bill: 200 EGP paid (120 personal expense + 80 receivable)
+    const friend = await peopleDebt.createPerson({ bookId, name: 'Youssef' });
+    await peopleDebt.postSharedBill({
+      bookId,
+      fundingAccountId: cashEgp.id,
+      personId: friend.id,
+      currencyCode: 'EGP',
+      totalPaidMinor: 20_000,
+      personalExpenseMinor: 12_000,
+      owedByPersonMinor: 8_000,
+      categoryId: foodSub.id,
+      localDate: '2026-12-04',
+      note: 'Shared Dinner',
+    });
+
+    // T03 Transfer 100 EGP + 5 EGP fee -> 5 EGP expense strictly!
+    await ledger.postTransfer({
+      bookId,
+      fromAccountId: cashEgp.id,
+      toAccountId: bankEgp.id,
+      currencyCode: 'EGP',
+      amountMinor: 10_000,
+      feeMinor: 500,
+      localDate: '2026-12-05',
+      note: 'ATM Transfer',
+    });
+
+    // T12 Cross-currency FX: 100 USD -> 5,000 EGP with 2 USD fee (= 100 EGP fee expense, zero fake income!)
+    await ledger.postFxExchange({
+      bookId,
+      fromAccountId: usdWallet.id,
+      fromCurrency: 'USD',
+      fromAmountMinor: 10_000,
+      fromToBookFxRate: '50',
+      toAccountId: bankEgp.id,
+      toCurrency: 'EGP',
+      toAmountMinor: 500_000,
+      toToBookFxRate: '1',
+      feeInFromCurrencyMinor: 200, // 2 USD = 100 EGP
+      localDate: '2026-12-06',
+      note: 'USD to EGP Exchange',
+    });
+
+    // Total genuine expense MUST be strictly 120 + 5 + 100 = 225.00 EGP (22,500 minor) in BOTH Finance & Reports!
+    const periodSummary = await ledger.getPeriodIncomeExpenseSummary(bookId, '2026-12-01', '2026-12-31');
+    const analytics = await reports.getMonthlySpendingAnalytics(bookId, '2026-12-01', '2026-12-31');
+
+    expect(periodSummary.grossIncomeMinor).toBe(0);
+    expect(periodSummary.grossExpenseMinor).toBe(22_500);
+    expect(analytics.grossIncomeMinor).toBe(0);
+    expect(analytics.grossExpenseMinor).toBe(22_500);
+
+    // Top expense MUST report Shared Dinner at 120.00 EGP (12,000), NEVER 200.00 EGP (20,000)!
+    expect(analytics.topExpenses[0]?.amountMinor).toBe(12_000);
+    expect(analytics.topExpenses[0]?.note).toBe('Shared Dinner');
+    expect((await ledger.verifyAllJournalsBalanced()).ok).toBe(true);
+  });
+
+  it('computes exact calendar-month & leap-year previous periods, refund-heavy negative months, and reversal exclusion (B-020)', async () => {
+    await ledger.applyMoneyManagerSeedPack(bookId, 'EGP', { includeStarterAccounts: false });
+    const foodSub = (await ledger.listCategories(bookId, 'EXPENSE')).find(
+      (c) => c.id === 'seed_cat_expense_food_breakfast',
+    )!;
+    const cash = await ledger.createAccount({
+      bookId,
+      accountClass: 'ASSET',
+      subType: 'CASH',
+      liquidityClass: 'LIQUID',
+      currencyCode: 'EGP',
+      nameEn: 'Cash',
+      nameAr: 'نقدي',
+    });
+    await ledger.postOpeningBalance({ bookId, accountId: cash.id, amountMinor: 100_000, localDate: '2024-01-01' });
+
+    // Jan 30 2024 expense (MUST NOT leak into March 2024's previous-month comparison!)
+    await ledger.postExpense({
+      bookId,
+      currencyCode: 'EGP',
+      totalAmountMinor: 9_000,
+      fundingSources: [{ accountId: cash.id, amountMinor: 9_000 }],
+      localDate: '2024-01-30',
+      categoryId: foodSub.id,
+      note: 'Jan 30 expense',
+    });
+
+    // Leap day Feb 29 2024 expense (MUST be included in March 2024's previous-month comparison!)
+    const febExp = await ledger.postExpense({
+      bookId,
+      currencyCode: 'EGP',
+      totalAmountMinor: 15_000,
+      fundingSources: [{ accountId: cash.id, amountMinor: 15_000 }],
+      localDate: '2024-02-29',
+      categoryId: foodSub.id,
+      note: 'Leap day expense',
+    });
+
+    // March 2024: 50 EGP expense + 150 EGP refund of Feb expense -> net -100 EGP in March!
+    await ledger.postExpense({
+      bookId,
+      currencyCode: 'EGP',
+      totalAmountMinor: 5_000,
+      fundingSources: [{ accountId: cash.id, amountMinor: 5_000 }],
+      localDate: '2024-03-05',
+      categoryId: foodSub.id,
+      note: 'March small expense',
+    });
+    await refundHold.postRefund({
+      bookId,
+      originalTransactionId: febExp.transactionId,
+      refundToAccountId: cash.id,
+      amountMinor: 15_000,
+      localDate: '2024-03-10',
+      note: 'Full refund of Feb purchase',
+    });
+
+    // Post + reverse a 400 EGP mistake in March -> MUST cancel to 0 and be excluded from default register
+    const mistake = await ledger.postExpense({
+      bookId,
+      currencyCode: 'EGP',
+      totalAmountMinor: 40_000,
+      fundingSources: [{ accountId: cash.id, amountMinor: 40_000 }],
+      localDate: '2024-03-12',
+      categoryId: foodSub.id,
+      note: 'Accidental duplicate',
+    });
+    await ledger.reverseTransaction(bookId, mistake.transactionId, 'Undo mistake');
+
+    const marchAnalytics = await reports.getMonthlySpendingAnalytics(bookId, '2024-03-01', '2024-03-31');
+    const marchPeriod = await ledger.getPeriodIncomeExpenseSummary(bookId, '2024-03-01', '2024-03-31');
+
+    // Exact previous calendar month = Feb 1..Feb 29 (15,000 ONLY — Jan 30's 9,000 excluded!)
+    expect(marchAnalytics.previousPeriodExpenseMinor).toBe(15_000);
+    // March net expense = 5,000 - 15,000 = -10,000 (consistent across Finance & Reports, no artificial clamp!)
+    expect(marchAnalytics.grossExpenseMinor).toBe(-10_000);
+    expect(marchPeriod.grossExpenseMinor).toBe(-10_000);
+    // Negative category sharePercent is null (never a bogus negative percentage!)
+    expect(marchAnalytics.expenseByParentCategory[0]?.sharePercent).toBeNull();
+
+    // Default register excludes the REVERSED original row (keeps March expense + Refund + Reversal entry)
+    const marchReg = await ledger.queryLedgerRegister(bookId, {
+      fromDate: '2024-03-01',
+      toDate: '2024-03-31',
+    });
+    expect(marchReg.items.some((i) => i.id === mistake.transactionId)).toBe(false);
+    expect((await ledger.verifyAllJournalsBalanced()).ok).toBe(true);
+  });
 });

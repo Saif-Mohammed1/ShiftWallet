@@ -96,9 +96,36 @@
 
 ---
 
-## 6. الخطوات المتبقية قبل بناء `v0.4.1 arm64-v8a` والانتقال إلى Phase 5
+## 6. تدقيق فترة انتظار رصيد GitHub Actions (صفر دقائق CI مستهلكة)
 
-1. فور تجدّد رصيد GitHub Actions (أو تفعيل تشغيل على جهاز محلي/حساب متاح):
-   - تشغيل `android-e2e.yml` (`mode=full-e2e`, `flow=phase41`, `abi=x86_64`) لإعادة استخدام APK `c22fdc2` (~7 دقائق فقط) وإكمال التحقق على Android لـ`U03, U05–U08, U10, U17, U19–U21` وإعادة التشغيل البارد.
-   - تشغيل `android-e2e.yml` (`mode=build-only`, `abi=arm64-v8a`) لإنتاج `ShiftWallet v0.4.1 (versionCode: 5, test_diagnostics_enabled=0)` بتوقيع متوافق (`fac61745dc...`) للترقية المباشرة فوق `v0.4.0` على هاتفك.
-2. لا يُبدأ **Phase 5** أو استيراد بيانات Money Manager الحقيقية قبل اعتمادك الرسمي لـPhase 4.1.
+خلال فترة انتظار تجديد الرصيد، نُفّذ تدقيق شامل لجميع البنود المطلوبة دون استهلاك أي دقيقة من GitHub Actions:
+
+1. **نقطة الرجوع المستقلة:** تم إنشاء ودفع الوسم [`phase-4.1-code-complete`](https://github.com/Saif-Mohammed1/ShiftWallet/releases/tag/phase-4.1-code-complete) عند `ea115dc`.
+2. **جرد جميع دوال الخدمات (`src/services/**` — 77 دالة عامة):**
+   - تم الوصول المباشر إلى **75 من أصل 77 دالة** عبر الواجهة بعد إغلاق الفجوات المكتشفة:
+     - تحويل العملات الأجنبية (`LedgerService.postFxExchange` — `F08`/`T12`) يعمل تلقائيًا داخل [`TransactionFormModal`](../../src/features/finance/TransactionFormModal.tsx) عند اختيار حسابي مصدر ووجهة بعملتين مختلفتين.
+     - إعادة تسمية الوسوم (`LedgerService.renameTag` — `T16`) داخل [`CategoryTagManagerModal`](../../src/features/finance/CategoryTagManagerModal.tsx).
+     - حذف الحساب غير المستخدم (`LedgerService.deleteAccountIfUnused`) داخل تبويب الحسابات في [`FinanceScreenRoute`](../../src/features/finance/FinanceScreenRoute.tsx).
+     - تسجيل حضور الوردية (`clockInShift`)، إلغاء الوردية (`updateShiftStatus`), أرشفة الوظيفة (`archiveJob`)، وإغلاق التذكير (`dismissReminder`) داخل [`WorkScreenRoute`](../../src/features/work/WorkScreenRoute.tsx).
+     - تبديل وحذف السيناريوهات الافتراضية (`ForecastService.deleteScenario`) داخل تبويب التوقعات في [`ReportsScreenRoute`](../../src/features/reports/ReportsScreenRoute.tsx).
+   - **دالتان فقط غير معروضتين كزر تعديل مباشر حاليًا (توثيق صريح):**
+     - `ForecastService.updateScenario` (يمكن حذف السيناريو وإنشاء جديد فورًا).
+     - `ScheduleService.updateScheduleTemplate` (يمكن إيقاف/إنشاء قالب فاتورة جديد، ومخطط تحرير القوالب ضمن تحسينات Phase 5).
+3. **عيوب حقيقية اكتُشفت وأُصلحت محليًا مع اختبارات منع التكرار (`131/131` اختبار Jest PASS):**
+   - **`B-018` (تضارب إجماليات الفترة مع التقارير):** شريط ملخص الفترة في `FinanceScreenRoute` أصبح يقرأ مباشرة من `LedgerService.getPeriodIncomeExpenseSummary` (`EXPENSE_CONTROL`/`INCOME_CONTROL`) بنفس فلاتر السجل — الآن الفاتورة المشتركة (`200 = 120 شخصي + 80 مستحق`) ورسوم التحويل (`5`) وتعدد العملات والمرتجعات تتطابق 100% بين **المال** و**التقارير**.
+   - **`B-019` (لوحة مفاتيح Android `U20`):** إزالة ازدواج `adjustResize + behavior="height"` في [`ScreenShell.tsx`](../../src/ui/components/ScreenShell.tsx) واستبداله بـ `Keyboard.addListener` القابل للعكس، وتحويل [`ActionSheetModal.tsx`](../../src/ui/components/ActionSheetModal.tsx) إلى `behavior="padding"`.
+   - **`B-020` (حالات محاسبية استثنائية في التقارير):** إصلاح `topExpenses` لتقرأ من `EXPENSE_CONTROL` وتدعم الفلاتر، وإصلاح مقارنة الفترة السابقة لتراعي الشهور والسنوات التقويمية والسنوات الكبيسة (`فبراير 2024 = 29 يومًا`)، وحماية عرض الأعمدة في الأشهر ذات صافي مصروف سالب بسبب المرتجعات.
+   - **`B-021` (تجهيز كافة تدفقات Maestro محليًا):** تحديث التدفقات القديمة (`phase2-finance-people-budgets.yaml`, `phase3-work-payroll.yaml`, `phase4-integrated.yaml`, `phase2-sqlcipher-smoke.yaml`, `phase2-fresh-install-restore.yaml`, `phase4-fresh-install-restore.yaml`) لتتوافق مع نافذة إضافة الحساب المنبثقة وترتيب شاشة الإعدادات الجديد، مع نجاح `tests/config/maestroFlowIds.test.ts`.
+4. **خطط موثّقة وجاهزة للمراجعة (بدون أي كود لـPhase 5 أو مساس ببيانات Money Manager):**
+   - خطة اختبار الترقية من `v0.4.0` إلى `v0.4.1` دون فقدان البيانات: [`docs/UPGRADE_TEST_PLAN_0_4_0_TO_0_4_1.md`](../UPGRADE_TEST_PLAN_0_4_0_TO_0_4_1.md).
+   - خطة تنفيذ المراحل 5–8 (تخطيط فقط): [`docs/PHASE_5_TO_8_PLAN.md`](../PHASE_5_TO_8_PLAN.md).
+
+---
+
+## 7. الخطوات المتبقية فور تجدّد رصيد GitHub Actions
+
+1. **ملاحظة مهمة حول إعادة استخدام الـAPK:** بسبب إصلاح العيوب الحقيقية `B-018` و`B-019` و`B-020` وإغلاق فجوات الوصول في `src/`، تغيّرت بصمة مدخلات الـAPK (`inputs_hash`) عن كوميت `c22fdc2`. لذلك فور تجدّد الحصة:
+   - تشغيل `android-e2e.yml` (`mode=full-e2e`, `flow=phase41`, `abi=x86_64`) لبناء نسخة `x86_64` تتضمّن إصلاحات `B-018`–`B-021` (~25 دقيقة) وإكمال التحقق الفعلي على Android لـ`U01–U23` وإعادة التشغيل البارد.
+   - بعد نجاح E2E، تشغيل `android-e2e.yml` (`mode=build-only`, `abi=arm64-v8a`) لإنتاج نسخة واحدة `ShiftWallet v0.4.1 (versionCode: 5, test_diagnostics_enabled=0)` بتوقيع متوافق (`fac61745dc...`) للترقية المباشرة فوق `v0.4.0` على هاتفك (~18 دقيقة).
+2. لا يُبدأ **Phase 5** أو استيراد بيانات Money Manager الحقيقية قبل اعتمادك النهائي لـPhase 4.1.
+

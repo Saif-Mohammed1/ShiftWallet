@@ -237,6 +237,36 @@ export function CategoryTagManagerModal({
       }
     });
 
+  const [renamingTagId, setRenamingTagId] = useState<string | null>(null);
+  const [tagRenameAr, setTagRenameAr] = useState('');
+  const [tagRenameEn, setTagRenameEn] = useState('');
+
+  const handleSaveTagRename = (tagId: string) =>
+    runExclusive(async () => {
+      setFeedback(null);
+      const ar = tagRenameAr.trim() || tagRenameEn.trim();
+      const en = tagRenameEn.trim() || tagRenameAr.trim();
+      if (!ar) return;
+      try {
+        await ledger.renameTag(bookId, tagId, en, ar);
+        setRenamingTagId(null);
+        await loadData();
+        onChanged?.();
+        setFeedback({
+          ok: true,
+          text:
+            locale === 'ar'
+              ? 'تم تعديل اسم الوسم مع الحفاظ على ارتباطه بالمعاملات.'
+              : 'Tag renamed with transaction links preserved.',
+        });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: `${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`,
+        });
+      }
+    });
+
   const handleEnsureOfficialPack = () =>
     runExclusive(async () => {
       setFeedback(null);
@@ -505,14 +535,60 @@ export function CategoryTagManagerModal({
             </Pressable>
           </View>
 
-          <View style={[styles.subWrap, { flexDirection: rowDir }]}>
-            {filteredTags.map((t) => (
-              <View key={t.id} style={styles.tagBadge}>
-                <Text style={styles.tagBadgeText}>
-                  #{locale === 'ar' ? t.nameAr : t.nameEn}
-                </Text>
-              </View>
-            ))}
+          <View style={styles.catGroup}>
+            {filteredTags.map((t) => {
+              const isRenamingTag = renamingTagId === t.id;
+              return (
+                <View key={t.id} style={styles.renameBox}>
+                  <View style={[styles.catHeaderRow, { flexDirection: rowDir }]}>
+                    <Text style={styles.tagBadgeText}>
+                      #{locale === 'ar' ? t.nameAr : t.nameEn}
+                    </Text>
+                    <Pressable
+                      testID={`tag-rename-${t.id}`}
+                      onPress={() => {
+                        setRenamingTagId(t.id);
+                        setTagRenameAr(t.nameAr);
+                        setTagRenameEn(t.nameEn);
+                      }}
+                      style={styles.miniChip}
+                    >
+                      <Text style={styles.miniChipText}>{locale === 'ar' ? 'تعديل' : 'Rename'}</Text>
+                    </Pressable>
+                  </View>
+                  {isRenamingTag && (
+                    <View style={styles.renameBox}>
+                      <LabeledField
+                        label={locale === 'ar' ? 'اسم الوسم العربي الجديد' : 'New Arabic Tag Name'}
+                        value={tagRenameAr}
+                        onChangeText={setTagRenameAr}
+                        locale={locale}
+                        testID="tag-mgr-rename-ar-input"
+                      />
+                      <LabeledField
+                        label={locale === 'ar' ? 'اسم الوسم الإنجليزي الجديد' : 'New English Tag Name'}
+                        value={tagRenameEn}
+                        onChangeText={setTagRenameEn}
+                        locale={locale}
+                        testID="tag-mgr-rename-en-input"
+                      />
+                      <View style={[styles.miniActions, { flexDirection: rowDir }]}>
+                        <Pressable
+                          testID="tag-mgr-rename-save-btn"
+                          onPress={() => void handleSaveTagRename(t.id)}
+                          style={styles.saveSmallBtn}
+                        >
+                          <Text style={styles.primaryBtnText}>{locale === 'ar' ? 'حفظ' : 'Save'}</Text>
+                        </Pressable>
+                        <Pressable onPress={() => setRenamingTagId(null)} style={styles.miniChip}>
+                          <Text style={styles.miniChipText}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  )}
+                </View>
+              );
+            })}
           </View>
         </>
       )}

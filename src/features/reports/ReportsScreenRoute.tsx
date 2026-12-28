@@ -241,6 +241,30 @@ export function ReportsScreenRoute({
     [eventAmountInput, eventLabelInput, forecast, loadAll, locale, runExclusive, selectedScenarioId, viewMonth, viewYear],
   );
 
+  const handleDeleteScenario = useCallback(
+    (scenarioId: string) =>
+      runExclusive(async () => {
+        setFeedback(null);
+        try {
+          await forecast.deleteScenario(scenarioId);
+          await loadAll(null);
+          setFeedback({
+            ok: true,
+            text:
+              locale === 'ar'
+                ? 'تم حذف السيناريو الافتراضي (بدون أي تأثير على الدفتر المالي).'
+                : 'What-if scenario deleted (zero ledger impact).',
+          });
+        } catch (err) {
+          setFeedback({
+            ok: false,
+            text: `${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`,
+          });
+        }
+      }),
+    [forecast, loadAll, locale, runExclusive],
+  );
+
   const maxDailyExpense = useMemo(() => {
     if (!analytics || analytics.dailyFlow.length === 0) return 1;
     return Math.max(1, ...analytics.dailyFlow.map((d) => d.expenseMinor));
@@ -443,7 +467,10 @@ export function ReportsScreenRoute({
               analytics.expenseByParentCategory.map((row, idx) => {
                 const rowKey = row.categoryId ?? `uncat-${idx}`;
                 const barColor = BAR_COLORS[idx % BAR_COLORS.length]!;
-                const widthPct = Math.min(100, Math.max(4, Math.round(row.sharePercent ?? 0)));
+                const widthPct =
+                  row.amountMinor > 0 && row.sharePercent !== null
+                    ? Math.min(100, Math.max(4, Math.round(row.sharePercent)))
+                    : 0;
                 const isExpanded = expandedParentKey === rowKey;
                 const displayName = locale === 'ar' ? row.nameAr : row.nameEn;
 
@@ -751,6 +778,20 @@ export function ReportsScreenRoute({
               <Text style={[styles.caption, { textAlign: align }]}>
                 {locale === 'ar' ? `السيناريوهات المحفوظة: ${scenarios.length}` : `Saved scenarios: ${scenarios.length}`}
               </Text>
+              <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
+                {scenarios.map((sc) => (
+                  <Pressable
+                    key={sc.id}
+                    testID={`forecast-scenario-chip-${sc.id}`}
+                    onPress={() => void loadAll(sc.id)}
+                    style={[styles.chip, selectedScenarioId === sc.id && styles.chipActive]}
+                  >
+                    <Text style={[styles.chipText, selectedScenarioId === sc.id && styles.chipTextActive]}>
+                      {locale === 'ar' ? sc.nameAr : sc.nameEn}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
               {selectedScenarioId && (
                 <>
                   <LabeledField
@@ -783,6 +824,17 @@ export function ReportsScreenRoute({
                       </Text>
                     </Pressable>
                   </View>
+                  <Pressable
+                    testID="forecast-scenario-delete-btn"
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={() => void handleDeleteScenario(selectedScenarioId)}
+                    style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+                  >
+                    <Text style={[styles.secondaryBtnText, styles.negativeText]}>
+                      {locale === 'ar' ? 'حذف السيناريو المحدد' : 'Delete Selected Scenario'}
+                    </Text>
+                  </Pressable>
                 </>
               )}
             </View>

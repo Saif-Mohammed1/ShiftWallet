@@ -1,11 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import {
-  addMinor,
-  parseMajorToMinor,
-  subtractMinor,
-} from '../../domain/money/money';
+import { parseMajorToMinor } from '../../domain/money/money';
 import type {
   AccountClass,
   AccountSubType,
@@ -242,8 +238,14 @@ export function FinanceScreenRoute({
 
   const bounds = useMemo(() => monthBounds(viewYear, viewMonth), [viewYear, viewMonth]);
 
+  const [periodTotals, setPeriodTotals] = useState<{
+    readonly incomeMinor: number;
+    readonly expenseMinor: number;
+    readonly netMinor: number;
+  }>({ incomeMinor: 0, expenseMinor: 0, netMinor: 0 });
+
   const loadState = useCallback(async () => {
-    const [activeAccounts, bookSummary, reg, cats, tagList] = await Promise.all([
+    const [activeAccounts, bookSummary, reg, periodSummary, cats, tagList] = await Promise.all([
       ledger.listAccountsWithBalances(bookId),
       ledger.getBookBalancesSummary(bookId),
       ledger.queryLedgerRegister(bookId, {
@@ -256,6 +258,13 @@ export function FinanceScreenRoute({
         query: searchQuery || undefined,
         limit: 200,
       }),
+      ledger.getPeriodIncomeExpenseSummary(bookId, bounds.startDate, bounds.endDate, {
+        accountId: filterAccountId,
+        kind: filterKind,
+        categoryId: filterCategoryId,
+        tagId: filterTagId,
+        query: searchQuery || null,
+      }),
       ledger.listCategories(bookId),
       ledger.listTags(bookId),
     ]);
@@ -264,6 +273,11 @@ export function FinanceScreenRoute({
     setSummary(bookSummary);
     setRegisterItems(reg.items);
     setRegisterTotal(reg.totalCount);
+    setPeriodTotals({
+      incomeMinor: periodSummary.grossIncomeMinor,
+      expenseMinor: periodSummary.grossExpenseMinor,
+      netMinor: periodSummary.netIncomeMinor,
+    });
     setCategories(cats);
     setTags(tagList);
     setSelectedAccountId((prev) => {
@@ -322,27 +336,6 @@ export function FinanceScreenRoute({
     },
     [locale],
   );
-
-  // Period totals strictly for INCOME/PAY_RECEIPT and EXPENSE minus REFUND (never counting TRANSFER/OPENING/DEBT_EVENT)
-  const periodTotals = useMemo(() => {
-    let incomeMinor = 0;
-    let expenseMinor = 0;
-    for (const item of registerItems) {
-      if (item.status !== 'POSTED') continue;
-      if (item.kind === 'INCOME' || item.kind === 'PAY_RECEIPT') {
-        incomeMinor = addMinor(incomeMinor, item.totalAmountMinor);
-      } else if (item.kind === 'EXPENSE') {
-        expenseMinor = addMinor(expenseMinor, item.totalAmountMinor);
-      } else if (item.kind === 'REFUND') {
-        expenseMinor = Math.max(0, subtractMinor(expenseMinor, item.totalAmountMinor));
-      }
-    }
-    return {
-      incomeMinor,
-      expenseMinor,
-      netMinor: subtractMinor(incomeMinor, expenseMinor),
-    };
-  }, [registerItems]);
 
   // Day-grouped register items
   const groupedByDay = useMemo(() => {
@@ -465,6 +458,23 @@ export function FinanceScreenRoute({
         setFeedback({
           ok: true,
           text: locale === 'ar' ? 'تمت أرشفة الحساب مع الحفاظ على السجل التاريخي.' : 'Account archived safely.',
+        });
+      } catch (err) {
+        reportError(err);
+      }
+    });
+
+  const handleDeleteAccountIfUnused = (accId: string) =>
+    runExclusive(async () => {
+      setFeedback(null);
+      try {
+        await ledger.deleteAccountIfUnused(bookId, accId);
+        if (filterAccountId === accId) setFilterAccountId(null);
+        await loadState();
+        onDataChanged?.();
+        setFeedback({
+          ok: true,
+          text: locale === 'ar' ? 'تم حذف الحساب غير المستخدم نهائيًا.' : 'Unused account deleted.',
         });
       } catch (err) {
         reportError(err);
@@ -1218,6 +1228,15 @@ export function FinanceScreenRoute({
                   >
                     <Text style={styles.miniChipDangerText}>
                       {locale === 'ar' ? 'أرشفة' : 'Archive'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    testID={`finance-delete-account-${acc.nameEn}`}
+                    onPress={() => void handleDeleteAccountIfUnused(acc.id)}
+                    style={styles.miniChipDanger}
+                  >
+                    <Text style={styles.miniChipDangerText}>
+                      {locale === 'ar' ? 'حذف (إن لم يُستخدم)' : 'Delete Unused'}
                     </Text>
                   </Pressable>
                 </View>

@@ -1274,12 +1274,23 @@ export class LedgerService {
 
   /**
    * Computes gross income, gross expense, and net income strictly from INCOME_CONTROL
-   * and EXPENSE_CONTROL postings (never counting opening balances, transfers, or debt principals).
+   * and EXPENSE_CONTROL postings in book reporting currency (never counting opening
+   * balances, transfers, debt principals, or shared-bill receivables).
+   *
+   * Optional filters mirror `queryLedgerRegister` so Finance's Period Summary Strip
+   * and Reports always share the exact same single source of truth (B-018 / §11 / U22).
    */
   async getPeriodIncomeExpenseSummary(
     bookId: string,
     fromDate: string,
     toDate: string,
+    filters?: {
+      readonly accountId?: string | null;
+      readonly categoryId?: string | null;
+      readonly tagId?: string | null;
+      readonly kind?: TransactionKind | null;
+      readonly query?: string | null;
+    },
   ): Promise<PeriodIncomeExpenseSummary> {
     const book = await this.driver.get<{ reporting_currency: string }>(
       'SELECT reporting_currency FROM books WHERE id = ?',
@@ -1287,17 +1298,84 @@ export class LedgerService {
     );
     if (!book) throw new DomainError('BOOK_NOT_FOUND', `Book not found: ${bookId}`);
 
+    const clauses: string[] = [
+      'je.book_id = ?',
+      'je.entry_date >= ?',
+      'je.entry_date <= ?',
+      "a.system_role IN ('INCOME_CONTROL', 'EXPENSE_CONTROL')",
+    ];
+    const params: (string | number)[] = [bookId, fromDate, toDate];
+
+    if (filters?.accountId) {
+      clauses.push(
+        `EXISTS (
+          SELECT 1 FROM journal_postings jp_acc
+          WHERE jp_acc.entry_id = je.id AND jp_acc.account_id = ?
+        )`,
+      );
+      params.push(filters.accountId);
+    }
+    if (filters?.categoryId) {
+      clauses.push(
+        `jp.category_id IN (SELECT id FROM categories WHERE id = ? OR parent_id = ?)`,
+      );
+      params.push(filters.categoryId, filters.categoryId);
+    }
+    if (filters?.tagId) {
+      clauses.push(
+        `EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.transaction_id = je.transaction_id AND tt.tag_id = ?)`,
+      );
+      params.push(filters.tagId);
+    }
+    if (filters?.kind) {
+      clauses.push('ft.kind = ?');
+      params.push(filters.kind);
+    }
+    const cleanQuery = filters?.query?.trim();
+    if (cleanQuery) {
+      const norm = normalizeSearchText(cleanQuery);
+      const rawLower = cleanQuery.toLowerCase();
+      const pattern = `%${norm}%`;
+      const rawPattern = `%${rawLower}%`;
+      const numericClean = cleanQuery.replace(/,/g, '');
+      const numericVal = /^\d+(\.\d{1,2})?$/.test(numericClean)
+        ? Math.round(Number.parseFloat(numericClean) * 100)
+        : null;
+
+      const qParts = [
+        `ft.normalized_note LIKE ?`,
+        `LOWER(COALESCE(ft.note, '')) LIKE ?`,
+        `EXISTS (
+          SELECT 1 FROM journal_postings jp_c
+          LEFT JOIN categories c ON c.id = jp_c.category_id
+          LEFT JOIN categories pc ON pc.id = c.parent_id
+          WHERE jp_c.entry_id = je.id
+            AND (LOWER(COALESCE(c.name_en, '')) LIKE ? OR LOWER(COALESCE(c.name_ar, '')) LIKE ?
+                 OR LOWER(COALESCE(pc.name_en, '')) LIKE ? OR LOWER(COALESCE(pc.name_ar, '')) LIKE ?)
+        )`,
+        `EXISTS (
+          SELECT 1 FROM people p
+          WHERE p.id = ft.payee_id
+            AND (p.normalized_name LIKE ? OR LOWER(p.name) LIKE ?)
+        )`,
+      ];
+      params.push(pattern, rawPattern, rawPattern, rawPattern, rawPattern, rawPattern, pattern, rawPattern);
+      if (numericVal !== null) {
+        qParts.push('ft.total_amount_minor = ?');
+        params.push(numericVal);
+      }
+      clauses.push(`(${qParts.join(' OR ')})`);
+    }
+
     const rows = await this.driver.all<{ system_role: SystemAccountRole; book_sum: number }>(
       `SELECT a.system_role, COALESCE(SUM(jp.book_amount_minor), 0) AS book_sum
        FROM journal_postings jp
        JOIN journal_entries je ON je.id = jp.entry_id
+       JOIN financial_transactions ft ON ft.id = je.transaction_id
        JOIN accounts a ON a.id = jp.account_id
-       WHERE je.book_id = ?
-         AND je.entry_date >= ?
-         AND je.entry_date <= ?
-         AND a.system_role IN ('INCOME_CONTROL', 'EXPENSE_CONTROL')
+       WHERE ${clauses.join(' AND ')}
        GROUP BY a.system_role`,
-      [bookId, fromDate, toDate],
+      params,
     );
 
     let grossIncome = 0;

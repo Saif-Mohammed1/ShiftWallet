@@ -1,5 +1,5 @@
 import { randomBytes as nodeRandomBytes } from 'node:crypto';
-import { Text } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native';
 import renderer, { act, type ReactTestInstance } from 'react-test-renderer';
 
 import { FixedClock } from '../../src/core/domain/clock';
@@ -12,6 +12,7 @@ import { ReportsScreenRoute } from '../../src/features/reports/ReportsScreenRout
 import { DiagnosticsScreenRoute } from '../../src/features/settings/DiagnosticsScreenRoute';
 import { AppBootstrapProvider, type LedgerNavFilter } from '../../src/features/shell/AppContext';
 import { WorkScreenRoute } from '../../src/features/work/WorkScreenRoute';
+import { ScreenShell } from '../../src/ui/components/ScreenShell';
 import type { BootstrappedAppContext } from '../../src/platform/native/bootstrap';
 import { BudgetService } from '../../src/services/budgetService';
 import { ExportService } from '../../src/services/exportService';
@@ -402,6 +403,222 @@ describe('Phase 4.1 UI/UX Acceptance — True Calendar, Monthly Register, Report
     } finally {
       if (settingsTree) act(() => settingsTree.unmount());
       if (financeTree) act(() => financeTree.unmount());
+    }
+  });
+
+  it('shows exact single-source-of-truth period expense in FinanceScreenRoute for Shared Bills (120 not 200) and Transfer Fees (5) (B-018)', async () => {
+    const today = new Date();
+    const y = today.getFullYear();
+    const m = today.getMonth() + 1;
+    const sampleDate = `${y}-${String(m).padStart(2, '0')}-05`;
+
+    const cash = await ledger.createAccount({
+      bookId,
+      accountClass: 'ASSET',
+      subType: 'CASH',
+      liquidityClass: 'LIQUID',
+      currencyCode: 'EGP',
+      nameEn: 'Cash',
+      nameAr: 'نقدي',
+    });
+    const bank = await ledger.createAccount({
+      bookId,
+      accountClass: 'ASSET',
+      subType: 'BANK',
+      liquidityClass: 'LIQUID',
+      currencyCode: 'EGP',
+      nameEn: 'Bank',
+      nameAr: 'بنك',
+    });
+    const unusedWallet = await ledger.createAccount({
+      bookId,
+      accountClass: 'ASSET',
+      subType: 'EWALLET',
+      liquidityClass: 'LIQUID',
+      currencyCode: 'EGP',
+      nameEn: 'UnusedWallet',
+      nameAr: 'محفظة فارغة',
+    });
+    await ledger.postOpeningBalance({ bookId, accountId: cash.id, amountMinor: 100_000, localDate: sampleDate });
+
+    const friend = await peopleDebt.createPerson({ bookId, name: 'Kareem' });
+    await peopleDebt.postSharedBill({
+      bookId,
+      fundingAccountId: cash.id,
+      personId: friend.id,
+      currencyCode: 'EGP',
+      totalPaidMinor: 20_000, // 200 total paid
+      personalExpenseMinor: 12_000, // 120 personal expense
+      owedByPersonMinor: 8_000, // 80 receivable
+      localDate: sampleDate,
+      note: 'Shared Bill UI Test',
+    });
+    await ledger.postTransfer({
+      bookId,
+      fromAccountId: cash.id,
+      toAccountId: bank.id,
+      currencyCode: 'EGP',
+      amountMinor: 10_000,
+      feeMinor: 500, // 5 fee expense
+      localDate: sampleDate,
+      note: 'Transfer Fee UI Test',
+    });
+
+    let tree!: renderer.ReactTestRenderer;
+    try {
+      await act(async () => {
+        tree = renderer.create(
+          <FinanceScreenRoute
+            ledger={ledger}
+            peopleDebt={peopleDebt}
+            refundHold={refundHold}
+            reconciliation={reconciliation}
+            budgets={budgets}
+            bookId={bookId}
+            locale="ar"
+          />,
+        );
+      });
+      await flush();
+
+      const periodExpText = String(tree.root.findByProps({ testID: 'finance-period-expense' }).props.children);
+      expect(periodExpText).toContain('125.00');
+      expect(periodExpText).not.toContain('200.00');
+
+      // Switch to Accounts tab and delete UnusedWallet via exposed deleteAccountIfUnused button
+      await pressTestId(tree.root, 'finance-section-accounts');
+      await flush();
+      await pressTestId(tree.root, 'finance-delete-account-UnusedWallet');
+      await flush();
+      const remaining = await ledger.listActiveAccounts(bookId);
+      expect(remaining.some((a) => a.id === unusedWallet.id)).toBe(false);
+    } finally {
+      if (tree) act(() => tree.unmount());
+    }
+  });
+
+  it('avoids Android double-shrink in ScreenShell and adds reversible keyboard scroll padding on keyboardDidShow/Hide (B-019)', async () => {
+    const origOs = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+    const listeners: Record<string, (e: unknown) => void> = {};
+    const addSpy = jest.spyOn(Keyboard, 'addListener').mockImplementation(((event: string, cb: (e: unknown) => void) => {
+      listeners[event] = cb;
+      return { remove: jest.fn() };
+    }) as unknown as typeof Keyboard.addListener);
+
+    let tree!: renderer.ReactTestRenderer;
+    try {
+      await act(async () => {
+        tree = renderer.create(
+          <ScreenShell testID="shell-test" bottomPadding={96}>
+            <Text>Body</Text>
+          </ScreenShell>,
+        );
+      });
+
+      const kav = tree.root.findByType(KeyboardAvoidingView);
+      expect(kav.props.behavior).toBeUndefined();
+
+      const getPaddingBottom = () => {
+        const sv = tree.root.findByType(ScrollView);
+        const stylesArr = Array.isArray(sv.props.contentContainerStyle)
+          ? sv.props.contentContainerStyle
+          : [sv.props.contentContainerStyle];
+        return stylesArr.reduce((acc: number, s: { paddingBottom?: number } | null) =>
+          s && typeof s.paddingBottom === 'number' ? s.paddingBottom : acc, 0);
+      };
+
+      expect(getPaddingBottom()).toBe(96);
+
+      // Simulate keyboard opening with height 280
+      await act(async () => {
+        listeners.keyboardDidShow?.({ endCoordinates: { height: 280 } });
+      });
+      expect(getPaddingBottom()).toBe(376);
+
+      // Simulate keyboard hiding -> must reset cleanly back to 96 (no stuck gap!)
+      await act(async () => {
+        listeners.keyboardDidHide?.({});
+      });
+      expect(getPaddingBottom()).toBe(96);
+    } finally {
+      if (tree) act(() => tree.unmount());
+      addSpy.mockRestore();
+      Object.defineProperty(Platform, 'OS', { value: origOs, configurable: true });
+    }
+  });
+
+  it('exposes renameTag, forecast deleteScenario, and work clockIn/cancel/archiveJob controls end-to-end', async () => {
+    // 1. Reports Forecast deleteScenario
+    const sc = await forecast.createScenario({ bookId, nameEn: 'Temp Plan', nameAr: 'خطة مؤقتة' });
+    let repTree!: renderer.ReactTestRenderer;
+    try {
+      await act(async () => {
+        repTree = renderer.create(
+          <ReportsScreenRoute reports={reports} forecast={forecast} ledger={ledger} budgets={budgets} bookId={bookId} locale="ar" />,
+        );
+      });
+      await flush();
+      await pressTestId(repTree.root, 'reports-section-forecast');
+      await flush();
+      await pressTestId(repTree.root, 'forecast-scenario-delete-btn');
+      await flush();
+      expect((await forecast.listScenarios(bookId)).some((s) => s.id === sc.id)).toBe(false);
+    } finally {
+      if (repTree) act(() => repTree.unmount());
+    }
+
+    // 2. Work clockIn + cancelShift + archiveJob
+    const { job } = await workCore.createJob({
+      bookId,
+      titleEn: 'Clinic',
+      titleAr: 'عيادة',
+      employerName: 'HealthCo',
+      initialRate: { effectiveFrom: '2026-01-01', wageMode: 'HOURLY', baseRateMinor: 10_000 },
+    });
+    const today = new Date();
+    const y = today.getFullYear();
+    const m = today.getMonth() + 1;
+    const d = today.getDate();
+    const todayIso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    await workCore.createShift({
+      jobId: job.id,
+      bookId,
+      localDate: todayIso,
+      startLocalMin: 540,
+      endLocalMin: 1020,
+      plannedUnpaidBreakMin: 30,
+    });
+
+    let workTree!: renderer.ReactTestRenderer;
+    try {
+      await act(async () => {
+        workTree = renderer.create(
+          <WorkScreenRoute workCore={workCore} payroll={payroll} ledger={ledger} bookId={bookId} locale="ar" weekStartsOn={6} />,
+        );
+      });
+      await flush();
+
+      // Clock-In transitions shift from PLANNED -> IN_PROGRESS
+      await pressTestId(workTree.root, 'work-clockin-shift-btn');
+      await flush();
+      let shifts = await workCore.listShiftsInRange({ bookId, startDate: todayIso, endDate: todayIso });
+      expect(shifts[0]?.status).toBe('IN_PROGRESS');
+
+      // Cancel shift transitions to CANCELLED
+      await pressTestId(workTree.root, 'work-cancel-shift-btn');
+      await flush();
+      shifts = await workCore.listShiftsInRange({ bookId, startDate: todayIso, endDate: todayIso });
+      expect(shifts[0]?.status).toBe('CANCELLED');
+
+      // Archive job hides job from active list while preserving shift history
+      await pressTestId(workTree.root, 'work-section-jobs');
+      await flush();
+      await pressTestId(workTree.root, 'work-archive-job-btn');
+      await flush();
+      expect((await workCore.listJobs(bookId)).length).toBe(0);
+    } finally {
+      if (workTree) act(() => workTree.unmount());
     }
   });
 });
