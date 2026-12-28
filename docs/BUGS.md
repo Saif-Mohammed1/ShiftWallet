@@ -102,4 +102,14 @@ Every defect discovered in ShiftWallet is recorded with: description, impact, re
 - **Verified Root Cause:** Native C++ `better-sqlite3` constructs `SqliteError` in the host Node realm, which fails `instanceof Error` inside Jest's `jest-expo` VM realm after React Native UI tests load.
 - **Fix:** Asserted native SQLite trigger errors via explicit `try { await driver.run(...); } catch (e) { ... }` checking `e.message`, matching `ledgerPersistence.test.ts` and `phase2FinanceServices.test.ts`.
 
+---
+
+### B-011 (fixed in commit 7e15f7d) Stale-closure scenario selection reset in `ReportsScreenRoute.loadAll`
+- **Date:** 2026-12-28
+- **Impact:** Creating a new What-If forecast scenario in `ReportsScreenRoute` immediately cleared `selectedScenarioId` back to `null` inside `loadAll()`, hiding the scenario event input controls until a subsequent re-render.
+- **Verified Root Cause:** `handleCreateScenario` called `setSelectedScenarioId(sc.id)` followed by `await loadAll()`, where `loadAll` closed over the stale `selectedScenarioId === null` from before the state flush and reset it to `null`.
+- **Fix:** Passed `overrideScenarioId?: string | null` explicitly into `loadAll(sc.id)` and fell back to `scList[0]?.id ?? null`.
+- **Prevention:** Regression-tested in `tests/ui/phase4Screens.test.tsx` (creates a scenario and immediately adds a What-If outflow event, asserting zero ledger rows created) and verified end-to-end on Android 36 in run `52239413452`.
+
+
 

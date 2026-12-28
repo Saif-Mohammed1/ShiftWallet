@@ -25,28 +25,30 @@
 ## 2. Phase 2 Conditional-Approval Security & Reliability Proofs
 
 1. **Failed / Interrupted Restore Mid-File-Swap Recovery (`restoreToNewFile` + `backupFiles`):**
-   - **LOCAL FAULT-INJECTION PASS** (`tests/security/backupRestoreAndLock.test.ts` — both mid-swap I/O interruption after moving live → `.previous` AND post-swap `openDatabaseAt` corruption failure automatically roll `.previous` back to `activePath` preserving live data intact). Still tracked for on-device fault-simulation when physical-device testing begins.
-2. **Direct, Safe Proof of Distinct SQLCipher Keys Across Fresh Installs (Zero Key Leak):**
-   - **ANDROID 36 VERIFIED** in run [52225377953](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52225377953): one-way domain-separated `SHA-256` fingerprint (`computeKeyFingerprint`) displayed cleanly on Diagnostics without leaking raw key material:
-     - Install 1 (`phase3-work-payroll`): `Key FP: 10584d92c0f813f9`
-     - Install A (`phase2-backup-restore`): `Key FP: 0a48ea4e9d5d5db2` (`db_sha256=4ee3bfc7cdbc...`)
-     - Install B (`phase2-fresh-install-restore` after `pm clear`): `Key FP: 72ba9de0d0357baa` (`db_sha256=a13400386eb1...`)
+   - **ANDROID 36 VERIFIED** in runs [52234231514](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52234231514) & [52239413452](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52239413452): On-device isolated scratch SQLCipher self-test (`runSwapRollbackSelfTest` via `diag-run-swap-selftest-btn`) intentionally threw mid-swap after moving `active → .previous` and deleting `active`, caught `RESTORE_SWAP_FAILED`, rolled `.previous` back automatically, and verified original encrypted sentinel rows survived intact (`SWAP ROLLBACK OK (RESTORE_SWAP_FAILED)`). Also verified locally (`tests/security/backupRestoreAndLock.test.ts`).
+2. **Direct, Safe Proof of Distinct SQLCipher Keys Across Fresh Installs (Zero Key Leak, Test-Gated):**
+   - **ANDROID 36 VERIFIED** in runs [52225377953](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52225377953) & [52239413452](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52239413452): one-way domain-separated `SHA-256` fingerprint (`computeKeyFingerprint`) is now strictly gated behind `isTestDiagnosticsEnabled()` (`EXPO_PUBLIC_ENABLE_TEST_DIAGNOSTICS=1` on `x86_64` test APKs, `0` on `arm64-v8a` personal builds):
+     - Phase 4 Install A (`phase4-integrated`): `Key FP: 34670e002ea660a5`
+     - Phase 4 Install B (`phase4-fresh-install-restore` after `pm clear`): `Key FP: 92b4c842ae3bc7be` (`install_b_db_sha256=576876c32e...` ≠ `install_a_db_sha256=ff914c7f0a...`)
 3. **Strict ANR Root-Cause Audit (Requirement #4):**
-   - **ENFORCED IN CI** (`.ci/verify-artifacts.sh` fails any run whose `logcat.txt` contains `ANR in com.shiftwallet.app`). Verified zero app ANRs in run `52225377953`.
+   - **ENFORCED IN CI** (`.ci/verify-artifacts.sh` fails any run whose `logcat.txt` contains `ANR in com.shiftwallet.app`). Verified `0` app ANRs in runs `52225377953` and `52239413452`.
 4. **ARM64 (`arm64-v8a`) Release APK Verification (Requirement #7):**
-   - **BUILD & BINARY VERIFIED** in run [52227318852](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52227318852): `apk_abi=arm64-v8a`, `apk_sha256=00ca41e867f81ac972e4a0ae069f39b2a1cc7426d4f0b181b9f80308dae0fc67` (`37,703,894` B), `lib/arm64-v8a/libexpo-sqlite.so` (`1,793,528` B), `assets/index.android.bundle` (`2,834,320` B), V2 signed, `allowBackup=false`, `useSQLCipher=true`. *(Note: Runtime installation & launch on a physical ARM64 Android phone remains to be verified by the owner once ready to sideload.)*
+   - **BUILD & BINARY VERIFIED** in run [52227318852](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52227318852) (Phase 3 checkpoint; Phase 4 `arm64-v8a` build uses `EXPO_PUBLIC_ENABLE_TEST_DIAGNOSTICS=0` and can be dispatched on owner request once ready to sideload onto a physical phone, keeping shared CI quota safely under 1,600 min).
 
 ---
 
-## 3. Phase 3 (Work Core) Android Status vs Remaining Local-Only Items
+## 3. Phase 3 & Phase 4 Android Status vs Remaining Local-Only Items
 
-- **ANDROID 36 VERIFIED** in run [52225377953](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52225377953) (`.maestro/phase3-work-payroll.yaml`):
-  - Multi-job creation (Monthly `6,000`), overnight shift (`15:00–07:00` + `60m` unpaid break = `900m` paid, `T23`), completing shift without touching cash (`T32`), finalizing period at `6,000.00`, advance `1,000` + partial `3,000` → Cash `4,000.00` & Outstanding `2,000.00` (`T33`), duplicate idempotency-key prevention (`T34`), cold-restart persistence, balanced double-entry ledger, and `565,248` B SQLCipher ciphertext verification.
+- **PHASE 3 — ANDROID 36 VERIFIED** in run [52225377953](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52225377953) (`.maestro/phase3-work-payroll.yaml`).
+- **PHASE 4 — ANDROID 36 VERIFIED** in run [52239413452](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52239413452) (`.maestro/phase4-integrated.yaml` + `.maestro/phase4-fresh-install-restore.yaml`):
+  - Recurring bill (`Rent`, `1,000`) create + materialize + post once + cold-restart deduplication (`T17/T18`).
+  - Egyptian Gameya `50,000` (`10×5,000`), 3 turns paid → payout → Receivable `0.00`, Liability `35,000.00`, Liquid `54,000.00` (`T11`).
+  - Work job + overnight shift (`900m`) + honest `PERMISSION_DENIED` shift reminder (`T40`) + finalized payroll + `1,000` partial receipt (unreceived `5,000` excluded from liquid).
+  - Unified Home Dashboard (`55,000.00`, Net Worth `20,000.00`, Work Profit `6,000.00`, Net/hr `400.00`, Active Gameya `1`, Reminders `1`, Posted Txns `7`) & Live Reports (Overview Savings Rate, Work Profit, Non-Posting Forecast Scenario `T38`).
+  - On-device SQLCipher security check + **On-Device Mid-Swap Rollback Self-Test (`SWAP ROLLBACK OK`)**.
+  - **Full Integrated DB encrypted `.swbak` backup (`36,107` B) & atomic restore** on BOTH same install (rolling back decoy `500` expense) AND fresh `pm clear` install (new Keystore key `92b4c842ae3bc7be`).
 - **LOCAL-ONLY (Not Yet Driven Separately Through Android Maestro UI):**
-  - `T24` overlapping breaks UI entry & incomplete clock-out refusal (service + DB CHECK enforced)
-  - `T25` DST spring-forward gap & fall-back ambiguity UI prompt
-  - `T26 / T27` 4-on-4-off rotation regeneration & temporary override UI flow
-  - `T28 / T29` Hourly daily+weekly overtime conflict UI walkthrough
-  - `T30` Effective-dated rate version UI walkthrough across finalized vs open periods
-  - `T36 / T37 / T50` Effective net hourly rate display & payroll overpayment credit UI walkthrough
+  - Phase 3 edge UI flows: `T24` overlapping breaks UI, `T25` DST ambiguity UI, `T26/T27` rotation override UI, `T28/T29` daily+weekly OT conflict UI, `T30` effective-dated rate version UI, `T50` overpayment credit UI.
+  - Phase 4 edge UI flows: `T48` skip + template edit UI, Installment plan & Savings Goal (`ALLOCATED_SAVINGS`) UI taps, `T35` work-expense refund UI & double-link refusal UI, `T37` zero-hour `N/A` hourly UI, `X08` multi-day work-vs-off-day spend comparison UI, `v2 → v3 → v4` on-device upgrade from an older installed APK, and physical ARM64 phone install of a Phase 4 `arm64-v8a` APK (`EXPO_PUBLIC_ENABLE_TEST_DIAGNOSTICS=0`).
+
 
