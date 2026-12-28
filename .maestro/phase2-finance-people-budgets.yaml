@@ -114,6 +114,11 @@ appId: com.shiftwallet.app
     id: people-amount-input
 - inputText: "30"
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: people-borrow-btn
+    direction: DOWN
+    timeout: 10000
 - tapOn:
     id: people-borrow-btn
 - scrollUntilVisible:
@@ -133,6 +138,11 @@ appId: com.shiftwallet.app
     id: people-amount-input
 - inputText: "12"
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: people-repay-btn
+    direction: DOWN
+    timeout: 10000
 - tapOn:
     id: people-repay-btn
 - scrollUntilVisible:
@@ -159,6 +169,11 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: people-offset-consent-toggle
+- scrollUntilVisible:
+    element:
+      id: people-offset-btn
+    direction: DOWN
+    timeout: 10000
 - tapOn:
     id: people-offset-btn
 - scrollUntilVisible:
@@ -194,11 +209,15 @@ appId: com.shiftwallet.app
     id: budget-limit-input
 - inputText: "500"
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: budget-create-btn
+    direction: DOWN
+    timeout: 10000
 - tapOn:
     id: budget-create-btn
 - extendedWaitUntil:
-    visible:
-      id: finance-feedback-ok
+    visible: ".*500\\.00.*"
     timeout: 15000
 
 - scrollUntilVisible:
@@ -210,11 +229,17 @@ appId: com.shiftwallet.app
     id: recon-actual-input
 - inputText: "980"
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: recon-start-btn
+    direction: DOWN
+    timeout: 10000
 - tapOn:
     id: recon-start-btn
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: recon-confirm-btn
+    direction: DOWN
     timeout: 15000
 - tapOn:
     id: recon-confirm-btn
