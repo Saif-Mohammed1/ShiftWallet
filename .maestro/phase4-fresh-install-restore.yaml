@@ -93,7 +93,7 @@ appId: com.shiftwallet.app
 - scrollUntilVisible:
     element:
       id: diag-run-security-check
-    direction: UP
+    direction: DOWN
     timeout: 10000
 - tapOn:
     id: diag-run-security-check

@@ -277,9 +277,12 @@ appId: com.shiftwallet.app
     timeout: 15000
 - tapOn:
     id: work-add-reminder-btn
-- extendedWaitUntil:
-    visible: ".*PERMISSION_DENIED.*"
+- scrollUntilVisible:
+    element:
+      id: work-reminder-item
+    direction: DOWN
     timeout: 15000
+- assertVisible: ".*PERMISSION_DENIED.*"
 
 - scrollUntilVisible:
     element:
