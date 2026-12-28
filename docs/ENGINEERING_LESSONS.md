@@ -216,3 +216,9 @@
   1. في الاستعادة الذرّية ([`restoreToNewFile.ts`](../src/services/backup/restoreToNewFile.ts) و[`backupFiles.ts`](../src/platform/native/backupFiles.ts)) يجب حماية خطوة `swap()` وخطوة `openDatabaseAt(activePath)` بعد التبديل مع استعادة تلقائية لـ `.previous` إلى المسار النشط عند أي تعثر، واختبار ذلك بحقن الأعطال.
   2. لإثبات اختلاف مفاتيح SQLCipher عبر التثبيتات الجديدة دون كشف أي بايت من المفتاح الخام، استعمل بصمة أحادية الاتجاه مفصولة النطاق (`SHA-256("shiftwallet-sqlcipher-key-fp-v1:" + keyHex)` بطول 16 خانة ست عشرية).
   3. لا تعتمد على حزمة `emulator` المثبتة مسبقًا في صور `ubuntu-latest` (B-009)، وتحقّق من `arm64-v8a` Release APK فعليًا قبل أي إصدار للهاتف الحقيقي، واستخدم `try/catch` عند اختبار أخطاء `better-sqlite3` الأصلية داخل Jest لتجنب تعارض العوالم (B-010).
+- **درس 52 (Phase 4.1 — المحاذاة العربية الحقيقية، عزل BiDi للعملة، التدريج البصري، وSAF / Maestro — B-012 إلى B-017):**
+  1. لا تعتمد على `textAlign: 'start'` أو `flexDirection: 'row'` وحدهما للغة العربية؛ على هواتف Android الإنجليزية (`I18nManager.isRTL === false`) يجب استخدام [`textAlignForLocale`](../src/i18n/direction.ts) (`'right'` للعربية) و[`rowDirectionForLocale`](../src/i18n/direction.ts) (`'row-reverse'` للعربية) صراحةً لضمان محاذاة عربية حقيقية وترتيب تبويبات صحيح.
+  2. عزل الأرقام فقط بـ `\u2066...\u2069` يترك رمز العملة (`EGP`) خارج العزل فيقلب موضعه داخل الجمل العربية؛ اعزل الكتلة الكاملة `\u2066${signed} ${currencyCode}\u2069`.
+  3. في Android SAF (`Directory.pickDirectoryAsync` / `File.pickFileAsync`)، يجب أن يمرّر `fileUriOf()` روابط `content://` دون إضافة `file://`.
+  4. في Maestro، لا تعتمد على `scrollUntilVisible` لحاوية قائمة طويلة (`finance-txn-list`) قبل `assertVisible` لصف داخلها؛ مرّر مباشرة إلى نص الصف أو `testID` الصف المستهدف لأن Maestro يوقف التمرير فور ظهور أول 10 بكسل من الحاوية.
+

@@ -111,5 +111,58 @@ Every defect discovered in ShiftWallet is recorded with: description, impact, re
 - **Fix:** Passed `overrideScenarioId?: string | null` explicitly into `loadAll(sc.id)` and fell back to `scList[0]?.id ?? null`.
 - **Prevention:** Regression-tested in `tests/ui/phase4Screens.test.tsx` (creates a scenario and immediately adds a What-If outflow event, asserting zero ledger rows created) and verified end-to-end on Android 36 in run `52239413452`.
 
+---
+
+### B-012 (verified fixed on Android in run 52277247124) Transactions invisible in Finance UI (`UX-12`)
+- **Date:** 2026-12-28
+- **Impact:** In `v0.4.0`, users could post expenses and see their liquid balance update, but could not view, filter, or tap any transaction row.
+- **Verified Root Cause:** `FinanceScreenRoute.tsx` fetched `recentTxns` via `ledger.searchTransactions(...)` and rendered ONLY the counter string `المعاملات المعروضة: ${recentTxns.length}` without mapping or rendering any list rows.
+- **Fix:** Added single-source-of-truth [`LedgerService.queryLedgerRegister`](../src/services/ledgerService.ts) returning strictly 1 enriched row per transaction (with account(s), parent+subcategory, split badge, person, tags) and rebuilt [`FinanceScreenRoute.tsx`](../src/features/finance/FinanceScreenRoute.tsx) with a chronological day-grouped Monthly Transaction Register (`finance-txn-list`), month switcher, search/filters, and Transaction Detail modal (Refund + Reverse/Undo).
+- **Evidence:** Verified locally in `tests/db/phase41RegisterAndAnalytics.test.ts` (exact §11 fixture) and visually on Android 36 in run [52277247124](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52277247124) (`after-flow.png`: `1,300.00 EGP`, `Income 500`, `Expense 200`, `Net 300`, `المعاملات المعروضة: 5 من 5`, day header visible).
+
+---
+
+### B-013 (verified fixed on Android in run 52277247124) Arabic UI aligned left and tab bar ordered LTR on English-OS Android phones (`UX-01`)
+- **Date:** 2026-12-28
+- **Impact:** On Android phones whose system language is English (`I18nManager.isRTL === false`), Arabic screens aligned left and bottom tabs ordered LTR.
+- **Verified Root Cause:** Screens used `arabicAlign(true)` (`'start'`), which resolves to physical left when `I18nManager.isRTL` is `false`, and `ShiftWalletTabBar` hardcoded `flexDirection: 'row'`.
+- **Fix:** Added [`textAlignForLocale`](../src/i18n/direction.ts) (`'right'` for `ar`, `'left'` for `en`), [`rowDirectionForLocale`](../src/i18n/direction.ts) (`'row-reverse'` for `ar`, `'row'` for `en`), and [`writingDirectionForLocale`](../src/i18n/direction.ts) across all tabs, modals, and `ShiftWalletTabBar`.
+- **Evidence:** Visually proven on English-OS Android 36 emulator in run [52277247124](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52277247124) (`after-flow.png`): all Arabic labels align physically right and bottom tabs order RTL (`الرئيسية` rightmost -> `الإعدادات` leftmost).
+
+---
+
+### B-014 (verified fixed on Android in run 52277247124) BiDi money token flipped between `EGP 0.00` and `0.00 EGP` inside Arabic strings (`UX-02`)
+- **Date:** 2026-12-28
+- **Impact:** Inside Arabic prose, currency code `EGP` jumped to the opposite side of the number.
+- **Verified Root Cause:** [`formatMoneyDisplay`](../src/i18n/formatMoney.ts) wrapped only `${signed}` in `\u2066...\u2069`, leaving ` ${currencyCode}` outside the LTR isolate.
+- **Fix:** Wrapped the complete `${signed} ${currencyCode}` token inside `\u2066...\u2069` in Arabic mode.
+- **Evidence:** Verified in `tests/ui/i18nAndErrors.test.tsx` and visually across all currency amounts in run [52277247124](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52277247124) (`after-flow.png`).
+
+---
+
+### B-015 (verified fixed in run 52277247124 & locally) Official non-financial categories never seeded on bootstrap & parent-category budgets missed subcategories (`UX-13`)
+- **Date:** 2026-12-28
+- **Impact:** Users had no categories/tags UI and `BudgetService.computeStatus` only matched exact `jp.category_id = ?`, missing child subcategory spend under a parent category budget.
+- **Verified Root Cause:** `bootstrap.ts` never invoked `ledger.applyMoneyManagerSeedPack(book.id, 'EGP', { includeStarterAccounts: false })`, and `budgetService.ts` did not include child categories in its category filter.
+- **Fix:** Auto-seeded non-financial official categories/tags (16 Expense + 8 Income parents, zero accounts, zero transactions) in [`bootstrap.ts`](../src/platform/native/bootstrap.ts), built [`CategoryTagManagerModal.tsx`](../src/features/finance/CategoryTagManagerModal.tsx) and searchable category/tag pickers in [`TransactionFormModal.tsx`](../src/features/finance/TransactionFormModal.tsx), and updated [`BudgetService.computeStatus`](../src/services/budgetService.ts) to roll up `WHERE id = ? OR parent_id = ?`.
+- **Evidence:** Verified locally in `tests/db/phase41RegisterAndAnalytics.test.ts` and on Android 36 in run [52277247124](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52277247124) (seeded `طعام ومشروبات / إفطار` & `مواصلات وتنقل / تاكسي` selected and posted via live UI).
+
+---
+
+### B-016 (fixed locally in commit c22fdc2) Android SAF `content://` URIs corrupted by `fileUriOf()` and `jp.line_index` column typo in `queryLedgerRegister`
+- **Date:** 2026-12-28
+- **Impact:** (1) Passing Android Storage Access Framework `content://` URIs to `readSwbakFile` would have prefixed them with `file://`. (2) Initial `queryLedgerRegister` ordered postings by nonexistent `jp.line_index` instead of schema column `jp.ordinal`.
+- **Fix:** Updated [`fileUriOf`](../src/platform/native/databaseLocation.ts) to pass `content://` URIs through unchanged and changed `ORDER BY jp.line_index` to `ORDER BY jp.ordinal` in [`ledgerService.ts`](../src/services/ledgerService.ts).
+- **Regression Test:** `tests/db/phase41RegisterAndAnalytics.test.ts` and `tests/ui/phase41UxUpgrade.test.tsx`.
+
+---
+
+### B-017 (fixed in commit 7967e22) Maestro `scrollUntilVisible` on `finance-txn-list` stopped at top edge before row text entered viewport
+- **Date:** 2026-12-28
+- **Impact:** In run [52277247124](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52277247124), after posting all 4 §11 transactions cleanly, `scrollUntilVisible` on container `id: finance-txn-list` stopped when only the top 10px of the day header (`الإثنين، 28 ديسمبر 2026`) entered the viewport, causing `assertVisible: ".*DecBreakfast.*"` to fail even though all 5 rows were rendered right below.
+- **Fix:** Updated `.maestro/phase41-ux-acceptance.yaml` (commit `7967e22`) to `scrollUntilVisible` directly on row text (`".*DecBreakfast.*"`, `".*DecTaxi.*"`, `".*عرض معاملات.*"`) rather than a tall parent container ID.
+- **Status:** Fixed in `7967e22`; re-run `52281737284` could not start because the GitHub Actions free-tier monthly account quota reached 0 remaining minutes at `2026-12-28T11:03:26Z`.
+
+
 
 
