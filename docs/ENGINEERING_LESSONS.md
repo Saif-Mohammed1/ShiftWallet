@@ -200,7 +200,7 @@
 
 ---
 
-## 15. دروس هندسية مستخلصة من تنفيذ ShiftWallet (Phase 1–2 / B-001 إلى B-006)
+## 15. دروس هندسية مستخلصة من تنفيذ ShiftWallet (Phase 1–2 / B-001 إلى B-008)
 
 تم توثيق العيوب التالية بعد التحقق الفعلي على Android 36 وSQLCipher في [BUGS.md](./BUGS.md) لتحويلها إلى قواعد دائمة واختبارات منع تكرار:
 
@@ -210,6 +210,5 @@
 - **درس 46 (B-004 — عزل اتصالات SQLCipher عبر `{ useNewConnection: true }`):** تعيد `expo-sqlite` استخدام الاتصال المخبّأ افتراضيًا إن لم يُمرّر `useNewConnection: true`، ما يهدد فحص المفتاح الخاطئ (`verifyEncryptionAtRest`) وتبديل الملفات في الاستعادة الذرّية. القاعدة: تمرير `{ useNewConnection: true }` افتراضيًا في [`openDatabaseAtPath`](../src/platform/native/openDatabaseAt.ts) مع `PRAGMA busy_timeout = 5000`.
 - **درس 47 (B-005 — منع حلقات التهيئة اللانهائية في React Providers):** وضع دالة سهمية افتراضية داخل معاملات مكوّن (`bootstrap = () => ...`) وتضمينها في `useCallback/useEffect` يولّد مرجعًا جديدًا في كل render ويدخل التطبيق في حلقة إعادة تهيئة تستنزف المعالج. القاعدة: رفع الدالة الافتراضية لمستوى الوحدة واستخدام `useRef` واختبار استدعاء `bootstrap` مرة واحدة فقط في النجاح والفشل.
 - **درس 48 (B-006 — حجب نوافذ ANR النظامية في محاكي Android 36):** قد يعرض محاكي Android 36 نافذة `Pixel Launcher isn't responding` فوق التطبيق فتحجب شجرة Accessibility عن Maestro. القاعدة: ضبط `hide_error_dialogs 1` و`anr_show_background 0` وإرسال `CLOSE_SYSTEM_DIALOGS` بعد `boot_completed`.
-- **درس 49 (Android 36 Edge-to-Edge SafeArea والتبويبات السفلية + منع الضغط المزدوج):** وضع التبويبات الافتراضية ملاصقًا لشريط إيماءات Android 36 يعرض الضغط للالتقاط من `TouchInteractionService` ويجعل الأزرار صعبة الاستخدام على الجهاز الحقيقي. القاعدة: بناء شريط تبويبات صريح ([`ShiftWalletTabBar`](../src/features/shell/ShiftWalletTabBar.tsx)) يطبّق `paddingBottom: Math.max(insets.bottom, 24) + 8` و`minHeight >= 56dp` وأيقونات حقيقية، وحماية كل زر مالي بـ [`useActionLock`](../src/ui/hooks/useActionLock.ts) (قفل `useRef` متزامن) لمنع تكرار المعاملة عند الضغط المزدوج في نفس الإطار.
-
-
+- **درس 49 (B-007 — Android 36 Edge-to-Edge SafeArea والتبويبات السفلية + منع الضغط المزدوج):** وضع التبويبات الافتراضية ملاصقًا لشريط إيماءات Android 36 يعرض الضغط للالتقاط من `TouchInteractionService` ويجعل الأزرار صعبة الاستخدام على الجهاز الحقيقي. القاعدة: بناء شريط تبويبات صريح ([`ShiftWalletTabBar`](../src/features/shell/ShiftWalletTabBar.tsx)) يطبّق `paddingBottom: Math.max(insets.bottom, 24) + 8` و`minHeight >= 56dp` وأيقونات حقيقية، وحماية كل زر مالي بـ [`useActionLock`](../src/ui/hooks/useActionLock.ts) (قفل `useRef` متزامن) لمنع تكرار المعاملة عند الضغط المزدوج في نفس الإطار.
+- **درس 50 (B-008 — مطابقة إصدار `npm` عند توليد `package-lock.json` + انضباط التمرير ولوحة المفاتيح في Maestro):** قد يختلف سلوك Arborist بين `npm 12` محليًا و`npm 10.9.9` على GitHub Actions Node 22 فيكسر `npm ci` بـ `EUSAGE`. القاعدة: ولّد `package-lock.json` بنفس إصدار `npm` الموجود على الـ runner (`npx npm@10.9.9 install && npx npm@10.9.9 ci`) وتحقق من Fast CI قبل إطلاق Android E2E؛ وفي اختبارات Maestro للنماذج الطويلة أضف `hideKeyboard` و`scrollUntilVisible` قبل كل حقل أو زر يلي إدخال نصي، واستفد من `apk-pointer` لإعادة استخدام الـ APK عند تعديل الاختبارات فقط.

@@ -66,9 +66,21 @@ Every defect discovered in ShiftWallet is recorded with: description, impact, re
 
 ---
 
-### B-007 (fixed, verifying in grouped Phase 2 Android E2E) Default bottom tab bar sat inside Android 36 edge-to-edge gesture exclusion zone and rendered `MissingIcon` glyphs
+### B-007 (verified fixed in runs 52197382543 and 52203864111) Default bottom tab bar sat inside Android 36 edge-to-edge gesture exclusion zone and rendered `MissingIcon` glyphs
 - **Date:** 2026-12-27
 - **Impact:** In run [52115202624](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52115202624), tapping `tab-settings` at `(972, 2273)` near the bottom gesture bar was logged by `TouchInteractionService` without switching tabs, and all 5 tabs showed `[X]` missing-icon glyphs flush against the gesture pill.
 - **Verified Root Cause:** Default Expo Router `BottomTabBar` used `49dp` height with minimal bottom inset and `MissingIcon`, placing tab touch targets inside Android 36's bottom gesture navigation zone and making them unreliable on real devices.
-- **Fix:** Built dedicated [`ShiftWalletTabBar`](../src/features/shell/ShiftWalletTabBar.tsx) passed via `<Tabs tabBar={...}>` with explicit `paddingBottom: Math.max(insets.bottom, 24) + 8`, `minHeight: 56dp` direct `Pressable` touch targets, `initialWindowMetrics` on `SafeAreaProvider`, and real crisp tab glyphs.
+- **Fix:** Built dedicated [`ShiftWalletTabBar`](../src/features/shell/ShiftWalletTabBar.tsx) passed via `<Tabs tabBar={...}>` with explicit `paddingBottom: Math.max(insets.bottom, 24) + 8`, `minHeight: 56dp` direct `Pressable` touch targets, `initialWindowMetrics` on `SafeAreaProvider`, and real crisp tab glyphs (`⌂`, `◈`, `◷`, `▤`, `⚙`).
+- **Evidence:** Verified visually and interactively across ALL 4 Android E2E flows in runs [52197382543](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52197382543) and [52203864111](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52203864111): every tab switch (`tab-home`, `tab-finance`, `tab-settings`) succeeded cleanly on the first tap, and all `after-flow.png` screenshots show generous SafeArea spacing above the Android 36 gesture pill and crisp glyphs with zero `[X]` icons.
 - **Regression Test:** Added `ShiftWalletTabBar` SafeArea & press navigation test in `tests/ui/shellScreens.test.tsx`.
+
+---
+
+### B-008 (verified fixed in run 52197236079) `npm 12.2.2` lockfile regeneration broke `npm ci` on GitHub Actions Node 22 runner (`npm 10.9.9`)
+- **Date:** 2026-12-28
+- **Impact:** Runs [52195980013](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52195980013), [52195981568](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52195981568), and [52196733309](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52196733309) failed at `Install from the lockfile` (`npm ci`) with `EUSAGE` (`@react-native/metro-config@0.89.1 does not satisfy @react-native/metro-config@0.88.2`) even though `npm ci` passed locally.
+- **Verified Root Cause:** The dev VM had `npm 12.2.2` while GitHub Actions `actions/setup-node@v4` (`node-version: '22'`) installs `node v22.24.0` with `npm 10.9.9`. `npm 12` Arborist pruned nested `node_modules/react-native/node_modules/@react-native/*` entries that `npm 10.9.9`'s `npm ci` strictly expects.
+- **Fix:** Regenerated `package-lock.json` using the exact CI runner version (`npx --yes npm@10.9.9 install && npx --yes npm@10.9.9 ci`) and verified `jest` + `expo install --check`.
+- **Evidence:** Fast CI run [52197236079](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52197236079) passed all 5 steps in 49s, followed by green APK builds in [52197382543](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52197382543) and [52203864111](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52203864111).
+- **Lesson Learned:** Always generate `package-lock.json` with the exact `npm` major/minor version bundled on the CI runner (`npm@10.9.9` for Node 22) and verify Fast CI before dispatching Android E2E.
+
