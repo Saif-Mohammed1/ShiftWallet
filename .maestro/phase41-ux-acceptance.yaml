@@ -1,0 +1,457 @@
+appId: com.shiftwallet.app
+---
+# Phase 4.1 Full UI/UX Acceptance E2E Flow (U01–U23 + §11 Synthetic Fixture)
+# Covers:
+# 1. Clean empty state (zero fake data) + RTL Arabic alignment & tabs (UX-01, UX-08)
+# 2. Progressive-disclosure Add Account modal (Cash 1000, Bank 0) + Categories Manager (UX-06, UX-13)
+# 3. Unified Transaction Modal (Income 500 Salary, Expense 120 Food/Breakfast, Expense 80 Transport/Taxi, Transfer 200 Cash->Bank)
+# 4. Monthly Transaction Register: visible rows, day headers, exact totals (Income 500, Expense 200, Net 300, Liquid 1,300.00) (UX-12)
+# 5. Keyboard-open search WITHOUT hideKeyboard workaround (UX-11 / U20) + Transaction Detail modal
+# 6. Next-month scope isolation (30 Dinner -> Liquid 1,270.00, excludes current month) (U21)
+# 7. Reports Monthly Spending visual bar chart (Food 60%, Transport 40%) + expandable subcategory + Finance drill-down (UX-14 / U19)
+# 8. Work True 7-column weekday-aligned calendar + live overnight preview + disabled-button hint (U06, U07, U08)
+# 9. Settings Preferences (live ar <-> en switch) + SQLCipher Encryption, Wrong-Key Refusal & Balanced Ledger check (U10, U11)
+# 10. Cold restart persistence verification (1,270.00 EGP survives from encrypted SQLCipher DB)
+
+- launchApp:
+    clearState: true
+
+# 1. Home Empty State (zero fake data)
+- extendedWaitUntil:
+    visible:
+      id: screen-home
+    timeout: 25000
+- extendedWaitUntil:
+    visible:
+      id: home-empty-onboarding
+    timeout: 10000
+- assertVisible: ".*0\\.00 EGP.*"
+- takeScreenshot: p41-01-home-empty
+
+# 2. Finance: Empty onboarding -> Create Cash (1000) & Bank (0)
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: screen-finance
+    timeout: 15000
+- assertVisible:
+    id: finance-empty-onboarding
+
+- tapOn:
+    id: finance-add-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-account-name-input
+    timeout: 10000
+- tapOn:
+    id: finance-account-name-input
+- inputText: "Cash"
+- tapOn:
+    id: finance-opening-balance-input
+- inputText: "1000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-create-account-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-create-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+- assertVisible: ".*1,000\\.00 EGP.*"
+
+# Add Bank (0 opening balance, BANK account type)
+- tapOn:
+    id: finance-add-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-account-name-input
+    timeout: 10000
+- tapOn:
+    id: finance-account-name-input
+- inputText: "Bank"
+- hideKeyboard
+- tapOn: "بنك"
+- scrollUntilVisible:
+    element:
+      id: finance-create-account-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-create-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+
+# 3. Verify Categories Manager has official non-financial categories ready out of the box (UX-13)
+- tapOn:
+    id: finance-manage-categories-btn
+- extendedWaitUntil:
+    visible:
+      id: category-manager-modal
+    timeout: 10000
+- assertVisible: ".*طعام ومشروبات.*"
+- tapOn:
+    id: modal-close-btn
+
+# 4. Post §11 Current-Month Transactions via unified Transaction Modal
+# 4a. Income 500 EGP (Salary)
+- tapOn:
+    id: finance-add-txn-btn
+- extendedWaitUntil:
+    visible:
+      id: txn-form-modal
+    timeout: 10000
+- tapOn:
+    id: txn-mode-income
+- tapOn:
+    id: txn-amount-input
+- inputText: "500"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-category-search-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-category-search-input
+- inputText: "Salary Payment"
+- hideKeyboard
+- tapOn: ".*صرف راتب.*"
+- scrollUntilVisible:
+    element:
+      id: txn-note-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-note-input
+- inputText: "DecSalary"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-save-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-save-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+- assertVisible: ".*1,500\\.00 EGP.*"
+
+# 4b. Expense 120 EGP (Food & Drinks / Breakfast)
+- tapOn:
+    id: finance-add-txn-btn
+- extendedWaitUntil:
+    visible:
+      id: txn-form-modal
+    timeout: 10000
+- tapOn:
+    id: txn-amount-input
+- inputText: "120"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-category-search-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-category-search-input
+- inputText: "Breakfast"
+- hideKeyboard
+- tapOn: ".*إفطار.*"
+- scrollUntilVisible:
+    element:
+      id: txn-note-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-note-input
+- inputText: "DecBreakfast"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-save-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-save-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+
+# 4c. Expense 80 EGP (Transport / Taxi)
+- tapOn:
+    id: finance-add-txn-btn
+- extendedWaitUntil:
+    visible:
+      id: txn-form-modal
+    timeout: 10000
+- tapOn:
+    id: txn-amount-input
+- inputText: "80"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-category-search-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-category-search-input
+- inputText: "Taxi"
+- hideKeyboard
+- tapOn: ".*تاكسي.*"
+- scrollUntilVisible:
+    element:
+      id: txn-note-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-note-input
+- inputText: "DecTaxi"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-save-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-save-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+
+# 4d. Transfer 200 EGP Cash -> Bank (Must NOT inflate Expense or Income!)
+- tapOn:
+    id: finance-add-txn-btn
+- extendedWaitUntil:
+    visible:
+      id: txn-form-modal
+    timeout: 10000
+- tapOn:
+    id: txn-mode-transfer
+- tapOn:
+    id: txn-amount-input
+- inputText: "200"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-note-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-note-input
+- inputText: "CashToBank"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-save-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-save-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+
+# Verify exact §11 totals: Liquid 1,300.00, Income 500.00, Expense 200.00, Net 300.00
+- assertVisible: ".*1,300\\.00 EGP.*"
+- assertVisible:
+    id: finance-period-income
+- assertVisible: ".*500\\.00 EGP.*"
+- assertVisible: ".*200\\.00 EGP.*"
+- assertVisible: ".*300\\.00 EGP.*"
+- scrollUntilVisible:
+    element:
+      id: finance-txn-list
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*DecBreakfast.*"
+- assertVisible: ".*DecTaxi.*"
+- takeScreenshot: p41-02-finance-register
+
+# 5. Keyboard-Open Search Test (UX-11 / U20): Search & tap result WITHOUT calling hideKeyboard!
+- scrollUntilVisible:
+    element:
+      id: finance-search-input
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: finance-search-input
+- inputText: "DecBreakfast"
+- assertVisible: ".*طعام ومشروبات / إفطار.*"
+- takeScreenshot: p41-03-search-keyboard-open
+- tapOn: ".*طعام ومشروبات / إفطار.*"
+- extendedWaitUntil:
+    visible:
+      id: finance-txn-detail-modal
+    timeout: 10000
+- tapOn:
+    id: modal-close-btn
+- hideKeyboard
+- tapOn:
+    id: finance-clear-filters-btn
+
+# 6. Next-Month Scope Isolation (U21): Advance 1 month -> post 30 EGP Dinner -> Liquid 1,270.00
+- scrollUntilVisible:
+    element:
+      id: finance-month-next
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: finance-month-next
+- assertVisible:
+    id: finance-empty-month
+- tapOn:
+    id: finance-add-txn-btn
+- extendedWaitUntil:
+    visible:
+      id: txn-form-modal
+    timeout: 10000
+- tapOn:
+    id: txn-amount-input
+- inputText: "30"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-category-search-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-category-search-input
+- inputText: "Dinner"
+- hideKeyboard
+- tapOn: ".*عشاء.*"
+- scrollUntilVisible:
+    element:
+      id: txn-note-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-note-input
+- inputText: "NextMonthDinner"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-save-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-save-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+- assertVisible: ".*1,270\\.00 EGP.*"
+- assertVisible: ".*30\\.00 EGP.*"
+# Return to current month
+- tapOn:
+    id: finance-month-prev
+
+# 7. Reports Monthly Spending Bar Chart + Expandable Subcategory + Drill-Down (UX-14 / U19)
+- tapOn:
+    id: tab-reports
+- extendedWaitUntil:
+    visible:
+      id: screen-reports
+    timeout: 15000
+- assertVisible: ".*500\\.00 EGP.*"
+- assertVisible: ".*200\\.00 EGP.*"
+- scrollUntilVisible:
+    element:
+      id: reports-expense-breakdown
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*طعام ومشروبات.*"
+- assertVisible: ".*60%.*"
+- assertVisible: ".*مواصلات وتنقل.*"
+- assertVisible: ".*40%.*"
+- takeScreenshot: p41-04-reports-spending-bars
+# Expand Food & Drinks parent bar & drill down into Finance Ledger
+- tapOn: ".*طعام ومشروبات.*"
+- assertVisible: ".*إفطار.*"
+- tapOn: ".*عرض معاملات.*"
+- extendedWaitUntil:
+    visible:
+      id: screen-finance
+    timeout: 10000
+- assertVisible: ".*DecBreakfast.*"
+
+# 8. Work True 7-Column Calendar + Live Overnight Preview + Disabled Hint (U06, U07, U08)
+- tapOn:
+    id: tab-work
+- extendedWaitUntil:
+    visible:
+      id: screen-work
+    timeout: 15000
+- assertVisible:
+    id: work-calendar-weekdays
+- assertVisible:
+    id: work-calendar-grid
+- assertVisible:
+    id: work-month-today
+- takeScreenshot: p41-05-work-true-calendar
+- scrollUntilVisible:
+    element:
+      id: work-shift-preview
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*15\\.0.*"
+- assertVisible:
+    id: work-no-job-hint
+
+# 9. Settings Preferences (Live Language Toggle) + Bottom SQLCipher Security Verification
+- tapOn:
+    id: tab-settings
+- extendedWaitUntil:
+    visible:
+      id: screen-settings
+    timeout: 15000
+- takeScreenshot: p41-06-settings-ar
+- tapOn:
+    id: settings-lang-en
+- assertVisible: ".*Preferences.*"
+- tapOn:
+    id: settings-lang-ar
+- assertVisible: ".*التفضيلات العامة.*"
+- scrollUntilVisible:
+    element:
+      id: diag-run-security-check
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: diag-run-security-check
+- extendedWaitUntil:
+    visible:
+      id: diag-verdict-pass
+    timeout: 25000
+- assertVisible:
+    id: diag-header-encrypted
+- assertVisible:
+    id: diag-wrong-key-pass
+- assertVisible:
+    id: diag-isolation-pass
+- assertVisible:
+    id: diag-ledger-balanced-pass
+
+# 10. Cold Restart Persistence Verification (SQLCipher at-rest proof)
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: screen-home
+    timeout: 25000
+- assertVisible: ".*1,270\\.00 EGP.*"
+- assertVisible:
+    id: home-latest-txns
+- takeScreenshot: p41-07-home-populated-after-restart

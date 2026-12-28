@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   buildFourOnFourOffSequence,
@@ -13,9 +13,18 @@ import {
 } from '../../core/domain/work/shiftTime';
 import type { WageMode } from '../../core/domain/work/payrollEngine';
 import { parseMajorToMinor } from '../../domain/money/money';
-import { arabicAlign } from '../../i18n/direction';
-import type { AppLocale } from '../../i18n/formatDate';
+import { rowDirectionForLocale, textAlignForLocale, writingDirectionForLocale } from '../../i18n/direction';
+import {
+  formatMonthYearLabel,
+  getOrderedWeekdays,
+  getTodayLocalDate,
+  leadingBlankCellsForMonth,
+  type AppLocale,
+  type WeekStartDay,
+} from '../../i18n/formatDate';
 import { formatMoneyDisplay } from '../../i18n/formatMoney';
+import { LabeledField } from '../../ui/components/LabeledField';
+import { ScreenShell } from '../../ui/components/ScreenShell';
 import { toUserErrorSentence } from '../../ui/errors/errorSentence';
 import type { AccountRecord, LedgerService } from '../../services/ledgerService';
 import type {
@@ -44,6 +53,7 @@ export interface WorkScreenRouteProps {
   readonly reminders?: ReminderService;
   readonly bookId: string;
   readonly locale?: AppLocale;
+  readonly weekStartsOn?: WeekStartDay;
   readonly revision?: number;
   readonly onDataChanged?: () => void;
 }
@@ -67,10 +77,13 @@ export function WorkScreenRoute({
   reminders,
   bookId,
   locale = 'ar',
+  weekStartsOn = 6,
   revision = 0,
   onDataChanged,
 }: WorkScreenRouteProps): React.JSX.Element {
-  const align = locale === 'ar' ? arabicAlign(true) : 'left';
+  const align = textAlignForLocale(locale);
+  const rowDir = rowDirectionForLocale(locale);
+  const writingDir = writingDirectionForLocale(locale);
   const { busy, runExclusive } = useActionLock();
 
   const [section, setSection] = useState<WorkSection>('calendar');
@@ -79,10 +92,12 @@ export function WorkScreenRoute({
   );
   const [reminderList, setReminderList] = useState<readonly ReminderRecord[]>([]);
 
-  // Calendar month state (defaults to 2026-12 so deterministic & current)
-  const [calYear, setCalYear] = useState(2026);
-  const [calMonth, setCalMonth] = useState(12);
-  const [selectedDate, setSelectedDate] = useState('2026-12-01');
+  // Calendar month defaults to real local today (U06)
+  const todayLocal = getTodayLocalDate();
+  const [initY, initM] = todayLocal.split('-').map(Number);
+  const [calYear, setCalYear] = useState(initY || 2026);
+  const [calMonth, setCalMonth] = useState(initM || 12);
+  const [selectedDate, setSelectedDate] = useState(todayLocal);
 
   // Loaded data
   const [jobs, setJobs] = useState<readonly JobRecord[]>([]);
@@ -536,18 +551,64 @@ export function WorkScreenRoute({
     setSelectedDate(formatLocalDate(nextYear, nextMonth, 1));
   };
 
+  const jumpToToday = () => {
+    const t = getTodayLocalDate();
+    const [y, m] = t.split('-').map(Number);
+    if (y && m) {
+      setCalYear(y);
+      setCalMonth(m);
+      setSelectedDate(t);
+    }
+  };
+
+  const orderedWeekdays = useMemo(
+    () => getOrderedWeekdays(weekStartsOn, locale),
+    [weekStartsOn, locale],
+  );
+  const leadingBlanks = useMemo(
+    () => leadingBlankCellsForMonth(calYear, calMonth, weekStartsOn),
+    [calYear, calMonth, weekStartsOn],
+  );
+
+  // Live overnight & paid hours preview (U07)
+  const shiftPreviewText = useMemo(() => {
+    try {
+      const startMin = parseTimeToMinuteOfDay(shiftStartInput);
+      const endMin = parseTimeToMinuteOfDay(shiftEndInput);
+      const breakMin = Number.parseInt(shiftBreakInput.trim() || '0', 10);
+      if (Number.isNaN(breakMin) || breakMin < 0) {
+        return locale === 'ar' ? 'قيمة الاستراحة غير صالحة.' : 'Invalid break minutes.';
+      }
+      const crossesMidnight = endMin <= startMin;
+      const totalMin = crossesMidnight ? 1440 - startMin + endMin : endMin - startMin;
+      const paidMin = totalMin - breakMin;
+      if (paidMin <= 0) {
+        return locale === 'ar'
+          ? 'الاستراحة أكبر من أو تساوي مدة الوردية.'
+          : 'Unpaid break exceeds shift duration.';
+      }
+      const paidHrs = (paidMin / 60).toFixed(1);
+      if (locale === 'ar') {
+        return crossesMidnight
+          ? `${shiftStartInput.trim()} ← ${shiftEndInput.trim()} (تمتد لليوم التالي) • الصافي المدفوع: ${paidHrs} ساعة`
+          : `${shiftStartInput.trim()} ← ${shiftEndInput.trim()} • الصافي المدفوع: ${paidHrs} ساعة`;
+      }
+      return crossesMidnight
+        ? `${shiftStartInput.trim()} → ${shiftEndInput.trim()} (next day) • Paid: ${paidHrs}h`
+        : `${shiftStartInput.trim()} → ${shiftEndInput.trim()} • Paid: ${paidHrs}h`;
+    } catch {
+      return locale === 'ar' ? 'أدخل الوقت بصيغة HH:MM (مثال 15:00)' : 'Use HH:MM format (e.g. 15:00)';
+    }
+  }, [locale, shiftBreakInput, shiftEndInput, shiftStartInput]);
+
   return (
-    <ScrollView
-      testID="screen-work"
-      style={styles.scroll}
-      contentContainerStyle={styles.container}
-    >
+    <ScreenShell testID="screen-work">
       {/* Top KPI Card: Strict Separation between Expected, Earned, Received Cash, Outstanding */}
       <View style={styles.heroCard}>
-        <Text testID="screen-work-title" style={[styles.heroTitle, { textAlign: align }]}>
+        <Text testID="screen-work-title" style={[styles.heroTitle, { textAlign: align, writingDirection: writingDir }]}>
           {locale === 'ar' ? 'العمل والورديات والرواتب' : 'Work, Shifts & Payroll'}
         </Text>
-        <View style={styles.kpiGrid}>
+        <View style={[styles.kpiGrid, { flexDirection: rowDir }]}>
           <View style={styles.kpiItem}>
             <Text style={styles.kpiLabel}>{locale === 'ar' ? 'المتوقع' : 'Expected'}</Text>
             <Text testID="work-kpi-expected" style={styles.kpiValue}>
@@ -575,7 +636,7 @@ export function WorkScreenRoute({
         </View>
 
         {/* Sub-tabs */}
-        <View style={styles.segmentRow}>
+        <View style={[styles.segmentRow, { flexDirection: rowDir }]}>
           <View testID="work-section-calendar" style={styles.segmentWrap}>
             <Pressable
               accessibilityRole="button"
@@ -617,13 +678,15 @@ export function WorkScreenRoute({
           testID={feedback.ok ? 'work-feedback-ok' : 'work-feedback-error'}
           style={[styles.feedbackBox, feedback.ok ? styles.feedbackOk : styles.feedbackErr]}
         >
-          <Text style={[styles.feedbackText, { textAlign: align }]}>{feedback.text}</Text>
+          <Text style={[styles.feedbackText, { textAlign: align, writingDirection: writingDir }]}>
+            {feedback.text}
+          </Text>
         </View>
       )}
 
       {/* Active Job Switcher */}
       {jobs.length > 0 && (
-        <View style={styles.chipRow}>
+        <View style={[styles.chipRow, { flexDirection: rowDir }]}>
           {jobs.map((j) => (
             <Pressable
               key={j.id}
@@ -648,29 +711,61 @@ export function WorkScreenRoute({
         </View>
       )}
 
-      {/* SECTION 1: VISUAL SHIFT CALENDAR & SHIFTS */}
+      {/* SECTION 1: TRUE WEEKDAY-ALIGNED VISUAL SHIFT CALENDAR & SHIFTS */}
       {section === 'calendar' && (
         <>
           <View style={styles.card}>
-            <View style={styles.monthHeader}>
+            <View style={[styles.monthHeader, { flexDirection: rowDir }]}>
               <View testID="work-month-prev">
                 <Pressable onPress={() => changeMonth(-1)} style={styles.smallBtn}>
-                  <Text style={styles.smallBtnText}>◀</Text>
+                  <Text style={styles.smallBtnText}>{locale === 'ar' ? '›' : '‹'}</Text>
                 </Pressable>
               </View>
               <Text testID="work-month-label" style={styles.heading}>
-                {calYear}-{String(calMonth).padStart(2, '0')}
+                {formatMonthYearLabel(calYear, calMonth, locale)}
               </Text>
               <View testID="work-month-next">
                 <Pressable onPress={() => changeMonth(1)} style={styles.smallBtn}>
-                  <Text style={styles.smallBtnText}>▶</Text>
+                  <Text style={styles.smallBtnText}>{locale === 'ar' ? '‹' : '›'}</Text>
                 </Pressable>
               </View>
+              <Pressable
+                testID="work-month-today"
+                accessibilityRole="button"
+                onPress={jumpToToday}
+                style={styles.todayBtn}
+              >
+                <Text style={styles.todayBtnText}>{locale === 'ar' ? 'اليوم' : 'Today'}</Text>
+              </Pressable>
             </View>
 
-            <View testID="work-calendar-grid" style={styles.calendarGrid}>
+            {/* Weekday Column Headers matching weekStartsOn */}
+            <View
+              testID="work-calendar-weekdays"
+              style={[styles.weekdayRow, { flexDirection: rowDir }]}
+            >
+              {orderedWeekdays.map((wd) => (
+                <View key={wd.dayIndex} style={styles.weekdayCell}>
+                  <Text style={styles.weekdayText}>{wd.shortLabel}</Text>
+                </View>
+              ))}
+            </View>
+
+            {/* True 7-Column Calendar Grid with exact leading blank cells */}
+            <View
+              testID="work-calendar-grid"
+              style={[styles.calendarGrid, { flexDirection: rowDir }]}
+            >
+              {Array.from({ length: leadingBlanks }).map((_, idx) => (
+                <View
+                  key={`blank-${calYear}-${calMonth}-${idx}`}
+                  testID={`work-calendar-blank-${idx}`}
+                  style={styles.dayCellBlank}
+                />
+              ))}
               {calendarCells.map((cell) => {
                 const isSelected = cell.localDate === selectedDate;
+                const isToday = cell.localDate === todayLocal;
                 const firstShift = cell.shifts[0];
                 const badgeColor = firstShift?.customColorHex ?? activeJob?.colorHex ?? '#6D28D9';
                 const badgeText = firstShift
@@ -678,55 +773,112 @@ export function WorkScreenRoute({
                   : cell.leaves.length > 0
                     ? 'L'
                     : '';
+                const extraCount = cell.shifts.length > 1 ? cell.shifts.length - 1 : 0;
                 return (
-                  <Pressable
-                    key={cell.localDate}
-                    accessibilityRole="button"
-                    onPress={() => setSelectedDate(cell.localDate)}
-                    style={[styles.dayCell, isSelected && styles.dayCellSelected]}
-                  >
-                    <Text style={[styles.dayNum, isSelected && styles.dayNumSelected]}>
-                      {cell.dayOfMonth}
-                    </Text>
-                    {badgeText !== '' && (
-                      <View style={[styles.dayBadge, { backgroundColor: badgeColor }]}>
-                        <Text style={styles.dayBadgeText}>{badgeText}</Text>
-                      </View>
-                    )}
-                  </Pressable>
+                  <View key={cell.localDate} style={styles.daySlot}>
+                    <Pressable
+                      testID={`work-cal-day-${cell.localDate}`}
+                      accessibilityRole="button"
+                      onPress={() => setSelectedDate(cell.localDate)}
+                      style={[
+                        styles.dayCell,
+                        isToday && !isSelected && styles.dayCellToday,
+                        isSelected && styles.dayCellSelected,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.dayNum,
+                          isToday && !isSelected && styles.dayNumToday,
+                          isSelected && styles.dayNumSelected,
+                        ]}
+                      >
+                        {cell.dayOfMonth}
+                      </Text>
+                      {badgeText !== '' && (
+                        <View style={[styles.dayBadge, { backgroundColor: badgeColor }]}>
+                          <Text style={styles.dayBadgeText}>
+                            {extraCount > 0 ? `${badgeText}+${extraCount}` : badgeText}
+                          </Text>
+                        </View>
+                      )}
+                    </Pressable>
+                  </View>
                 );
               })}
+            </View>
+
+            {/* Compact Legend */}
+            <View style={[styles.legendRow, { flexDirection: rowDir }]}>
+              <Text style={styles.legendText}>
+                {locale === 'ar'
+                  ? '● إطار أخضر: اليوم  •  بنفسجي: محدد  •  W: وردية  •  ✓: مكتملة  •  L: إجازة'
+                  : '● Teal border: Today  •  Purple: Selected  •  W: Shift  •  ✓: Done  •  L: Leave'}
+              </Text>
             </View>
           </View>
 
           <View style={styles.card}>
-            <Text style={[styles.heading, { textAlign: align }]}>
+            <Text style={[styles.heading, { textAlign: align, writingDirection: writingDir }]}>
               {locale === 'ar' ? `وردية يوم ${selectedDate}` : `Shift on ${selectedDate}`}
             </Text>
-            <View style={styles.row}>
-              <TextInput
-                testID="work-shift-start-input"
-                value={shiftStartInput}
-                onChangeText={setShiftStartInput}
-                placeholder="15:00"
-                style={[styles.input, styles.half]}
-              />
-              <TextInput
-                testID="work-shift-end-input"
-                value={shiftEndInput}
-                onChangeText={setShiftEndInput}
-                placeholder="07:00"
-                style={[styles.input, styles.half]}
-              />
+            <View style={[styles.row, { flexDirection: rowDir }]}>
+              <View style={styles.half}>
+                <LabeledField
+                  label={locale === 'ar' ? 'وقت البداية' : 'Start Time'}
+                  value={shiftStartInput}
+                  onChangeText={setShiftStartInput}
+                  placeholder="15:00"
+                  locale={locale}
+                  testID="work-shift-start-input"
+                />
+              </View>
+              <View style={styles.half}>
+                <LabeledField
+                  label={locale === 'ar' ? 'وقت النهاية' : 'End Time'}
+                  value={shiftEndInput}
+                  onChangeText={setShiftEndInput}
+                  placeholder="07:00"
+                  locale={locale}
+                  testID="work-shift-end-input"
+                />
+              </View>
             </View>
-            <TextInput
-              testID="work-shift-break-input"
+            <LabeledField
+              label={locale === 'ar' ? 'الاستراحة غير المدفوعة' : 'Unpaid Break'}
+              unit={locale === 'ar' ? 'دقيقة' : 'min'}
               value={shiftBreakInput}
               onChangeText={setShiftBreakInput}
               keyboardType="number-pad"
-              placeholder={locale === 'ar' ? 'الاستراحة غير المدفوعة (دقائق)' : 'Unpaid break (min)'}
-              style={[styles.input, { textAlign: align }]}
+              placeholder="60"
+              locale={locale}
+              testID="work-shift-break-input"
             />
+            <View testID="work-shift-preview" style={styles.previewPill}>
+              <Text style={[styles.previewPillText, { textAlign: align, writingDirection: writingDir }]}>
+                {shiftPreviewText}
+              </Text>
+            </View>
+
+            {!selectedJobId && (
+              <View testID="work-no-job-hint" style={styles.hintBanner}>
+                <Text style={[styles.hintText, { textAlign: align, writingDirection: writingDir }]}>
+                  {locale === 'ar'
+                    ? 'أنشئ وظيفة في تبويب «الوظائف» أولًا لتفعيل إضافة الورديات.'
+                    : 'Create a job in the Jobs tab first to enable adding shifts.'}
+                </Text>
+                <Pressable
+                  testID="work-go-jobs-btn"
+                  onPress={() => setSection('jobs')}
+                  style={styles.secondaryBtn}
+                >
+                  <Text style={styles.secondaryBtnText}>
+                    {locale === 'ar' ? 'الانتقال إلى الوظائف' : 'Go to Jobs'}
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+
             <View testID="work-add-shift-btn">
               <Pressable
                 accessibilityRole="button"
@@ -840,21 +992,24 @@ export function WorkScreenRoute({
             <Text style={[styles.heading, { textAlign: align }]}>
               {locale === 'ar' ? 'إضافة وظيفة وجهة عمل' : 'Add Job & Employer'}
             </Text>
-            <TextInput
-              testID="work-job-title-input"
+            <LabeledField
+              label={locale === 'ar' ? 'المسمى الوظيفي' : 'Job Title'}
+              required
               value={jobTitleInput}
               onChangeText={setJobTitleInput}
-              placeholder={locale === 'ar' ? 'المسمى الوظيفي (مثال: تمريض / مبيعات)' : 'Job title'}
-              style={[styles.input, { textAlign: align }]}
+              placeholder={locale === 'ar' ? 'مثال: تمريض / مبيعات' : 'e.g. Nursing / Sales'}
+              locale={locale}
+              testID="work-job-title-input"
             />
-            <TextInput
-              testID="work-job-employer-input"
+            <LabeledField
+              label={locale === 'ar' ? 'جهة العمل / صاحب العمل' : 'Employer Name'}
               value={employerInput}
               onChangeText={setEmployerInput}
-              placeholder={locale === 'ar' ? 'اسم جهة العمل' : 'Employer name'}
-              style={[styles.input, { textAlign: align }]}
+              placeholder={locale === 'ar' ? 'اسم الشركة أو المستشفى' : 'Company or hospital'}
+              locale={locale}
+              testID="work-job-employer-input"
             />
-            <View style={styles.segmentRow}>
+            <View style={[styles.segmentRow, { flexDirection: rowDir }]}>
               <View testID="work-wage-hourly" style={styles.segmentWrap}>
                 <Pressable
                   onPress={() => setWageMode('HOURLY')}
@@ -880,15 +1035,29 @@ export function WorkScreenRoute({
                 </Pressable>
               </View>
             </View>
-            <TextInput
-              testID="work-job-rate-input"
+            <LabeledField
+              label={
+                wageMode === 'HOURLY'
+                  ? locale === 'ar'
+                    ? 'الأجر بالساعة'
+                    : 'Hourly Rate'
+                  : wageMode === 'DAILY'
+                    ? locale === 'ar'
+                      ? 'الأجر اليومي'
+                      : 'Daily Rate'
+                    : locale === 'ar'
+                      ? 'الراتب الشهري'
+                      : 'Monthly Salary'
+              }
+              unit={currency}
               value={baseRateInput}
               onChangeText={setBaseRateInput}
               keyboardType="decimal-pad"
-              placeholder={locale === 'ar' ? 'الأجر الأساسي (مثال: 25 أو 6000)' : 'Base rate'}
-              style={[styles.input, { textAlign: align }]}
+              placeholder={wageMode === 'MONTHLY' ? '6000' : '25'}
+              locale={locale}
+              testID="work-job-rate-input"
             />
-            <View style={styles.swatchRow}>
+            <View style={[styles.swatchRow, { flexDirection: rowDir }]}>
               {COLOR_SWATCHES.map((hex) => (
                 <Pressable
                   key={hex}
@@ -921,20 +1090,23 @@ export function WorkScreenRoute({
                 <Text style={[styles.heading, { textAlign: align }]}>
                   {locale === 'ar' ? 'تحديث الأجر بتاريخ سريان جديد' : 'Add Effective-Dated Pay Rate'}
                 </Text>
-                <TextInput
-                  testID="work-rate-effective-input"
+                <LabeledField
+                  label={locale === 'ar' ? 'تاريخ بدء السريان' : 'Effective From'}
                   value={rateEffectiveFromInput}
                   onChangeText={setRateEffectiveFromInput}
                   placeholder="2027-01-01"
-                  style={[styles.input, { textAlign: align }]}
+                  locale={locale}
+                  testID="work-rate-effective-input"
                 />
-                <TextInput
-                  testID="work-rate-new-amount-input"
+                <LabeledField
+                  label={locale === 'ar' ? 'الأجر الجديد' : 'New Rate Amount'}
+                  unit={currency}
                   value={newRateInput}
                   onChangeText={setNewRateInput}
                   keyboardType="decimal-pad"
-                  placeholder={locale === 'ar' ? 'الأجر الجديد' : 'New rate amount'}
-                  style={[styles.input, { textAlign: align }]}
+                  placeholder="0"
+                  locale={locale}
+                  testID="work-rate-new-amount-input"
                 />
                 <View testID="work-add-rate-version-btn">
                   <Pressable
@@ -954,46 +1126,61 @@ export function WorkScreenRoute({
                 <Text style={[styles.heading, { textAlign: align }]}>
                   {locale === 'ar' ? 'قوالب الورديات والدورات المتكررة' : 'Shift Templates & Rotations'}
                 </Text>
-                <TextInput
-                  testID="work-tpl-name-input"
+                <LabeledField
+                  label={locale === 'ar' ? 'اسم القالب' : 'Template Name'}
                   value={tplNameInput}
                   onChangeText={setTplNameInput}
-                  placeholder={locale === 'ar' ? 'اسم القالب (مثال: ليلي 16س)' : 'Template name'}
-                  style={[styles.input, { textAlign: align }]}
+                  placeholder={locale === 'ar' ? 'مثال: ليلي 16 ساعة' : 'e.g. Night 16h'}
+                  locale={locale}
+                  testID="work-tpl-name-input"
                 />
-                <View style={styles.row}>
-                  <TextInput
-                    testID="work-tpl-abbr-input"
-                    value={tplAbbrInput}
-                    onChangeText={setTplAbbrInput}
-                    placeholder="N"
-                    style={[styles.input, styles.half]}
-                  />
-                  <TextInput
-                    testID="work-tpl-start-input"
-                    value={tplStartInput}
-                    onChangeText={setTplStartInput}
-                    placeholder="15:00"
-                    style={[styles.input, styles.half]}
-                  />
+                <View style={[styles.row, { flexDirection: rowDir }]}>
+                  <View style={styles.half}>
+                    <LabeledField
+                      label={locale === 'ar' ? 'الاختصار' : 'Abbreviation'}
+                      value={tplAbbrInput}
+                      onChangeText={setTplAbbrInput}
+                      placeholder="N"
+                      locale={locale}
+                      testID="work-tpl-abbr-input"
+                    />
+                  </View>
+                  <View style={styles.half}>
+                    <LabeledField
+                      label={locale === 'ar' ? 'البداية' : 'Start Time'}
+                      value={tplStartInput}
+                      onChangeText={setTplStartInput}
+                      placeholder="15:00"
+                      locale={locale}
+                      testID="work-tpl-start-input"
+                    />
+                  </View>
                 </View>
-                <View style={styles.row}>
-                  <TextInput
-                    testID="work-tpl-duration-input"
-                    value={tplDurationInput}
-                    onChangeText={setTplDurationInput}
-                    keyboardType="number-pad"
-                    placeholder="960"
-                    style={[styles.input, styles.half]}
-                  />
-                  <TextInput
-                    testID="work-tpl-break-input"
-                    value={tplBreakInput}
-                    onChangeText={setTplBreakInput}
-                    keyboardType="number-pad"
-                    placeholder="60"
-                    style={[styles.input, styles.half]}
-                  />
+                <View style={[styles.row, { flexDirection: rowDir }]}>
+                  <View style={styles.half}>
+                    <LabeledField
+                      label={locale === 'ar' ? 'المدة' : 'Duration'}
+                      unit={locale === 'ar' ? 'د' : 'm'}
+                      value={tplDurationInput}
+                      onChangeText={setTplDurationInput}
+                      keyboardType="number-pad"
+                      placeholder="960"
+                      locale={locale}
+                      testID="work-tpl-duration-input"
+                    />
+                  </View>
+                  <View style={styles.half}>
+                    <LabeledField
+                      label={locale === 'ar' ? 'الاستراحة' : 'Break'}
+                      unit={locale === 'ar' ? 'د' : 'm'}
+                      value={tplBreakInput}
+                      onChangeText={setTplBreakInput}
+                      keyboardType="number-pad"
+                      placeholder="60"
+                      locale={locale}
+                      testID="work-tpl-break-input"
+                    />
+                  </View>
                 </View>
                 <View testID="work-create-template-btn">
                   <Pressable
@@ -1045,21 +1232,27 @@ export function WorkScreenRoute({
             <Text style={[styles.heading, { textAlign: align }]}>
               {locale === 'ar' ? 'فترات الرواتب والتفصيل' : 'Pay Periods & Breakdown'}
             </Text>
-            <View style={styles.row}>
-              <TextInput
-                testID="work-period-start-input"
-                value={periodStartInput}
-                onChangeText={setPeriodStartInput}
-                placeholder="2026-12-01"
-                style={[styles.input, styles.half]}
-              />
-              <TextInput
-                testID="work-period-end-input"
-                value={periodEndInput}
-                onChangeText={setPeriodEndInput}
-                placeholder="2026-12-31"
-                style={[styles.input, styles.half]}
-              />
+            <View style={[styles.row, { flexDirection: rowDir }]}>
+              <View style={styles.half}>
+                <LabeledField
+                  label={locale === 'ar' ? 'من تاريخ' : 'Start Date'}
+                  value={periodStartInput}
+                  onChangeText={setPeriodStartInput}
+                  placeholder="2026-12-01"
+                  locale={locale}
+                  testID="work-period-start-input"
+                />
+              </View>
+              <View style={styles.half}>
+                <LabeledField
+                  label={locale === 'ar' ? 'إلى تاريخ' : 'End Date'}
+                  value={periodEndInput}
+                  onChangeText={setPeriodEndInput}
+                  placeholder="2026-12-31"
+                  locale={locale}
+                  testID="work-period-end-input"
+                />
+              </View>
             </View>
             <View testID="work-create-period-btn">
               <Pressable
@@ -1157,20 +1350,23 @@ export function WorkScreenRoute({
                     </Pressable>
                   </View>
                 </View>
-                <TextInput
-                  testID="work-adj-label-input"
+                <LabeledField
+                  label={locale === 'ar' ? 'وصف البند' : 'Adjustment Description'}
                   value={adjLabelInput}
                   onChangeText={setAdjLabelInput}
-                  placeholder={locale === 'ar' ? 'الوصف (مثال: بدل انتقال)' : 'Description'}
-                  style={[styles.input, { textAlign: align }]}
+                  placeholder={locale === 'ar' ? 'مثال: بدل انتقال' : 'e.g. Commute Allowance'}
+                  locale={locale}
+                  testID="work-adj-label-input"
                 />
-                <TextInput
-                  testID="work-adj-amount-input"
+                <LabeledField
+                  label={locale === 'ar' ? 'المبلغ' : 'Amount'}
+                  unit={currency}
                   value={adjAmountInput}
                   onChangeText={setAdjAmountInput}
                   keyboardType="decimal-pad"
-                  placeholder={locale === 'ar' ? 'المبلغ' : 'Amount'}
-                  style={[styles.input, { textAlign: align }]}
+                  placeholder="0"
+                  locale={locale}
+                  testID="work-adj-amount-input"
                 />
                 <View testID="work-add-adj-btn">
                   <Pressable
@@ -1190,7 +1386,7 @@ export function WorkScreenRoute({
                 <Text style={[styles.heading, { textAlign: align }]}>
                   {locale === 'ar' ? 'استلام الراتب / السلف / الدفعات الجزئية' : 'Record Pay Receipt / Advance'}
                 </Text>
-                <View style={styles.segmentRow}>
+                <View style={[styles.segmentRow, { flexDirection: rowDir }]}>
                   <View testID="work-receipt-advance" style={styles.segmentWrap}>
                     <Pressable
                       onPress={() => setReceiptKind('ADVANCE')}
@@ -1216,20 +1412,23 @@ export function WorkScreenRoute({
                     </Pressable>
                   </View>
                 </View>
-                <TextInput
-                  testID="work-receipt-amount-input"
+                <LabeledField
+                  label={locale === 'ar' ? 'المبلغ المستلم فعليًا' : 'Actual Amount Received'}
+                  unit={currency}
                   value={receiptAmountInput}
                   onChangeText={setReceiptAmountInput}
                   keyboardType="decimal-pad"
-                  placeholder={locale === 'ar' ? 'المبلغ المستلم فعليًا' : 'Actual amount received'}
-                  style={[styles.input, { textAlign: align }]}
+                  placeholder="0"
+                  locale={locale}
+                  testID="work-receipt-amount-input"
                 />
-                <TextInput
-                  testID="work-receipt-key-input"
+                <LabeledField
+                  label={locale === 'ar' ? 'مرجع منع التكرار (اختياري)' : 'Idempotency Key (optional)'}
                   value={receiptKeyInput}
                   onChangeText={setReceiptKeyInput}
-                  placeholder={locale === 'ar' ? 'مرجع منع التكرار (اختياري)' : 'Idempotency key (optional)'}
-                  style={[styles.input, { textAlign: align }]}
+                  placeholder={locale === 'ar' ? 'اختياري' : 'Optional'}
+                  locale={locale}
+                  testID="work-receipt-key-input"
                 />
                 {accounts.length === 0 && (
                   <Text style={[styles.detail, { textAlign: align }]}>
@@ -1255,7 +1454,7 @@ export function WorkScreenRoute({
           )}
         </>
       )}
-    </ScrollView>
+    </ScreenShell>
   );
 }
 
@@ -1439,10 +1638,40 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING.xs,
+  },
+  todayBtn: {
+    minHeight: 36,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: RADIUS.sm,
+    backgroundColor: LIGHT_PALETTE.financeSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  todayBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: LIGHT_PALETTE.financePrimary,
+  },
+  weekdayRow: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+    borderBottomColor: LIGHT_PALETTE.border,
+    paddingBottom: 4,
+  },
+  weekdayCell: {
+    width: '14.2857%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weekdayText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: LIGHT_PALETTE.textSecondary,
   },
   smallBtn: {
     minHeight: 40,
-    minWidth: 44,
+    minWidth: 40,
     borderRadius: RADIUS.md,
     borderWidth: 1,
     borderColor: LIGHT_PALETTE.border,
@@ -1453,15 +1682,22 @@ const styles = StyleSheet.create({
   },
   smallBtnText: {
     fontWeight: '700',
+    fontSize: 18,
     color: LIGHT_PALETTE.textPrimary,
   },
   calendarGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 4,
+  },
+  daySlot: {
+    width: '14.2857%',
+    padding: 2,
+  },
+  dayCellBlank: {
+    width: '14.2857%',
+    minHeight: 48,
   },
   dayCell: {
-    width: '13.2%',
     minHeight: 46,
     borderRadius: RADIUS.sm,
     borderWidth: 1,
@@ -1470,6 +1706,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 2,
     backgroundColor: LIGHT_PALETTE.surfaceElevated,
+  },
+  dayCellToday: {
+    borderColor: LIGHT_PALETTE.financePrimary,
+    borderWidth: 2,
+    backgroundColor: LIGHT_PALETTE.financeSoft,
   },
   dayCellSelected: {
     borderColor: LIGHT_PALETTE.workAccent,
@@ -1482,6 +1723,10 @@ const styles = StyleSheet.create({
     color: LIGHT_PALETTE.textPrimary,
     fontVariant: ['tabular-nums'],
   },
+  dayNumToday: {
+    color: LIGHT_PALETTE.financePrimary,
+    fontWeight: '700',
+  },
   dayNumSelected: {
     color: LIGHT_PALETTE.workAccent,
     fontWeight: '700',
@@ -1489,13 +1734,45 @@ const styles = StyleSheet.create({
   dayBadge: {
     marginTop: 2,
     borderRadius: 4,
-    paddingHorizontal: 4,
+    paddingHorizontal: 3,
     paddingVertical: 1,
   },
   dayBadgeText: {
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: '700',
     color: LIGHT_PALETTE.onAccent,
+  },
+  legendRow: {
+    paddingTop: 4,
+  },
+  legendText: {
+    fontSize: 11,
+    color: LIGHT_PALETTE.textSecondary,
+  },
+  previewPill: {
+    padding: SPACING.sm,
+    borderRadius: RADIUS.sm,
+    backgroundColor: LIGHT_PALETTE.financeSoft,
+    borderWidth: 1,
+    borderColor: LIGHT_PALETTE.financePrimary,
+  },
+  previewPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: LIGHT_PALETTE.financePrimary,
+  },
+  hintBanner: {
+    padding: SPACING.sm,
+    borderRadius: RADIUS.md,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: LIGHT_PALETTE.warning,
+    gap: SPACING.xs,
+  },
+  hintText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: LIGHT_PALETTE.textPrimary,
   },
   infoBox: {
     borderRadius: RADIUS.md,

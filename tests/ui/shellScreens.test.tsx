@@ -5,6 +5,15 @@ import { join } from 'node:path';
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 
+jest.mock('expo-router', () => ({
+  useRouter: () => ({
+    push: jest.fn(),
+    navigate: jest.fn(),
+    replace: jest.fn(),
+    back: jest.fn(),
+  }),
+}));
+
 import HomeTab from '../../app/(tabs)/index';
 import FinanceTab from '../../app/(tabs)/finance';
 import WorkTab from '../../app/(tabs)/work';
@@ -150,6 +159,8 @@ describe('All 5 tab routes and Android-36 safe ShiftWalletTabBar mount and navig
       createEncryptedBackup: async () => {
         throw new Error('not used in shell test');
       },
+      exportBackupToExternalDirectory: async () => null,
+      pickExternalBackupFile: async () => null,
       listBackups: () => [],
       inspectBackupFile: async () => {
         throw new Error('not used in shell test');

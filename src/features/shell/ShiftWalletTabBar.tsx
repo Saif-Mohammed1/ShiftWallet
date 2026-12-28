@@ -2,7 +2,10 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { rowDirectionForLocale } from '../../i18n/direction';
+import type { AppLocale } from '../../i18n/formatDate';
 import { LIGHT_PALETTE, SPACING, TOUCH_TARGET_MIN_DP, TYPOGRAPHY } from '../../ui/theme/tokens';
+import { useOptionalAppLocale } from './AppContext';
 
 export interface ShiftWalletTabRoute {
   readonly key: string;
@@ -31,6 +34,7 @@ export interface ShiftWalletTabBarProps {
     }) => unknown;
   };
   readonly navigateToTab: (routeKey: string) => void;
+  readonly locale?: AppLocale;
   readonly insets?: {
     readonly top: number;
     readonly right: number;
@@ -56,11 +60,13 @@ const TAB_FALLBACK_IDS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Android 36 edge-to-edge safe bottom tab bar (Mandate #1 / root-cause fix).
+ * Android 36 edge-to-edge safe bottom tab bar (Mandate #1 + Phase 4.1 UX-01 RTL order).
  *
  * Guarantees:
  * - Explicit bottom inset padding `Math.max(insets.bottom, 24) + 8` so tab hit targets
  *   always sit cleanly above Android's system gesture navigation pill & exclusion zone.
+ * - True right-to-left visual tab order in Arabic even on English-OS Android phones
+ *   via `rowDirectionForLocale(locale)`.
  * - Every tab button is a direct `Pressable` with `minHeight >= 56dp` (`TOUCH_TARGET_MIN_DP`),
  *   explicit `testID`, `accessibilityRole="tab"`, and crisp icons (zero MissingIcon glyphs).
  */
@@ -69,8 +75,11 @@ export function ShiftWalletTabBar({
   descriptors,
   emitter,
   navigateToTab,
+  locale: localeProp,
   insets,
 }: ShiftWalletTabBarProps): React.JSX.Element {
+  const runtimeLocale = useOptionalAppLocale('ar');
+  const locale = localeProp ?? runtimeLocale;
   const hookInsets = useSafeAreaInsets();
   const bottomInset = Math.max(insets?.bottom ?? 0, hookInsets?.bottom ?? 0, 24);
   const horizontalInset = Math.max(
@@ -87,6 +96,7 @@ export function ShiftWalletTabBar({
       style={[
         styles.bar,
         {
+          flexDirection: rowDirectionForLocale(locale),
           paddingBottom: bottomInset + SPACING.sm,
           paddingLeft: horizontalInset + SPACING.xs,
           paddingRight: horizontalInset + SPACING.xs,

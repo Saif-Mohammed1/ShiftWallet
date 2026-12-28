@@ -23,7 +23,10 @@ export function databasePathIn(directory: string, name: string): string {
 }
 
 export function fileUriOf(path: string): string {
-  return path.startsWith('file://') ? path : `file://${path}`;
+  if (path.startsWith('file://') || path.startsWith('content://')) {
+    return path;
+  }
+  return `file://${path}`;
 }
 
 export function plainPathOf(uri: string): string {

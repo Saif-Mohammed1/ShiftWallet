@@ -186,9 +186,9 @@ export class BudgetService {
            JOIN accounts a ON a.id = jp.account_id
            WHERE je.book_id = ?
              AND a.system_role = 'EXPENSE_CONTROL'
-             AND jp.category_id = ?
+             AND jp.category_id IN (SELECT id FROM categories WHERE id = ? OR parent_id = ?)
              AND je.entry_date >= ? AND je.entry_date <= ?`,
-          [budget.bookId, budget.categoryId, budget.startDate, budget.endDate],
+          [budget.bookId, budget.categoryId, budget.categoryId, budget.startDate, budget.endDate],
         )
       : await this.driver.get<{ total: number }>(
           `SELECT COALESCE(SUM(jp.book_amount_minor), 0) AS total

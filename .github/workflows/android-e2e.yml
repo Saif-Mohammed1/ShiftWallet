@@ -508,6 +508,8 @@ jobs:
             if [ "$fresh_rc" -ne 0 ]; then
               flow_rc=1
             fi
+          elif [ "$target_flow" = "phase41" ]; then
+            run_isolated ".maestro/phase41-ux-acceptance.yaml"
           elif [ "$target_flow" = "phase4" ]; then
             run_isolated ".maestro/phase4-integrated.yaml"
             fresh_rc=0

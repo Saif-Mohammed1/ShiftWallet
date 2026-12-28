@@ -1,17 +1,28 @@
 import React from 'react';
+import { useRouter } from 'expo-router';
 
 import { ReportsScreenRoute } from '../../src/features/reports/ReportsScreenRoute';
-import { useAppRuntime } from '../../src/features/shell/AppContext';
+import { useAppRuntime, type LedgerNavFilter } from '../../src/features/shell/AppContext';
 
 export default function ReportsTab(): React.JSX.Element {
-  const { context, locale, revision } = useAppRuntime();
+  const router = useRouter();
+  const { context, locale, revision, setLedgerNavFilter } = useAppRuntime();
+
+  const handleDrillDown = (filter: LedgerNavFilter) => {
+    setLedgerNavFilter(filter);
+    router.push('/finance');
+  };
+
   return (
     <ReportsScreenRoute
       reports={context.reports}
       forecast={context.forecast}
+      ledger={context.ledger}
+      budgets={context.budgets}
       bookId={context.bookId}
       locale={locale}
       revision={revision}
+      onDrillDownToLedger={handleDrillDown}
     />
   );
 }

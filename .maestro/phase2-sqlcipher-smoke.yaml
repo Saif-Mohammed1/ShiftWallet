@@ -57,10 +57,11 @@ appId: com.shiftwallet.app
     visible:
       id: screen-finance
     timeout: 15000
-- scrollUntilVisible:
-    element:
+- tapOn:
+    id: finance-add-account-btn
+- extendedWaitUntil:
+    visible:
       id: finance-account-name-input
-    direction: DOWN
     timeout: 10000
 - tapOn:
     id: finance-account-name-input
@@ -76,38 +77,29 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: finance-create-account-btn
-- scrollUntilVisible:
-    element:
-      id: finance-available-liquid
-    direction: UP
-    timeout: 10000
 - extendedWaitUntil:
     visible:
       id: finance-feedback-ok
     timeout: 15000
 - assertVisible: ".*1,000\\.00.*"
 
-- scrollUntilVisible:
-    element:
-      id: finance-expense-amount-input
-    direction: DOWN
+- tapOn:
+    id: finance-add-txn-btn
+- extendedWaitUntil:
+    visible:
+      id: txn-amount-input
     timeout: 10000
 - tapOn:
-    id: finance-expense-amount-input
+    id: txn-amount-input
 - inputText: "120"
 - hideKeyboard
 - scrollUntilVisible:
     element:
-      id: finance-post-expense-btn
+      id: txn-save-btn
     direction: DOWN
     timeout: 10000
 - tapOn:
-    id: finance-post-expense-btn
-- scrollUntilVisible:
-    element:
-      id: finance-available-liquid
-    direction: UP
-    timeout: 10000
+    id: txn-save-btn
 - extendedWaitUntil:
     visible:
       id: finance-feedback-ok

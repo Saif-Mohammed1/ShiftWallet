@@ -4,11 +4,21 @@ import { FinanceScreenRoute } from '../../src/features/finance/FinanceScreenRout
 import { useAppRuntime } from '../../src/features/shell/AppContext';
 
 export default function FinanceTab(): React.JSX.Element {
-  const { context, locale, revision, notifyDataChanged } = useAppRuntime();
+  const {
+    context,
+    locale,
+    revision,
+    notifyDataChanged,
+    ledgerNavFilter,
+    clearLedgerNavFilter,
+    pendingQuickAction,
+    consumePendingQuickAction,
+  } = useAppRuntime();
   return (
     <FinanceScreenRoute
       ledger={context.ledger}
       peopleDebt={context.peopleDebt}
+      refundHold={context.refundHold}
       reconciliation={context.reconciliation}
       budgets={context.budgets}
       schedules={context.schedules}
@@ -20,6 +30,10 @@ export default function FinanceTab(): React.JSX.Element {
       locale={locale}
       revision={revision}
       onDataChanged={notifyDataChanged}
+      navFilter={ledgerNavFilter}
+      onConsumeNavFilter={clearLedgerNavFilter}
+      pendingQuickAction={pendingQuickAction}
+      onConsumePendingQuickAction={consumePendingQuickAction}
     />
   );
 }

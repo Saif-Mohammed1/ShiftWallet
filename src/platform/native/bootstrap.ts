@@ -1,4 +1,4 @@
-import { File } from 'expo-file-system';
+import { Directory, File } from 'expo-file-system';
 
 import { SystemClock } from '../../core/domain/clock';
 import { PersistenceError } from '../../core/domain/errors';
@@ -119,6 +119,11 @@ export interface BootstrappedAppContext {
     password: string,
     label?: string,
   ) => Promise<{ readonly uri: string; readonly manifest: SwbakManifest; readonly bytesLength: number }>;
+  readonly exportBackupToExternalDirectory: (
+    password: string,
+    label?: string,
+  ) => Promise<{ readonly uri: string; readonly fileName: string; readonly manifest: SwbakManifest; readonly bytesLength: number } | null>;
+  readonly pickExternalBackupFile: () => Promise<{ readonly uri: string; readonly fileName: string } | null>;
   readonly listBackups: () => readonly BackupFileInfo[];
   readonly inspectBackupFile: (uri: string) => Promise<SwbakManifest>;
   readonly restoreEncryptedBackupFile: (uri: string, password: string) => Promise<RestoreResult>;
@@ -229,6 +234,9 @@ export async function bootstrapEncryptedDatabase(
     );
 
     const book = await ledger.bootstrapBook();
+    // Phase 4.1 (UX-13): Auto-seed official non-financial categories & tags idempotently.
+    // Strictly ZERO accounts and ZERO transactions are created.
+    await ledger.applyMoneyManagerSeedPack(book.id, 'EGP', { includeStarterAccounts: false });
     await driver.execute('PRAGMA wal_checkpoint(TRUNCATE);');
 
     const verifyEncryptionAtRest = async (): Promise<EncryptionVerificationReport> => {
@@ -418,6 +426,37 @@ export async function bootstrapEncryptedDatabase(
       };
     };
 
+    const exportBackupToExternalDirectory = async (password: string, label = 'shiftwallet') => {
+      const createdAtUtc = clock.nowIso();
+      const snapshot = await createDatabaseSnapshot(driver, createdAtUtc);
+      const sealed = await sealEncryptedSwbak(snapshot, password, nativeRandomBytes);
+      const pickedDir = await Directory.pickDirectoryAsync();
+      if (!pickedDir || !pickedDir.uri) {
+        return null;
+      }
+      const stamp = createdAtUtc.replace(/[^0-9]/g, '').slice(0, 14);
+      const fileName = `${label}-${stamp}.swbak`;
+      const targetFile = pickedDir.createFile(fileName, 'application/octet-stream');
+      targetFile.writeSync(sealed.bytes);
+      return {
+        uri: targetFile.uri,
+        fileName,
+        manifest: sealed.manifest,
+        bytesLength: sealed.bytes.byteLength,
+      };
+    };
+
+    const pickExternalBackupFile = async () => {
+      const picked = await File.pickFileAsync({ multipleFiles: false });
+      if (picked.canceled || !picked.result) {
+        return null;
+      }
+      return {
+        uri: picked.result.uri,
+        fileName: picked.result.name || 'external-backup.swbak',
+      };
+    };
+
     const inspectBackupFile = async (uri: string): Promise<SwbakManifest> => {
       const bytes = await readSwbakFile(uri);
       return inspectSwbakManifest(bytes);
@@ -488,6 +527,8 @@ export async function bootstrapEncryptedDatabase(
       verifyEncryptionAtRest,
       runSwapRollbackSelfTest,
       createEncryptedBackup,
+      exportBackupToExternalDirectory,
+      pickExternalBackupFile,
       listBackups: listSwbakFiles,
       inspectBackupFile,
       restoreEncryptedBackupFile,

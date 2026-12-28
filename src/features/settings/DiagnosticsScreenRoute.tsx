@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { arabicAlign } from '../../i18n/direction';
-import type { AppLocale } from '../../i18n/formatDate';
+import { rowDirectionForLocale, textAlignForLocale, writingDirectionForLocale } from '../../i18n/direction';
+import type { AppLocale, WeekStartDay } from '../../i18n/formatDate';
 import type { BackupFileInfo } from '../../platform/native/backupFiles';
 import type {
   BootstrappedAppContext,
@@ -10,6 +10,8 @@ import type {
   SwapRollbackSelfTestReport,
 } from '../../platform/native/bootstrap';
 import type { SwbakManifest } from '../../services/backup/backupPackage';
+import { LabeledField } from '../../ui/components/LabeledField';
+import { ScreenShell } from '../../ui/components/ScreenShell';
 import { safeDiagnosticCode, toUserErrorSentence } from '../../ui/errors/errorSentence';
 import { useActionLock } from '../../ui/hooks/useActionLock';
 import { LIGHT_PALETTE, RADIUS, SPACING, TOUCH_TARGET_MIN_DP, TYPOGRAPHY } from '../../ui/theme/tokens';
@@ -17,19 +19,28 @@ import { LIGHT_PALETTE, RADIUS, SPACING, TOUCH_TARGET_MIN_DP, TYPOGRAPHY } from 
 export interface DiagnosticsScreenRouteProps {
   readonly runtime: BootstrappedAppContext;
   readonly locale?: AppLocale;
+  readonly onChangeLocale?: (next: AppLocale) => void;
+  readonly weekStartsOn?: WeekStartDay;
+  readonly onChangeWeekStartsOn?: (next: WeekStartDay) => void;
+  readonly onOpenCategories?: () => void;
   readonly onRestored?: () => void;
   /** Optional explicit override for tests; defaults to `runtime.showTestDiagnostics`. */
   readonly showTestDiagnostics?: boolean;
 }
 
 /**
- * Real Settings, Security Diagnostics, Encrypted `.swbak` Backup/Restore, Export, & App Lock route.
- * Distinct success vs failure `testID`s (Engineering Lesson 24) and zero raw SQL or secret leaks.
- * Diagnostic key fingerprints and fault-injection self-tests are gated strictly to test builds.
+ * Phase 4.1 User-Friendly Settings, Preferences, App Lock, Encrypted `.swbak` Backup/Restore,
+ * CSV/JSON Export, and Bottom Diagnostics (§9 / U10 / U11).
+ *
+ * Diagnostic key fingerprints and fault-injection self-tests remain strictly gated to test builds.
  */
 export function DiagnosticsScreenRoute({
   runtime,
   locale = 'ar',
+  onChangeLocale,
+  weekStartsOn = 6,
+  onChangeWeekStartsOn,
+  onOpenCategories,
   onRestored,
   showTestDiagnostics,
 }: DiagnosticsScreenRouteProps): React.JSX.Element {
@@ -41,7 +52,12 @@ export function DiagnosticsScreenRoute({
 
   // Encrypted .swbak Backup & Restore state
   const [backupPassword, setBackupPassword] = useState('');
+  const [showBackupPassword, setShowBackupPassword] = useState(false);
   const [backups, setBackups] = useState<readonly BackupFileInfo[]>([]);
+  const [pickedExternalFile, setPickedExternalFile] = useState<{
+    readonly uri: string;
+    readonly fileName: string;
+  } | null>(null);
   const [previewManifest, setPreviewManifest] = useState<SwbakManifest | null>(null);
   const [backupCreateStatus, setBackupCreateStatus] = useState<{ readonly ok: boolean; readonly text: string } | null>(
     null,
@@ -51,10 +67,15 @@ export function DiagnosticsScreenRoute({
   // Export & App Lock state
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState('');
+  const [pinConfirmInput, setPinConfirmInput] = useState('');
+  const [biometricWanted, setBiometricWanted] = useState(false);
   const [lockEnabled, setLockEnabled] = useState(false);
+  const [lockFeedback, setLockFeedback] = useState<{ readonly ok: boolean; readonly text: string } | null>(null);
 
   const { busy, runExclusive } = useActionLock();
-  const align = locale === 'ar' ? arabicAlign(true) : 'left';
+  const align = textAlignForLocale(locale);
+  const rowDir = rowDirectionForLocale(locale);
+  const writingDir = writingDirectionForLocale(locale);
 
   const refreshBackups = useCallback(() => {
     try {
@@ -67,7 +88,14 @@ export function DiagnosticsScreenRoute({
   useEffect(() => {
     refreshBackups();
     void runtime.appLock.isLockEnabled().then(setLockEnabled).catch(() => setLockEnabled(false));
+    if (typeof runtime.appLock.isBiometricEnabled === 'function') {
+      void runtime.appLock.isBiometricEnabled().then(setBiometricWanted).catch(() => setBiometricWanted(false));
+    }
   }, [refreshBackups, runtime]);
+
+  const activeBackupTargetUri = pickedExternalFile?.uri ?? backups[0]?.uri ?? null;
+  const activeBackupTargetLabel =
+    pickedExternalFile?.fileName ?? backups[0]?.fileName ?? null;
 
   const runSelfTest = useCallback(
     () =>
@@ -107,6 +135,7 @@ export function DiagnosticsScreenRoute({
         try {
           const res = await runtime.createEncryptedBackup(backupPassword);
           setPreviewManifest(res.manifest);
+          setPickedExternalFile(null);
           refreshBackups();
           setBackupCreateStatus({
             ok: true,
@@ -125,13 +154,71 @@ export function DiagnosticsScreenRoute({
     [backupPassword, locale, refreshBackups, runExclusive, runtime],
   );
 
+  const handleExportExternalBackup = useCallback(
+    () =>
+      runExclusive(async () => {
+        setBackupCreateStatus(null);
+        try {
+          const res = await runtime.exportBackupToExternalDirectory(backupPassword);
+          if (!res) {
+            setBackupCreateStatus({
+              ok: false,
+              text: locale === 'ar' ? 'تم إلغاء اختيار المجلد.' : 'Folder selection cancelled.',
+            });
+            return;
+          }
+          setPreviewManifest(res.manifest);
+          setBackupCreateStatus({
+            ok: true,
+            text:
+              locale === 'ar'
+                ? `تم حفظ النسخة المشفّرة في المجلد المختار: ${res.fileName} (${res.bytesLength} بايت).`
+                : `Encrypted backup saved to selected folder: ${res.fileName} (${res.bytesLength} bytes).`,
+          });
+        } catch (err) {
+          setBackupCreateStatus({
+            ok: false,
+            text: `${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`,
+          });
+        }
+      }),
+    [backupPassword, locale, runExclusive, runtime],
+  );
+
+  const handlePickExternalBackup = useCallback(
+    () =>
+      runExclusive(async () => {
+        setRestoreStatus(null);
+        try {
+          const picked = await runtime.pickExternalBackupFile();
+          if (!picked) return;
+          setPickedExternalFile(picked);
+          const manifest = await runtime.inspectBackupFile(picked.uri);
+          setPreviewManifest(manifest);
+          setRestoreStatus({
+            ok: true,
+            text:
+              locale === 'ar'
+                ? `تم اختيار الملف: ${picked.fileName} — جاهز للاستعادة.`
+                : `Selected file: ${picked.fileName} — ready to restore.`,
+          });
+        } catch (err) {
+          setRestoreStatus({
+            ok: false,
+            text: `${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`,
+          });
+        }
+      }),
+    [locale, runExclusive, runtime],
+  );
+
   const handleInspectLatest = useCallback(
     () =>
       runExclusive(async () => {
         setRestoreStatus(null);
         refreshBackups();
-        const latest = runtime.listBackups()[0];
-        if (!latest) {
+        const targetUri = pickedExternalFile?.uri ?? runtime.listBackups()[0]?.uri;
+        if (!targetUri) {
           setRestoreStatus({
             ok: false,
             text: locale === 'ar' ? 'لا توجد نسخ احتياطية .swbak بعد.' : 'No .swbak backups found.',
@@ -139,7 +226,7 @@ export function DiagnosticsScreenRoute({
           return;
         }
         try {
-          const manifest = await runtime.inspectBackupFile(latest.uri);
+          const manifest = await runtime.inspectBackupFile(targetUri);
           setPreviewManifest(manifest);
         } catch (err) {
           setRestoreStatus({
@@ -148,15 +235,15 @@ export function DiagnosticsScreenRoute({
           });
         }
       }),
-    [locale, refreshBackups, runExclusive, runtime],
+    [locale, pickedExternalFile?.uri, refreshBackups, runExclusive, runtime],
   );
 
   const handleRestoreLatest = useCallback(
     () =>
       runExclusive(async () => {
         setRestoreStatus(null);
-        const latest = runtime.listBackups()[0];
-        if (!latest) {
+        const targetUri = pickedExternalFile?.uri ?? runtime.listBackups()[0]?.uri;
+        if (!targetUri) {
           setRestoreStatus({
             ok: false,
             text: locale === 'ar' ? 'لا توجد نسخة احتياطية للاستعادة.' : 'No backup file available.',
@@ -164,13 +251,13 @@ export function DiagnosticsScreenRoute({
           return;
         }
         try {
-          const result = await runtime.restoreEncryptedBackupFile(latest.uri, backupPassword);
+          const result = await runtime.restoreEncryptedBackupFile(targetUri, backupPassword);
           setRestoreStatus({
             ok: true,
             text:
               locale === 'ar'
-                ? `تمت الاستعادة الذرّية والتحقق بنجاح (${result.rowCount} سجل).`
-                : `Atomic restore verified (${result.rowCount} rows).`,
+                ? `تمت استعادة النسخة والتحقق منها بنجاح (${result.rowCount} سجل).`
+                : `Backup restored and verified (${result.rowCount} rows).`,
           });
           onRestored?.();
         } catch (err) {
@@ -180,7 +267,7 @@ export function DiagnosticsScreenRoute({
           });
         }
       }),
-    [backupPassword, locale, onRestored, runExclusive, runtime],
+    [backupPassword, locale, onRestored, pickedExternalFile?.uri, runExclusive, runtime],
   );
 
   const handleExport = useCallback(
@@ -193,7 +280,7 @@ export function DiagnosticsScreenRoute({
           ]);
           setExportStatus(
             locale === 'ar'
-              ? `تصدير جاهز: CSV (${csv.rowCount} سجل) وJSON (${json.accounts.length} حساب).`
+              ? `التصدير جاهز: CSV (${csv.rowCount} معاملة) وJSON (${json.accounts.length} حساب).`
               : `Export ready: CSV (${csv.rowCount} rows), JSON (${json.accounts.length} accounts).`,
           );
         } catch (err) {
@@ -206,12 +293,57 @@ export function DiagnosticsScreenRoute({
   const handleEnablePin = useCallback(
     () =>
       runExclusive(async () => {
+        setLockFeedback(null);
+        if (pinConfirmInput.length > 0 && pinConfirmInput !== pinInput) {
+          setLockFeedback({
+            ok: false,
+            text: locale === 'ar' ? 'رمز PIN غير متطابق مع التأكيد.' : 'PIN confirmation does not match.',
+          });
+          return;
+        }
         try {
-          await runtime.appLock.setPin(pinInput, false);
+          await runtime.appLock.setPin(pinInput, biometricWanted);
           setPinInput('');
+          setPinConfirmInput('');
           setLockEnabled(true);
+          setLockFeedback({
+            ok: true,
+            text: locale === 'ar' ? 'تم تفعيل قفل التطبيق بنجاح.' : 'App Lock enabled.',
+          });
         } catch (err) {
-          setErrorText(`${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`);
+          const msg = `${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`;
+          setErrorText(msg);
+          setLockFeedback({ ok: false, text: msg });
+        }
+      }),
+    [biometricWanted, locale, pinConfirmInput, pinInput, runExclusive, runtime],
+  );
+
+  const handleDisablePin = useCallback(
+    () =>
+      runExclusive(async () => {
+        setLockFeedback(null);
+        try {
+          const disabled = await runtime.appLock.disableLock(pinInput);
+          if (!disabled) {
+            setLockFeedback({
+              ok: false,
+              text: locale === 'ar' ? 'أدخل رمز PIN الحالي بشكل صحيح لتعطيل القفل.' : 'Enter current PIN to disable lock.',
+            });
+            return;
+          }
+          setPinInput('');
+          setPinConfirmInput('');
+          setLockEnabled(false);
+          setLockFeedback({
+            ok: true,
+            text: locale === 'ar' ? 'تم تعطيل قفل التطبيق.' : 'App Lock disabled.',
+          });
+        } catch (err) {
+          setLockFeedback({
+            ok: false,
+            text: `${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`,
+          });
         }
       }),
     [locale, pinInput, runExclusive, runtime],
@@ -228,29 +360,365 @@ export function DiagnosticsScreenRoute({
     ledgerBalanced === true;
 
   return (
-    <ScrollView
-      testID="screen-settings"
-      style={styles.scroll}
-      contentContainerStyle={styles.container}
-    >
-      {/* 1. SQLCipher & Ledger Diagnostics */}
+    <ScreenShell testID="screen-settings">
+      {/* 1. Preferences (Language, Week Start, Categories Shortcut) */}
       <View style={styles.card}>
-        <Text testID="screen-settings-title" style={[styles.title, { textAlign: align }]}>
-          {locale === 'ar' ? 'الإعدادات والأمان والنسخ الاحتياطي' : 'Settings, Security & Backup'}
+        <Text testID="screen-settings-title" style={[styles.heading, { textAlign: align, writingDirection: writingDir }]}>
+          {locale === 'ar' ? 'التفضيلات العامة' : 'Preferences'}
         </Text>
 
-        <View testID="diag-status-ready" style={styles.row}>
-          <Text style={[styles.label, { textAlign: align }]}>
-            {locale === 'ar' ? 'نوع قاعدة البيانات' : 'Database Kind'}
+        <Text style={[styles.label, { textAlign: align }]}>
+          {locale === 'ar' ? 'لغة التطبيق' : 'App Language'}
+        </Text>
+        <View style={[styles.actionRow, { flexDirection: rowDir }]}>
+          <Pressable
+            testID="settings-lang-ar"
+            accessibilityRole="button"
+            onPress={() => onChangeLocale?.('ar')}
+            style={[styles.toggleChip, locale === 'ar' && styles.toggleChipActive]}
+          >
+            <Text style={[styles.toggleChipText, locale === 'ar' && styles.toggleChipTextActive]}>
+              العربية
+            </Text>
+          </Pressable>
+          <Pressable
+            testID="settings-lang-en"
+            accessibilityRole="button"
+            onPress={() => onChangeLocale?.('en')}
+            style={[styles.toggleChip, locale === 'en' && styles.toggleChipActive]}
+          >
+            <Text style={[styles.toggleChipText, locale === 'en' && styles.toggleChipTextActive]}>
+              English
+            </Text>
+          </Pressable>
+        </View>
+
+        <Text style={[styles.label, { textAlign: align }]}>
+          {locale === 'ar' ? 'بداية الأسبوع في تقويم العمل' : 'Work Calendar Week Starts On'}
+        </Text>
+        <View style={[styles.actionRow, { flexDirection: rowDir }]}>
+          {(
+            [
+              [6, 'settings-weekstart-6', locale === 'ar' ? 'السبت' : 'Saturday'],
+              [0, 'settings-weekstart-0', locale === 'ar' ? 'الأحد' : 'Sunday'],
+              [1, 'settings-weekstart-1', locale === 'ar' ? 'الإثنين' : 'Monday'],
+            ] as readonly [WeekStartDay, string, string][]
+          ).map(([day, tid, lbl]) => (
+            <Pressable
+              key={tid}
+              testID={tid}
+              accessibilityRole="button"
+              onPress={() => onChangeWeekStartsOn?.(day)}
+              style={[styles.toggleChip, weekStartsOn === day && styles.toggleChipActive]}
+            >
+              <Text style={[styles.toggleChipText, weekStartsOn === day && styles.toggleChipTextActive]}>
+                {lbl}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
+        {onOpenCategories && (
+          <Pressable
+            testID="settings-open-categories-btn"
+            accessibilityRole="button"
+            onPress={onOpenCategories}
+            style={styles.secondaryBtn}
+          >
+            <Text style={styles.secondaryBtnText}>
+              {locale === 'ar' ? 'إدارة التصنيفات والوسوم' : 'Manage Categories & Tags'}
+            </Text>
+          </Pressable>
+        )}
+      </View>
+
+      {/* 2. Security & App Lock (PIN + Biometric) */}
+      <View style={styles.card}>
+        <Text style={[styles.heading, { textAlign: align, writingDirection: writingDir }]}>
+          {locale === 'ar' ? 'الأمان وقفل التطبيق (PIN)' : 'Security & App Lock (PIN)'}
+        </Text>
+        <Text style={[styles.label, { textAlign: align, writingDirection: writingDir }]}>
+          {locale === 'ar'
+            ? 'قفل التطبيق يحمي الهاتف المفتوح فقط — تشفير قاعدة البيانات مفعّل دائمًا بشكل مستقل عبر SQLCipher.'
+            : 'App Lock protects an unlocked phone only — database encryption is always enforced independently by SQLCipher.'}
+        </Text>
+        <Text testID="applock-status-badge" style={[styles.value, { textAlign: align }]}>
+          {lockEnabled
+            ? locale === 'ar'
+              ? 'حالة قفل PIN: مفعّل'
+              : 'PIN Lock: ENABLED'
+            : locale === 'ar'
+              ? 'حالة قفل PIN: غير مفعّل'
+              : 'PIN Lock: DISABLED'}
+        </Text>
+        <LabeledField
+          label={locale === 'ar' ? 'رمز PIN (4 إلى 12 رقمًا)' : 'PIN Code (4-12 digits)'}
+          value={pinInput}
+          onChangeText={setPinInput}
+          keyboardType="number-pad"
+          secureTextEntry
+          placeholder="••••"
+          locale={locale}
+          testID="applock-pin-input"
+        />
+        <LabeledField
+          label={locale === 'ar' ? 'تأكيد رمز PIN (اختياري عند التفعيل)' : 'Confirm PIN (optional)'}
+          value={pinConfirmInput}
+          onChangeText={setPinConfirmInput}
+          keyboardType="number-pad"
+          secureTextEntry
+          placeholder="••••"
+          locale={locale}
+          testID="applock-pin-confirm-input"
+        />
+        <Pressable
+          testID="applock-biometric-toggle"
+          accessibilityRole="button"
+          onPress={() => setBiometricWanted((v) => !v)}
+          style={styles.secondaryBtn}
+        >
+          <Text style={styles.secondaryBtnText}>
+            {biometricWanted
+              ? locale === 'ar'
+                ? '✓ فتح التطبيق بالبصمة مفعّل مع PIN'
+                : '✓ Biometric Unlock Enabled with PIN'
+              : locale === 'ar'
+                ? 'تفعيل الفتح بالبصمة بجانب رمز PIN'
+                : 'Enable Biometric Unlock with PIN'}
           </Text>
-          <Text testID="diag-db-kind" style={[styles.value, { textAlign: align }]}>
+        </Pressable>
+        <View style={[styles.actionRow, { flexDirection: rowDir }]}>
+          <View testID="applock-enable-btn" style={styles.half}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => void handleEnablePin()}
+              style={[styles.button, busy && styles.buttonDisabled]}
+            >
+              <Text style={styles.buttonText}>
+                {locale === 'ar' ? 'حفظ رمز PIN' : 'Save PIN Lock'}
+              </Text>
+            </Pressable>
+          </View>
+          {lockEnabled && (
+            <View testID="applock-disable-btn" style={styles.half}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => void handleDisablePin()}
+                style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+              >
+                <Text style={styles.secondaryBtnText}>
+                  {locale === 'ar' ? 'تعطيل القفل' : 'Disable Lock'}
+                </Text>
+              </Pressable>
+            </View>
+          )}
+        </View>
+        {lockFeedback && (
+          <View style={[styles.reportBox, !lockFeedback.ok && styles.errorBox]}>
+            <Text style={[styles.detail, { textAlign: align }]}>{lockFeedback.text}</Text>
+          </View>
+        )}
+      </View>
+
+      {/* 3. Encrypted .swbak Backup & Restore (Local + External SAF Folder/File Picker) */}
+      <View style={styles.card}>
+        <Text style={[styles.heading, { textAlign: align, writingDirection: writingDir }]}>
+          {locale === 'ar' ? 'النسخ الاحتياطي المشفّر والاستعادة' : 'Encrypted Backup (.swbak) & Restore'}
+        </Text>
+        <Text style={[styles.label, { textAlign: align, writingDirection: writingDir }]}>
+          {locale === 'ar'
+            ? 'تحذير: فقدان كلمة مرور النسخة يعني تعذّر فك تشفيرها. النسخة تعمل على أي جهاز أو تثبيت جديد.'
+            : 'Warning: Losing the backup password makes recovery impossible. Backups are portable across fresh installs.'}
+        </Text>
+
+        <LabeledField
+          label={locale === 'ar' ? 'كلمة مرور النسخة الاحتياطية (6 أحرف فأكثر)' : 'Backup Password (6+ chars)'}
+          value={backupPassword}
+          onChangeText={setBackupPassword}
+          secureTextEntry={!showBackupPassword}
+          placeholder={locale === 'ar' ? 'أدخل كلمة مرور قوية' : 'Enter strong password'}
+          locale={locale}
+          testID="backup-password-input"
+        />
+
+        <Pressable
+          testID="backup-password-toggle"
+          onPress={() => setShowBackupPassword((v) => !v)}
+          style={styles.inlineLinkBtn}
+        >
+          <Text style={[styles.inlineLinkText, { textAlign: align }]}>
+            {showBackupPassword
+              ? locale === 'ar'
+                ? 'إخفاء كلمة المرور'
+                : 'Hide Password'
+              : locale === 'ar'
+                ? 'إظهار كلمة المرور'
+                : 'Show Password'}
+          </Text>
+        </Pressable>
+
+        <View testID="backup-create-btn">
+          <Pressable
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => void handleCreateBackup()}
+            style={[styles.button, busy && styles.buttonDisabled]}
+          >
+            <Text style={styles.buttonText}>
+              {locale === 'ar' ? 'إنشاء نسخة احتياطية مشفّرة' : 'Create Encrypted Backup'}
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={[styles.actionRow, { flexDirection: rowDir }]}>
+          <Pressable
+            testID="backup-export-external-btn"
+            accessibilityRole="button"
+            disabled={busy || backupPassword.length < 6}
+            onPress={() => void handleExportExternalBackup()}
+            style={[styles.secondaryBtn, styles.half, (busy || backupPassword.length < 6) && styles.buttonDisabled]}
+          >
+            <Text style={styles.secondaryBtnText}>
+              {locale === 'ar' ? 'حفظ في مجلد خارجي' : 'Save to Folder'}
+            </Text>
+          </Pressable>
+          <Pressable
+            testID="backup-pick-external-btn"
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => void handlePickExternalBackup()}
+            style={[styles.secondaryBtn, styles.half, busy && styles.buttonDisabled]}
+          >
+            <Text style={styles.secondaryBtnText}>
+              {locale === 'ar' ? 'اختيار ملف .swbak' : 'Pick .swbak File'}
+            </Text>
+          </Pressable>
+        </View>
+
+        {backupCreateStatus !== null && (
+          <View
+            testID={backupCreateStatus.ok ? 'backup-create-status-ok' : 'backup-create-status-failed'}
+            style={[styles.reportBox, !backupCreateStatus.ok && styles.errorBox]}
+          >
+            <Text style={[styles.detail, { textAlign: align, writingDirection: writingDir }]}>
+              {backupCreateStatus.text}
+            </Text>
+          </View>
+        )}
+
+        <Text testID="backup-count-label" style={[styles.label, { textAlign: align }]}>
+          {locale === 'ar'
+            ? `النسخ المحفوظة داخل التطبيق: ${backups.length}${activeBackupTargetLabel ? ` • المحددة: ${activeBackupTargetLabel}` : ''}`
+            : `In-app backups: ${backups.length}${activeBackupTargetLabel ? ` • Active: ${activeBackupTargetLabel}` : ''}`}
+        </Text>
+
+        {!activeBackupTargetUri && (
+          <Text style={[styles.hintWarning, { textAlign: align }]}>
+            {locale === 'ar'
+              ? 'أنشئ نسخة احتياطية أولًا أو اختر ملف .swbak خارجي لتفعيل المعاينة والاستعادة.'
+              : 'Create a backup or pick an external .swbak file first to enable preview and restore.'}
+          </Text>
+        )}
+
+        {previewManifest !== null && (
+          <View testID="backup-preview-box" style={styles.reportBox}>
+            <Text style={[styles.detail, { textAlign: align }]}>
+              {`Kind=${previewManifest.databaseKind} | Schema=v${previewManifest.schemaVersion} | Rows=${previewManifest.rowCount}`}
+            </Text>
+          </View>
+        )}
+
+        <View style={[styles.actionRow, { flexDirection: rowDir }]}>
+          <View testID="backup-refresh-btn" style={styles.half}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => void handleInspectLatest()}
+              style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+            >
+              <Text style={styles.secondaryBtnText}>
+                {locale === 'ar' ? 'معاينة النسخة' : 'Preview Backup'}
+              </Text>
+            </Pressable>
+          </View>
+          <View testID="backup-restore-btn" style={styles.half}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => void handleRestoreLatest()}
+              style={[styles.button, busy && styles.buttonDisabled]}
+            >
+              <Text style={styles.buttonText}>
+                {locale === 'ar' ? 'استعادة نسخة احتياطية' : 'Restore Backup'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {restoreStatus !== null && (
+          <View
+            testID={restoreStatus.ok ? 'backup-restore-status-ok' : 'backup-restore-status-failed'}
+            style={[styles.reportBox, !restoreStatus.ok && styles.errorBox]}
+          >
+            <Text style={[styles.detail, { textAlign: align, writingDirection: writingDir }]}>
+              {restoreStatus.text}
+            </Text>
+          </View>
+        )}
+      </View>
+
+      {/* 4. CSV / JSON Export */}
+      <View style={styles.card}>
+        <Text style={[styles.heading, { textAlign: align }]}>
+          {locale === 'ar' ? 'تصدير البيانات (CSV و JSON)' : 'Data Export (CSV & JSON)'}
+        </Text>
+        <Text style={[styles.label, { textAlign: align, writingDirection: writingDir }]}>
+          {locale === 'ar'
+            ? 'ملفات التصدير غير مشفّرة ومخصصة للمراجعة أو الجداول — احتفظ بها في مكان آمن.'
+            : 'Exported CSV/JSON files are unencrypted for spreadsheet review — store them safely.'}
+        </Text>
+        <View testID="export-run-btn">
+          <Pressable
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => void handleExport()}
+            style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+          >
+            <Text style={styles.secondaryBtnText}>
+              {locale === 'ar' ? 'تصدير CSV و JSON' : 'Export CSV & JSON'}
+            </Text>
+          </Pressable>
+        </View>
+        {exportStatus !== null && (
+          <Text testID="export-status-ok" style={[styles.detail, { textAlign: align }]}>
+            {exportStatus}
+          </Text>
+        )}
+      </View>
+
+      {/* 5. About & Security Diagnostics (Moved to Bottom per §9) */}
+      <View style={styles.card}>
+        <Text style={[styles.heading, { textAlign: align }]}>
+          {locale === 'ar' ? 'حول التطبيق وفحص السلامة' : 'About & Security Diagnostics'}
+        </Text>
+
+        <View testID="diag-status-ready" style={[styles.kvRow, { flexDirection: rowDir }]}>
+          <Text style={styles.label}>{locale === 'ar' ? 'الإصدار' : 'Version'}</Text>
+          <Text style={styles.value}>0.4.1</Text>
+        </View>
+
+        <View style={[styles.kvRow, { flexDirection: rowDir }]}>
+          <Text style={styles.label}>{locale === 'ar' ? 'نوع قاعدة البيانات' : 'Database Kind'}</Text>
+          <Text testID="diag-db-kind" style={styles.value}>
             {runtime.kind}
           </Text>
         </View>
 
-        <View style={styles.row}>
-          <Text style={[styles.label, { textAlign: align }]}>SQLCipher</Text>
-          <Text testID="diag-cipher-version" style={[styles.value, { textAlign: align }]}>
+        <View style={[styles.kvRow, { flexDirection: rowDir }]}>
+          <Text style={styles.label}>SQLCipher</Text>
+          <Text testID="diag-cipher-version" style={styles.value}>
             {runtime.cipherVersion}
           </Text>
         </View>
@@ -260,9 +728,9 @@ export function DiagnosticsScreenRoute({
             accessibilityRole="button"
             disabled={busy}
             onPress={() => void runSelfTest()}
-            style={[styles.button, busy && styles.buttonDisabled]}
+            style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
           >
-            <Text style={styles.buttonText}>
+            <Text style={styles.secondaryBtnText}>
               {locale === 'ar'
                 ? 'فحص التشفير والمفتاح الخاطئ والقيود'
                 : 'Verify Encryption, Wrong-Key Refusal & Ledger'}
@@ -330,7 +798,7 @@ export function DiagnosticsScreenRoute({
         )}
 
         {testDiagnosticsVisible && (
-          <View style={styles.row}>
+          <View style={styles.diagBlock}>
             <View testID="diag-run-swap-selftest-btn">
               <Pressable
                 accessibilityRole="button"
@@ -360,170 +828,11 @@ export function DiagnosticsScreenRoute({
           </View>
         )}
       </View>
-
-      {/* 2. Encrypted .swbak Backup & Atomic Restore (S02–S04) */}
-      <View style={styles.card}>
-        <Text style={[styles.heading, { textAlign: align }]}>
-          {locale === 'ar' ? 'النسخ الاحتياطي المشفّر (.swbak) والاستعادة' : 'Encrypted Backup (.swbak) & Restore'}
-        </Text>
-        <Text style={[styles.label, { textAlign: align }]}>
-          {locale === 'ar'
-            ? 'تحذير: فقدان كلمة مرور النسخة يعني تعذّر فك تشفيرها. النسخة قابلة للاستعادة على تثبيت جديد.'
-            : 'Warning: Losing the backup password means the backup cannot be recovered. Portable across fresh installs.'}
-        </Text>
-
-        <TextInput
-          testID="backup-password-input"
-          value={backupPassword}
-          onChangeText={setBackupPassword}
-          secureTextEntry
-          placeholder={locale === 'ar' ? 'كلمة مرور النسخة (6 أحرف فأكثر)' : 'Backup password (6+ chars)'}
-          style={[styles.input, { textAlign: align }]}
-        />
-
-        <View testID="backup-create-btn">
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy}
-            onPress={() => void handleCreateBackup()}
-            style={[styles.button, busy && styles.buttonDisabled]}
-          >
-            <Text style={styles.buttonText}>
-              {locale === 'ar' ? 'إنشاء نسخة احتياطية مشفّرة' : 'Create Encrypted Backup'}
-            </Text>
-          </Pressable>
-        </View>
-
-        {backupCreateStatus !== null && (
-          <View
-            testID={backupCreateStatus.ok ? 'backup-create-status-ok' : 'backup-create-status-failed'}
-            style={[styles.reportBox, !backupCreateStatus.ok && styles.errorBox]}
-          >
-            <Text style={[styles.detail, { textAlign: align }]}>{backupCreateStatus.text}</Text>
-          </View>
-        )}
-
-        <Text testID="backup-count-label" style={[styles.label, { textAlign: align }]}>
-          {locale === 'ar' ? `النسخ المتاحة على الجهاز: ${backups.length}` : `Backups on device: ${backups.length}`}
-        </Text>
-
-        {previewManifest !== null && (
-          <View testID="backup-preview-box" style={styles.reportBox}>
-            <Text style={[styles.detail, { textAlign: align }]}>
-              {`Kind=${previewManifest.databaseKind} | Schema=v${previewManifest.schemaVersion} | Rows=${previewManifest.rowCount}`}
-            </Text>
-          </View>
-        )}
-
-        <View style={styles.actionRow}>
-          <View testID="backup-refresh-btn" style={styles.half}>
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy}
-              onPress={() => void handleInspectLatest()}
-              style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
-            >
-              <Text style={styles.secondaryBtnText}>
-                {locale === 'ar' ? 'معاينة أحدث نسخة' : 'Preview Latest'}
-              </Text>
-            </Pressable>
-          </View>
-          <View testID="backup-restore-btn" style={styles.half}>
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy}
-              onPress={() => void handleRestoreLatest()}
-              style={[styles.button, busy && styles.buttonDisabled]}
-            >
-              <Text style={styles.buttonText}>
-                {locale === 'ar' ? 'استعادة ذرّية' : 'Atomic Restore'}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-
-        {restoreStatus !== null && (
-          <View
-            testID={restoreStatus.ok ? 'backup-restore-status-ok' : 'backup-restore-status-failed'}
-            style={[styles.reportBox, !restoreStatus.ok && styles.errorBox]}
-          >
-            <Text style={[styles.detail, { textAlign: align }]}>{restoreStatus.text}</Text>
-          </View>
-        )}
-      </View>
-
-      {/* 3. CSV/JSON Export (F22) & App Lock PIN (S01) */}
-      <View style={styles.card}>
-        <Text style={[styles.heading, { textAlign: align }]}>
-          {locale === 'ar' ? 'التصدير وقفل التطبيق (PIN)' : 'Export & App Lock (PIN)'}
-        </Text>
-        <View testID="export-run-btn">
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy}
-            onPress={() => void handleExport()}
-            style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
-          >
-            <Text style={styles.secondaryBtnText}>
-              {locale === 'ar' ? 'تصدير CSV و JSON' : 'Export CSV & JSON'}
-            </Text>
-          </Pressable>
-        </View>
-        {exportStatus !== null && (
-          <Text testID="export-status-ok" style={[styles.detail, { textAlign: align }]}>
-            {exportStatus}
-          </Text>
-        )}
-
-        <Text style={[styles.label, { textAlign: align }]}>
-          {locale === 'ar'
-            ? 'قفل التطبيق يحمي الهاتف المفتوح فقط (تشفير القاعدة مستقل عبر SQLCipher).'
-            : 'App Lock protects an unlocked phone only (DB encryption is separate via SQLCipher).'}
-        </Text>
-        <Text testID="applock-status-badge" style={[styles.detail, { textAlign: align }]}>
-          {lockEnabled
-            ? locale === 'ar'
-              ? 'قفل PIN: مفعّل'
-              : 'PIN Lock: ENABLED'
-            : locale === 'ar'
-              ? 'قفل PIN: غير مفعّل'
-              : 'PIN Lock: DISABLED'}
-        </Text>
-        <TextInput
-          testID="applock-pin-input"
-          value={pinInput}
-          onChangeText={setPinInput}
-          keyboardType="number-pad"
-          secureTextEntry
-          placeholder={locale === 'ar' ? 'أدخل رمز PIN (4–12 رقمًا)' : 'Enter 4-12 digit PIN'}
-          style={[styles.input, { textAlign: align }]}
-        />
-        <View testID="applock-enable-btn">
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy}
-            onPress={() => void handleEnablePin()}
-            style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
-          >
-            <Text style={styles.secondaryBtnText}>
-              {locale === 'ar' ? 'حفظ رمز PIN' : 'Save PIN Lock'}
-            </Text>
-          </Pressable>
-        </View>
-      </View>
-    </ScrollView>
+    </ScreenShell>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: {
-    flex: 1,
-    backgroundColor: LIGHT_PALETTE.background,
-  },
-  container: {
-    padding: SPACING.md,
-    gap: SPACING.md,
-  },
   card: {
     backgroundColor: LIGHT_PALETTE.surface,
     borderRadius: RADIUS.lg,
@@ -532,41 +841,36 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     gap: SPACING.sm,
   },
-  title: {
-    fontSize: TYPOGRAPHY.titleSize,
-    fontWeight: '700',
-    color: LIGHT_PALETTE.textPrimary,
-  },
-  heading: {
-    fontSize: TYPOGRAPHY.headingSize,
-    fontWeight: '700',
-    color: LIGHT_PALETTE.textPrimary,
-  },
-  row: {
-    gap: SPACING.xs,
+  heading: { fontSize: TYPOGRAPHY.headingSize, fontWeight: '700', color: LIGHT_PALETTE.textPrimary },
+  kvRow: {
+    justifyContent: 'space-between',
+    alignItems: 'center',
     borderBottomWidth: 1,
     borderBottomColor: LIGHT_PALETTE.border,
     paddingBottom: SPACING.xs,
   },
-  label: {
-    fontSize: TYPOGRAPHY.captionSize,
-    color: LIGHT_PALETTE.textSecondary,
-  },
-  value: {
-    fontSize: TYPOGRAPHY.bodySize,
-    fontWeight: '600',
-    color: LIGHT_PALETTE.textPrimary,
-  },
-  input: {
-    minHeight: TOUCH_TARGET_MIN_DP,
+  diagBlock: { gap: SPACING.xs },
+  label: { fontSize: TYPOGRAPHY.captionSize, color: LIGHT_PALETTE.textSecondary },
+  value: { fontSize: TYPOGRAPHY.bodySize, fontWeight: '600', color: LIGHT_PALETTE.textPrimary },
+  toggleChip: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: RADIUS.sm,
     borderWidth: 1,
     borderColor: LIGHT_PALETTE.border,
-    borderRadius: RADIUS.md,
-    paddingHorizontal: SPACING.md,
     backgroundColor: LIGHT_PALETTE.background,
-    color: LIGHT_PALETTE.textPrimary,
-    fontSize: TYPOGRAPHY.bodySize,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
+  toggleChipActive: {
+    backgroundColor: LIGHT_PALETTE.financePrimary,
+    borderColor: LIGHT_PALETTE.financePrimary,
+  },
+  toggleChipText: { fontSize: TYPOGRAPHY.captionSize, fontWeight: '600', color: LIGHT_PALETTE.textPrimary },
+  toggleChipTextActive: { color: LIGHT_PALETTE.onAccent },
+  inlineLinkBtn: { paddingVertical: 2 },
+  inlineLinkText: { fontSize: TYPOGRAPHY.captionSize, fontWeight: '700', color: LIGHT_PALETTE.financePrimary },
+  hintWarning: { fontSize: TYPOGRAPHY.captionSize, color: LIGHT_PALETTE.warning },
   button: {
     minHeight: TOUCH_TARGET_MIN_DP,
     justifyContent: 'center',
@@ -585,60 +889,22 @@ const styles = StyleSheet.create({
     borderColor: LIGHT_PALETTE.border,
     paddingHorizontal: SPACING.md,
   },
-  secondaryBtnText: {
-    color: LIGHT_PALETTE.textPrimary,
-    fontSize: TYPOGRAPHY.captionSize,
-    fontWeight: '600',
-  },
-  buttonDisabled: {
-    opacity: 0.6,
-  },
-  buttonText: {
-    color: LIGHT_PALETTE.onAccent,
-    fontSize: TYPOGRAPHY.bodySize,
-    fontWeight: '600',
-  },
-  actionRow: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
-  },
-  half: {
-    flex: 1,
-  },
+  secondaryBtnText: { color: LIGHT_PALETTE.textPrimary, fontSize: TYPOGRAPHY.captionSize, fontWeight: '600' },
+  buttonDisabled: { opacity: 0.5 },
+  buttonText: { color: LIGHT_PALETTE.onAccent, fontSize: TYPOGRAPHY.bodySize, fontWeight: '600' },
+  actionRow: { gap: SPACING.sm },
+  half: { flex: 1 },
   reportBox: {
     gap: SPACING.xs,
     padding: SPACING.sm,
     borderRadius: RADIUS.md,
     backgroundColor: LIGHT_PALETTE.surfaceElevated,
   },
-  badge: {
-    paddingVertical: SPACING.xs,
-    paddingHorizontal: SPACING.sm,
-    borderRadius: RADIUS.sm,
-    alignSelf: 'flex-start',
-  },
-  badgePass: {
-    backgroundColor: LIGHT_PALETTE.positive,
-  },
-  badgeFail: {
-    backgroundColor: LIGHT_PALETTE.negative,
-  },
-  badgeText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: TYPOGRAPHY.captionSize,
-  },
-  detail: {
-    fontSize: TYPOGRAPHY.captionSize,
-    color: LIGHT_PALETTE.textPrimary,
-  },
-  errorBox: {
-    padding: SPACING.sm,
-    borderRadius: RADIUS.sm,
-    backgroundColor: '#FEE2E2',
-  },
-  errorText: {
-    color: LIGHT_PALETTE.negative,
-    fontSize: TYPOGRAPHY.captionSize,
-  },
+  badge: { paddingVertical: SPACING.xs, paddingHorizontal: SPACING.sm, borderRadius: RADIUS.sm, alignSelf: 'flex-start' },
+  badgePass: { backgroundColor: LIGHT_PALETTE.positive },
+  badgeFail: { backgroundColor: LIGHT_PALETTE.negative },
+  badgeText: { color: '#FFFFFF', fontWeight: '700', fontSize: TYPOGRAPHY.captionSize },
+  detail: { fontSize: TYPOGRAPHY.captionSize, color: LIGHT_PALETTE.textPrimary },
+  errorBox: { padding: SPACING.sm, borderRadius: RADIUS.sm, backgroundColor: '#FEE2E2' },
+  errorText: { color: LIGHT_PALETTE.negative, fontSize: TYPOGRAPHY.captionSize },
 });

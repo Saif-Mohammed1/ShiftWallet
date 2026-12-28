@@ -466,27 +466,23 @@ appId: com.shiftwallet.app
     id: tab-finance
 - tapOn:
     id: finance-section-ledger
-- scrollUntilVisible:
-    element:
-      id: finance-expense-amount-input
-    direction: DOWN
+- tapOn:
+    id: finance-add-txn-btn
+- extendedWaitUntil:
+    visible:
+      id: txn-amount-input
     timeout: 10000
 - tapOn:
-    id: finance-expense-amount-input
+    id: txn-amount-input
 - inputText: "500"
 - hideKeyboard
 - scrollUntilVisible:
     element:
-      id: finance-post-expense-btn
+      id: txn-save-btn
     direction: DOWN
     timeout: 10000
 - tapOn:
-    id: finance-post-expense-btn
-- scrollUntilVisible:
-    element:
-      id: finance-available-liquid
-    direction: UP
-    timeout: 10000
+    id: txn-save-btn
 - assertVisible: ".*54,500\\.00.*"
 
 # Atomic Restore integrated .swbak -> Wait for AppBootstrapProvider reload -> Cold restart -> Verify 55,000.00 & integrated DB survived!

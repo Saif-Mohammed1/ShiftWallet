@@ -1564,6 +1564,311 @@ export class LedgerService {
     return rows.map((r) => ({ id: r.id, nameEn: r.name_en, nameAr: r.name_ar }));
   }
 
+  /**
+   * Lists all active non-system user accounts with their exact ledger-derived native balances.
+   */
+  async listAccountsWithBalances(bookId: string): Promise<
+    readonly (AccountRecord & { readonly nativeBalanceMinor: MinorUnits })[]
+  > {
+    const active = await this.listActiveAccounts(bookId);
+    const out: (AccountRecord & { readonly nativeBalanceMinor: MinorUnits })[] = [];
+    for (const acc of active) {
+      const nativeBalanceMinor = await this.getAccountNativeBalanceMinor(bookId, acc.id);
+      out.push({ ...acc, nativeBalanceMinor });
+    }
+    return out;
+  }
+
+  /**
+   * Archives a category without deleting it so all historical transactions remain intact (F03 / T16).
+   */
+  async archiveCategory(bookId: string, categoryId: string): Promise<void> {
+    const existing = await this.driver.get<{ id: string; name_en: string }>(
+      'SELECT id, name_en FROM categories WHERE id = ? AND book_id = ?',
+      [categoryId, bookId],
+    );
+    if (!existing) {
+      throw new DomainError('CATEGORY_NOT_FOUND', `Category not found: ${categoryId}`);
+    }
+    const now = this.clock.nowIso();
+    await this.driver.transaction(async (tx) => {
+      await tx.run('UPDATE categories SET archived_at_utc = ? WHERE id = ? AND book_id = ?', [
+        now,
+        categoryId,
+        bookId,
+      ]);
+      await this.recordAudit(tx, bookId, 'category', categoryId, 'ARCHIVE', { nameEn: existing.name_en }, { archivedAtUtc: now });
+    });
+  }
+
+  /**
+   * Single-source-of-truth monthly/filtered Transaction Register (UX-12, U16, U17, U21).
+   *
+   * Returns strictly ONE row per financial transaction (never duplicating multi-posting rows),
+   * enriched with account(s), category + parent category, split flag, person, and tags.
+   */
+  async queryLedgerRegister(
+    bookId: string,
+    options?: {
+      readonly fromDate?: string;
+      readonly toDate?: string;
+      readonly accountId?: string;
+      readonly kind?: TransactionKind;
+      readonly categoryId?: string;
+      readonly tagId?: string;
+      readonly personId?: string;
+      readonly query?: string;
+      readonly includeReversed?: boolean;
+      readonly limit?: number;
+      readonly offset?: number;
+    },
+  ): Promise<{
+    readonly items: readonly {
+      readonly id: string;
+      readonly kind: TransactionKind;
+      readonly status: 'POSTED' | 'REVERSED' | 'VOIDED';
+      readonly source: TransactionSource;
+      readonly localDate: string;
+      readonly primaryCurrency: string;
+      readonly totalAmountMinor: MinorUnits;
+      readonly note: string | null;
+      readonly reversalOfId: string | null;
+      readonly refundOfId: string | null;
+      readonly accountId: string | null;
+      readonly accountNameEn: string | null;
+      readonly accountNameAr: string | null;
+      readonly destinationAccountId: string | null;
+      readonly destinationAccountNameEn: string | null;
+      readonly destinationAccountNameAr: string | null;
+      readonly categoryId: string | null;
+      readonly categoryNameEn: string | null;
+      readonly categoryNameAr: string | null;
+      readonly parentCategoryId: string | null;
+      readonly parentCategoryNameEn: string | null;
+      readonly parentCategoryNameAr: string | null;
+      readonly isSplit: boolean;
+      readonly personId: string | null;
+      readonly personName: string | null;
+      readonly tags: readonly { readonly id: string; readonly nameEn: string; readonly nameAr: string }[];
+    }[];
+    readonly totalCount: number;
+  }> {
+    const clauses: string[] = ['ft.book_id = ?'];
+    const params: (string | number)[] = [bookId];
+
+    if (!options?.includeReversed) {
+      clauses.push("ft.status = 'POSTED'");
+    }
+    if (options?.fromDate) {
+      clauses.push('ft.local_date >= ?');
+      params.push(options.fromDate);
+    }
+    if (options?.toDate) {
+      clauses.push('ft.local_date <= ?');
+      params.push(options.toDate);
+    }
+    if (options?.kind) {
+      clauses.push('ft.kind = ?');
+      params.push(options.kind);
+    }
+    if (options?.accountId) {
+      clauses.push(
+        `EXISTS (
+          SELECT 1 FROM journal_entries je
+          JOIN journal_postings jp ON jp.entry_id = je.id
+          WHERE je.transaction_id = ft.id AND jp.account_id = ?
+        )`,
+      );
+      params.push(options.accountId);
+    }
+    if (options?.categoryId) {
+      clauses.push(
+        `EXISTS (
+          SELECT 1 FROM journal_entries je
+          JOIN journal_postings jp ON jp.entry_id = je.id
+          WHERE je.transaction_id = ft.id
+            AND jp.category_id IN (SELECT id FROM categories WHERE id = ? OR parent_id = ?)
+        )`,
+      );
+      params.push(options.categoryId, options.categoryId);
+    }
+    if (options?.tagId) {
+      clauses.push(
+        `EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.transaction_id = ft.id AND tt.tag_id = ?)`,
+      );
+      params.push(options.tagId);
+    }
+    if (options?.personId) {
+      clauses.push(
+        `(ft.payee_id = ? OR EXISTS (
+          SELECT 1 FROM journal_entries je
+          JOIN journal_postings jp ON jp.entry_id = je.id
+          WHERE je.transaction_id = ft.id AND jp.person_id = ?
+        ))`,
+      );
+      params.push(options.personId, options.personId);
+    }
+
+    const cleanQuery = options?.query?.trim();
+    if (cleanQuery) {
+      const norm = normalizeSearchText(cleanQuery);
+      const rawLower = cleanQuery.toLowerCase();
+      const pattern = `%${norm}%`;
+      const rawPattern = `%${rawLower}%`;
+      const numericClean = cleanQuery.replace(/,/g, '');
+      const numericVal = /^\d+(\.\d{1,2})?$/.test(numericClean)
+        ? Math.round(Number.parseFloat(numericClean) * 100)
+        : null;
+
+      const qParts = [
+        `ft.normalized_note LIKE ?`,
+        `LOWER(COALESCE(ft.note, '')) LIKE ?`,
+        `EXISTS (
+          SELECT 1 FROM journal_entries je
+          JOIN journal_postings jp ON jp.entry_id = je.id
+          LEFT JOIN categories c ON c.id = jp.category_id
+          LEFT JOIN categories pc ON pc.id = c.parent_id
+          WHERE je.transaction_id = ft.id
+            AND (LOWER(COALESCE(c.name_en, '')) LIKE ? OR LOWER(COALESCE(c.name_ar, '')) LIKE ?
+                 OR LOWER(COALESCE(pc.name_en, '')) LIKE ? OR LOWER(COALESCE(pc.name_ar, '')) LIKE ?)
+        )`,
+        `EXISTS (
+          SELECT 1 FROM people p
+          WHERE p.id = ft.payee_id
+            AND (p.normalized_name LIKE ? OR LOWER(p.name) LIKE ?)
+        )`,
+      ];
+      params.push(pattern, rawPattern, rawPattern, rawPattern, rawPattern, rawPattern, pattern, rawPattern);
+      if (numericVal !== null) {
+        qParts.push('ft.total_amount_minor = ?');
+        params.push(numericVal);
+      }
+      clauses.push(`(${qParts.join(' OR ')})`);
+    }
+
+    const whereSql = clauses.join(' AND ');
+    const countRow = await this.driver.get<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM financial_transactions ft WHERE ${whereSql}`,
+      params,
+    );
+    const totalCount = countRow?.total ?? 0;
+
+    const limit = Math.max(1, Math.min(options?.limit ?? 200, 1000));
+    const offset = Math.max(0, options?.offset ?? 0);
+
+    const rows = await this.driver.all<{
+      id: string;
+      kind: TransactionKind;
+      status: 'POSTED' | 'REVERSED' | 'VOIDED';
+      source: TransactionSource;
+      local_date: string;
+      primary_currency: string;
+      total_amount_minor: number;
+      note: string | null;
+      reversal_of_id: string | null;
+      refund_of_id: string | null;
+      payee_id: string | null;
+      person_name: string | null;
+    }>(
+      `SELECT ft.id, ft.kind, ft.status, ft.source, ft.local_date, ft.primary_currency,
+              ft.total_amount_minor, ft.note, ft.reversal_of_id, ft.refund_of_id,
+              ft.payee_id, p.name AS person_name
+       FROM financial_transactions ft
+       LEFT JOIN people p ON p.id = ft.payee_id
+       WHERE ${whereSql}
+       ORDER BY ft.local_date DESC, ft.created_at_utc DESC, ft.id DESC
+       LIMIT ? OFFSET ?`,
+      [...params, limit, offset],
+    );
+
+    const items = [];
+    for (const r of rows) {
+      const postings = await this.driver.all<{
+        account_id: string;
+        account_name_en: string;
+        account_name_ar: string;
+        system_role: string | null;
+        native_amount_minor: number;
+        category_id: string | null;
+        cat_name_en: string | null;
+        cat_name_ar: string | null;
+        parent_cat_id: string | null;
+        parent_cat_en: string | null;
+        parent_cat_ar: string | null;
+      }>(
+        `SELECT jp.account_id, a.name_en AS account_name_en, a.name_ar AS account_name_ar,
+                a.system_role, jp.native_amount_minor, jp.category_id,
+                c.name_en AS cat_name_en, c.name_ar AS cat_name_ar,
+                pc.id AS parent_cat_id, pc.name_en AS parent_cat_en, pc.name_ar AS parent_cat_ar
+         FROM journal_entries je
+         JOIN journal_postings jp ON jp.entry_id = je.id
+         JOIN accounts a ON a.id = jp.account_id
+         LEFT JOIN categories c ON c.id = jp.category_id
+         LEFT JOIN categories pc ON pc.id = c.parent_id
+         WHERE je.transaction_id = ?
+         ORDER BY jp.ordinal ASC`,
+        [r.id],
+      );
+
+      const userPostings = postings.filter((p) => p.system_role === null);
+      const outflowAcct = userPostings.find((p) => p.native_amount_minor < 0) ?? userPostings[0] ?? null;
+      const inflowAcct = userPostings.find((p) => p.native_amount_minor > 0) ?? null;
+
+      let primaryAcct = outflowAcct;
+      let destAcct: typeof outflowAcct = null;
+      if (r.kind === 'TRANSFER') {
+        primaryAcct = outflowAcct;
+        destAcct = inflowAcct && inflowAcct.account_id !== outflowAcct?.account_id ? inflowAcct : null;
+      } else if (r.kind === 'INCOME' || r.kind === 'REFUND' || r.kind === 'OPENING' || r.kind === 'PAY_RECEIPT') {
+        primaryAcct = inflowAcct ?? outflowAcct;
+      }
+
+      const catPostings = postings.filter((p) => p.category_id !== null);
+      const distinctCatIds = new Set(catPostings.map((p) => p.category_id!));
+      const firstCat = catPostings[0] ?? null;
+
+      const tagRows = await this.driver.all<{ id: string; name_en: string; name_ar: string }>(
+        `SELECT t.id, t.name_en, t.name_ar
+         FROM transaction_tags tt
+         JOIN tags t ON t.id = tt.tag_id
+         WHERE tt.transaction_id = ?
+         ORDER BY t.name_en ASC`,
+        [r.id],
+      );
+
+      items.push({
+        id: r.id,
+        kind: r.kind,
+        status: r.status,
+        source: r.source,
+        localDate: r.local_date,
+        primaryCurrency: r.primary_currency,
+        totalAmountMinor: r.total_amount_minor,
+        note: r.note,
+        reversalOfId: r.reversal_of_id,
+        refundOfId: r.refund_of_id,
+        accountId: primaryAcct?.account_id ?? null,
+        accountNameEn: primaryAcct?.account_name_en ?? null,
+        accountNameAr: primaryAcct?.account_name_ar ?? null,
+        destinationAccountId: destAcct?.account_id ?? null,
+        destinationAccountNameEn: destAcct?.account_name_en ?? null,
+        destinationAccountNameAr: destAcct?.account_name_ar ?? null,
+        categoryId: firstCat?.category_id ?? null,
+        categoryNameEn: firstCat?.cat_name_en ?? null,
+        categoryNameAr: firstCat?.cat_name_ar ?? null,
+        parentCategoryId: firstCat?.parent_cat_id ?? null,
+        parentCategoryNameEn: firstCat?.parent_cat_en ?? null,
+        parentCategoryNameAr: firstCat?.parent_cat_ar ?? null,
+        isSplit: distinctCatIds.size > 1,
+        personId: r.payee_id,
+        personName: r.person_name,
+        tags: tagRows.map((t) => ({ id: t.id, nameEn: t.name_en, nameAr: t.name_ar })),
+      });
+    }
+
+    return { items, totalCount };
+  }
+
   private async getSystemAccountId(
     bookId: string,
     role: SystemAccountRole,

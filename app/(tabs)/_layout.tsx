@@ -1,17 +1,20 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
 
+import { useAppRuntime } from '../../src/features/shell/AppContext';
 import { ShiftWalletTabBar } from '../../src/features/shell/ShiftWalletTabBar';
 import { STRINGS } from '../../src/i18n/strings';
 import { LIGHT_PALETTE } from '../../src/ui/theme/tokens';
 
 export default function TabsLayout(): React.JSX.Element {
-  const labels = STRINGS.ar.tabs;
+  const { locale } = useAppRuntime();
+  const labels = STRINGS[locale].tabs;
   return (
     <Tabs
-      tabBar={(props) => <ShiftWalletTabBar {...props} />}
+      tabBar={(props) => <ShiftWalletTabBar {...props} locale={locale} />}
       screenOptions={{
         headerShown: true,
+        headerTitleAlign: locale === 'ar' ? 'center' : 'left',
         headerStyle: {
           backgroundColor: LIGHT_PALETTE.surface,
         },

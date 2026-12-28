@@ -175,6 +175,8 @@ describe('Phase 4 UI Routes: Unified Home, Live Reports, Obligations Tab & Test-
       createEncryptedBackup: async () => {
         throw new Error('unused');
       },
+      exportBackupToExternalDirectory: async () => null,
+      pickExternalBackupFile: async () => null,
       listBackups: () => [],
       inspectBackupFile: async () => {
         throw new Error('unused');

@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { parseMajorToMinor } from '../../domain/money/money';
-import { arabicAlign } from '../../i18n/direction';
+import { rowDirectionForLocale, textAlignForLocale } from '../../i18n/direction';
 import type { AppLocale } from '../../i18n/formatDate';
 import { formatMoneyDisplay } from '../../i18n/formatMoney';
 import type { AccountRecord } from '../../services/ledgerService';
@@ -19,6 +19,7 @@ import type {
 } from '../../services/phase4/scheduleService';
 import type { WorkExpenseService } from '../../services/phase4/workExpenseService';
 import type { WorkCoreService } from '../../services/work/workCoreService';
+import { LabeledField } from '../../ui/components/LabeledField';
 import { safeDiagnosticCode, toUserErrorSentence } from '../../ui/errors/errorSentence';
 import { useActionLock } from '../../ui/hooks/useActionLock';
 import { LIGHT_PALETTE, RADIUS, SPACING, TOUCH_TARGET_MIN_DP, TYPOGRAPHY } from '../../ui/theme/tokens';
@@ -62,7 +63,8 @@ export function ObligationsSection({
   onMutated,
   onFeedback,
 }: ObligationsSectionProps): React.JSX.Element {
-  const align = locale === 'ar' ? arabicAlign(true) : 'left';
+  const align = textAlignForLocale(locale);
+  const rowDir = rowDirectionForLocale(locale);
   const { busy, runExclusive } = useActionLock();
 
   // Schedules
@@ -475,22 +477,25 @@ export function ObligationsSection({
             ? `قوالب: ${scheduleList.length} | مجدول: ${plannedCount} | مرحّل: ${postedCount}`
             : `Schedules: ${scheduleList.length} | Planned: ${plannedCount} | Posted: ${postedCount}`}
         </Text>
-        <TextInput
-          testID="bill-name-input"
+        <LabeledField
+          label={locale === 'ar' ? 'اسم الفاتورة أو الاشتراك' : 'Bill or Subscription Name'}
           value={billName}
           onChangeText={setBillName}
-          placeholder={locale === 'ar' ? 'اسم الفاتورة (مثلاً: إيجار)' : 'Bill name (e.g. Rent)'}
-          style={[styles.input, { textAlign: align }]}
+          placeholder={locale === 'ar' ? 'مثلاً: إيجار أو إنترنت' : 'e.g. Rent or Internet'}
+          locale={locale}
+          testID="bill-name-input"
         />
-        <TextInput
-          testID="bill-amount-input"
+        <LabeledField
+          label={locale === 'ar' ? 'قيمة الفاتورة' : 'Bill Amount'}
+          unit={bookCurrency}
           value={billAmount}
           onChangeText={setBillAmount}
           keyboardType="decimal-pad"
-          placeholder={locale === 'ar' ? 'المبلغ (مثلاً: 1000)' : 'Amount (e.g. 1000)'}
-          style={[styles.input, { textAlign: align }]}
+          placeholder="1000"
+          locale={locale}
+          testID="bill-amount-input"
         />
-        <View style={styles.actionRow}>
+        <View style={[styles.actionRow, { flexDirection: rowDir }]}>
           <View testID="bill-create-btn" style={styles.half}>
             <Pressable
               accessibilityRole="button"
@@ -514,7 +519,7 @@ export function ObligationsSection({
             </Pressable>
           </View>
         </View>
-        <View style={styles.actionRow}>
+        <View style={[styles.actionRow, { flexDirection: rowDir }]}>
           <View testID="bill-post-btn" style={styles.half}>
             <Pressable
               accessibilityRole="button"
@@ -543,38 +548,47 @@ export function ObligationsSection({
         <Text style={[styles.heading, { textAlign: align }]}>
           {locale === 'ar' ? 'الجمعية المصرية (Gameya)' : 'Egyptian Gameya Circle'}
         </Text>
-        <TextInput
-          testID="gameya-name-input"
+        <LabeledField
+          label={locale === 'ar' ? 'اسم الجمعية' : 'Circle Name'}
           value={gameyaName}
           onChangeText={setGameyaName}
-          placeholder={locale === 'ar' ? 'اسم الجمعية' : 'Circle name'}
-          style={[styles.input, { textAlign: align }]}
+          placeholder={locale === 'ar' ? 'مثلاً: جمعية الزملاء' : 'e.g. Colleagues Circle'}
+          locale={locale}
+          testID="gameya-name-input"
         />
-        <TextInput
-          testID="gameya-installment-input"
+        <LabeledField
+          label={locale === 'ar' ? 'القسط الشهري' : 'Monthly Installment'}
+          unit={bookCurrency}
           value={gameyaInstallment}
           onChangeText={setGameyaInstallment}
           keyboardType="decimal-pad"
-          placeholder={locale === 'ar' ? 'القسط الشهري (مثلاً 5000)' : 'Installment (e.g. 5000)'}
-          style={[styles.input, { textAlign: align }]}
+          placeholder="5000"
+          locale={locale}
+          testID="gameya-installment-input"
         />
-        <View style={styles.actionRow}>
-          <TextInput
-            testID="gameya-turns-input"
-            value={gameyaTurns}
-            onChangeText={setGameyaTurns}
-            keyboardType="number-pad"
-            placeholder={locale === 'ar' ? 'الأدوار' : 'Turns'}
-            style={[styles.input, styles.half, { textAlign: align }]}
-          />
-          <TextInput
-            testID="gameya-myturn-input"
-            value={gameyaMyTurn}
-            onChangeText={setGameyaMyTurn}
-            keyboardType="number-pad"
-            placeholder={locale === 'ar' ? 'دوري' : 'My turn'}
-            style={[styles.input, styles.half, { textAlign: align }]}
-          />
+        <View style={[styles.actionRow, { flexDirection: rowDir }]}>
+          <View style={styles.half}>
+            <LabeledField
+              label={locale === 'ar' ? 'عدد الأدوار' : 'Total Turns'}
+              value={gameyaTurns}
+              onChangeText={setGameyaTurns}
+              keyboardType="number-pad"
+              placeholder="10"
+              locale={locale}
+              testID="gameya-turns-input"
+            />
+          </View>
+          <View style={styles.half}>
+            <LabeledField
+              label={locale === 'ar' ? 'رقم دوري' : 'My Turn #'}
+              value={gameyaMyTurn}
+              onChangeText={setGameyaMyTurn}
+              keyboardType="number-pad"
+              placeholder="4"
+              locale={locale}
+              testID="gameya-myturn-input"
+            />
+          </View>
         </View>
         <View testID="gameya-create-btn">
           <Pressable
@@ -602,7 +616,7 @@ export function ObligationsSection({
                 ? `التزام الجمعية المتبقي: ${fmt(activeCircle.liabilityObligationMinor)}`
                 : `Remaining Liability: ${fmt(activeCircle.liabilityObligationMinor)}`}
             </Text>
-            <View style={styles.actionRow}>
+            <View style={[styles.actionRow, { flexDirection: rowDir }]}>
               <View testID="gameya-pay-turn-btn" style={styles.half}>
                 <Pressable
                   accessibilityRole="button"
@@ -640,20 +654,23 @@ export function ObligationsSection({
         <Text style={[styles.heading, { textAlign: align }]}>
           {locale === 'ar' ? 'أهداف الادخار والأقساط ومصاريف العمل' : 'Goals, Installments & Work Costs'}
         </Text>
-        <TextInput
-          testID="goal-name-input"
+        <LabeledField
+          label={locale === 'ar' ? 'اسم هدف الادخار' : 'Savings Goal Name'}
           value={goalName}
           onChangeText={setGoalName}
-          placeholder={locale === 'ar' ? 'اسم هدف الادخار' : 'Savings goal name'}
-          style={[styles.input, { textAlign: align }]}
+          placeholder={locale === 'ar' ? 'مثلاً: صندوق الطوارئ' : 'e.g. Emergency Fund'}
+          locale={locale}
+          testID="goal-name-input"
         />
-        <TextInput
-          testID="goal-target-input"
+        <LabeledField
+          label={locale === 'ar' ? 'المبلغ المستهدف' : 'Target Amount'}
+          unit={bookCurrency}
           value={goalTarget}
           onChangeText={setGoalTarget}
           keyboardType="decimal-pad"
-          placeholder={locale === 'ar' ? 'الهدف (مثلاً 10000)' : 'Target amount'}
-          style={[styles.input, { textAlign: align }]}
+          placeholder="10000"
+          locale={locale}
+          testID="goal-target-input"
         />
         <View testID="goal-create-btn">
           <Pressable
@@ -673,13 +690,15 @@ export function ObligationsSection({
             <Text testID="goal-status-text" style={[styles.caption, { textAlign: align }]}>
               {`${activeGoal.nameAr}: ${fmt(activeGoal.savedMinor)} / ${fmt(activeGoal.targetMinor)} (${activeGoal.percentComplete}%)`}
             </Text>
-            <TextInput
-              testID="goal-contrib-input"
+            <LabeledField
+              label={locale === 'ar' ? 'مبلغ الإيداع للهدف' : 'Contribution Amount'}
+              unit={bookCurrency}
               value={goalContrib}
               onChangeText={setGoalContrib}
               keyboardType="decimal-pad"
-              placeholder={locale === 'ar' ? 'مبلغ الإيداع للهدف' : 'Contribution amount'}
-              style={[styles.input, { textAlign: align }]}
+              placeholder="0"
+              locale={locale}
+              testID="goal-contrib-input"
             />
             <View testID="goal-contrib-btn">
               <Pressable
@@ -696,22 +715,25 @@ export function ObligationsSection({
           </View>
         )}
 
-        <TextInput
-          testID="inst-name-input"
+        <LabeledField
+          label={locale === 'ar' ? 'اسم التزام الأقساط' : 'Installment Plan Name'}
           value={instName}
           onChangeText={setInstName}
-          placeholder={locale === 'ar' ? 'اسم التزام الأقساط' : 'Installment plan name'}
-          style={[styles.input, { textAlign: align }]}
+          placeholder={locale === 'ar' ? 'مثلاً: قسط هاتف' : 'e.g. Phone Plan'}
+          locale={locale}
+          testID="inst-name-input"
         />
-        <TextInput
-          testID="inst-principal-input"
+        <LabeledField
+          label={locale === 'ar' ? 'أصل الالتزام' : 'Principal Amount'}
+          unit={bookCurrency}
           value={instPrincipal}
           onChangeText={setInstPrincipal}
           keyboardType="decimal-pad"
-          placeholder={locale === 'ar' ? 'أصل القسط (مثلاً 4000)' : 'Principal amount'}
-          style={[styles.input, { textAlign: align }]}
+          placeholder="4000"
+          locale={locale}
+          testID="inst-principal-input"
         />
-        <View style={styles.actionRow}>
+        <View style={[styles.actionRow, { flexDirection: rowDir }]}>
           <View testID="inst-create-btn" style={styles.half}>
             <Pressable
               accessibilityRole="button"

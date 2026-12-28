@@ -255,4 +255,313 @@ export class IntegratedReportsService {
       },
     };
   }
+
+  /**
+   * Monthly / Period Spending & Income Analytics derived STRICTLY from `journal_postings`
+   * (`EXPENSE_CONTROL` & `INCOME_CONTROL` — UX-14 / U19 / U21 / U22).
+   *
+   * Guarantees:
+   * - Opening balances, Transfers, Loans/Debt principals, Gameya principal, and Pending Holds
+   *   are NEVER counted as consumer income or expense.
+   * - Parent category totals sum direct + subcategory postings EXACTLY ONCE (no double counting
+   *   on splits, multi-tags, or parent/child rollups).
+   * - Refunds reduce their original category's net expense cleanly; negative net categories do
+   *   not break percentage bars or charts.
+   */
+  async getMonthlySpendingAnalytics(
+    bookId: string,
+    startDate: string,
+    endDate: string,
+    options?: { readonly accountId?: string | null; readonly tagId?: string | null },
+  ): Promise<MonthlySpendingAnalytics> {
+    parseLocalDate(startDate);
+    parseLocalDate(endDate);
+
+    const book = await this.driver.get<{ reporting_currency: string }>(
+      'SELECT reporting_currency FROM books WHERE id = ?',
+      [bookId],
+    );
+    const bookCurrency = book?.reporting_currency ?? 'EGP';
+
+    const extraFilters: string[] = [];
+    const extraParams: string[] = [];
+    if (options?.accountId) {
+      extraFilters.push(
+        `EXISTS (SELECT 1 FROM journal_postings jp_acc WHERE jp_acc.entry_id = je.id AND jp_acc.account_id = ?)`,
+      );
+      extraParams.push(options.accountId);
+    }
+    if (options?.tagId) {
+      extraFilters.push(
+        `EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.transaction_id = je.transaction_id AND tt.tag_id = ?)`,
+      );
+      extraParams.push(options.tagId);
+    }
+    const extraSql = extraFilters.length > 0 ? ` AND ${extraFilters.join(' AND ')}` : '';
+
+    // 1. Period Expense & Income postings grouped by category (single source of truth!)
+    const catRows = await this.driver.all<{
+      system_role: 'EXPENSE_CONTROL' | 'INCOME_CONTROL';
+      category_id: string | null;
+      cat_name_en: string | null;
+      cat_name_ar: string | null;
+      parent_id: string | null;
+      parent_name_en: string | null;
+      parent_name_ar: string | null;
+      book_sum: number;
+      txn_count: number;
+    }>(
+      `SELECT a.system_role,
+              jp.category_id,
+              c.name_en AS cat_name_en,
+              c.name_ar AS cat_name_ar,
+              pc.id AS parent_id,
+              pc.name_en AS parent_name_en,
+              pc.name_ar AS parent_name_ar,
+              COALESCE(SUM(jp.book_amount_minor), 0) AS book_sum,
+              COUNT(DISTINCT je.transaction_id) AS txn_count
+       FROM journal_postings jp
+       INNER JOIN journal_entries je ON je.id = jp.entry_id
+       INNER JOIN accounts a ON a.id = jp.account_id
+       LEFT JOIN categories c ON c.id = jp.category_id
+       LEFT JOIN categories pc ON pc.id = c.parent_id
+       WHERE je.book_id = ?
+         AND a.system_role IN ('EXPENSE_CONTROL', 'INCOME_CONTROL')
+         AND je.entry_date >= ? AND je.entry_date <= ?${extraSql}
+       GROUP BY a.system_role, jp.category_id`,
+      [bookId, startDate, endDate, ...extraParams],
+    );
+
+    let grossExpenseMinor = 0;
+    let grossIncomeMinor = 0;
+
+    type MutableParent = {
+      categoryId: string | null;
+      nameEn: string;
+      nameAr: string;
+      amountMinor: number;
+      txnCount: number;
+      children: {
+        readonly categoryId: string | null;
+        readonly nameEn: string;
+        readonly nameAr: string;
+        readonly amountMinor: number;
+        readonly txnCount: number;
+      }[];
+    };
+
+    const expParentMap = new Map<string, MutableParent>();
+    const incParentMap = new Map<string, MutableParent>();
+
+    for (const r of catRows) {
+      const isExpense = r.system_role === 'EXPENSE_CONTROL';
+      const signedAmount = isExpense ? r.book_sum : -r.book_sum;
+      if (isExpense) {
+        grossExpenseMinor += signedAmount;
+      } else {
+        grossIncomeMinor += signedAmount;
+      }
+
+      const targetMap = isExpense ? expParentMap : incParentMap;
+      const topId = r.parent_id ?? r.category_id;
+      const key = topId ?? '__uncategorized__';
+      const topNameEn = r.parent_id
+        ? (r.parent_name_en ?? 'Uncategorized')
+        : (r.cat_name_en ?? 'Uncategorized');
+      const topNameAr = r.parent_id
+        ? (r.parent_name_ar ?? 'غير مصنّف')
+        : (r.cat_name_ar ?? 'غير مصنّف');
+
+      let group = targetMap.get(key);
+      if (!group) {
+        group = {
+          categoryId: topId,
+          nameEn: topNameEn,
+          nameAr: topNameAr,
+          amountMinor: 0,
+          txnCount: 0,
+          children: [],
+        };
+        targetMap.set(key, group);
+      }
+      group.amountMinor += signedAmount;
+      group.txnCount += r.txn_count;
+
+      if (r.parent_id && r.category_id) {
+        group.children.push({
+          categoryId: r.category_id,
+          nameEn: r.cat_name_en ?? 'Other',
+          nameAr: r.cat_name_ar ?? 'أخرى',
+          amountMinor: signedAmount,
+          txnCount: r.txn_count,
+        });
+      }
+    }
+
+    const toBreakdown = (
+      map: Map<string, MutableParent>,
+      totalMinor: number,
+    ): readonly CategoryBreakdownRow[] => {
+      const positiveSum = [...map.values()].reduce(
+        (s, g) => s + (g.amountMinor > 0 ? g.amountMinor : 0),
+        0,
+      );
+      const denom = totalMinor > 0 ? totalMinor : positiveSum;
+      return [...map.values()]
+        .filter((g) => g.amountMinor !== 0)
+        .sort((a, b) => b.amountMinor - a.amountMinor)
+        .map((g) => ({
+          categoryId: g.categoryId,
+          nameEn: g.nameEn,
+          nameAr: g.nameAr,
+          amountMinor: g.amountMinor,
+          sharePercent:
+            denom > 0 && g.amountMinor > 0
+              ? Math.round((g.amountMinor / denom) * 1000) / 10
+              : null,
+          txnCount: g.txnCount,
+          children: g.children
+            .filter((ch) => ch.amountMinor !== 0)
+            .sort((a, b) => b.amountMinor - a.amountMinor),
+        }));
+    };
+
+    const expenseByParentCategory = toBreakdown(expParentMap, grossExpenseMinor);
+    const incomeByCategory = toBreakdown(incParentMap, grossIncomeMinor);
+
+    // 2. Daily income vs expense series for real bar chart
+    const dailyRows = await this.driver.all<{
+      entry_date: string;
+      exp_sum: number;
+      inc_sum: number;
+    }>(
+      `SELECT je.entry_date,
+              COALESCE(SUM(CASE WHEN a.system_role = 'EXPENSE_CONTROL' THEN jp.book_amount_minor ELSE 0 END), 0) AS exp_sum,
+              COALESCE(SUM(CASE WHEN a.system_role = 'INCOME_CONTROL' THEN -jp.book_amount_minor ELSE 0 END), 0) AS inc_sum
+       FROM journal_postings jp
+       INNER JOIN journal_entries je ON je.id = jp.entry_id
+       INNER JOIN accounts a ON a.id = jp.account_id
+       WHERE je.book_id = ?
+         AND a.system_role IN ('EXPENSE_CONTROL', 'INCOME_CONTROL')
+         AND je.entry_date >= ? AND je.entry_date <= ?${extraSql}
+       GROUP BY je.entry_date
+       ORDER BY je.entry_date ASC`,
+      [bookId, startDate, endDate, ...extraParams],
+    );
+
+    // 3. Top 5 posted expenses in period
+    const topRows = await this.driver.all<{
+      id: string;
+      local_date: string;
+      note: string | null;
+      total_amount_minor: number;
+      cat_name_en: string | null;
+      cat_name_ar: string | null;
+    }>(
+      `SELECT ft.id, ft.local_date, ft.note, ft.total_amount_minor,
+              (SELECT c.name_en FROM journal_entries je2
+               JOIN journal_postings jp2 ON jp2.entry_id = je2.id
+               JOIN categories c ON c.id = jp2.category_id
+               WHERE je2.transaction_id = ft.id LIMIT 1) AS cat_name_en,
+              (SELECT c.name_ar FROM journal_entries je2
+               JOIN journal_postings jp2 ON jp2.entry_id = je2.id
+               JOIN categories c ON c.id = jp2.category_id
+               WHERE je2.transaction_id = ft.id LIMIT 1) AS cat_name_ar
+       FROM financial_transactions ft
+       WHERE ft.book_id = ? AND ft.kind = 'EXPENSE' AND ft.status = 'POSTED'
+         AND ft.local_date >= ? AND ft.local_date <= ?
+       ORDER BY ft.total_amount_minor DESC, ft.local_date DESC
+       LIMIT 5`,
+      [bookId, startDate, endDate],
+    );
+
+    // 4. Previous period comparison (same day span immediately preceding startDate)
+    const startMs = Date.parse(`${startDate}T00:00:00Z`);
+    const endMs = Date.parse(`${endDate}T00:00:00Z`);
+    const daysDenominator = Math.max(1, Math.round((endMs - startMs) / 86_400_000) + 1);
+    const prevEnd = new Date(startMs - 86_400_000).toISOString().slice(0, 10);
+    const prevStart = new Date(startMs - daysDenominator * 86_400_000).toISOString().slice(0, 10);
+    const prevFlow = await this.ledger.getPeriodIncomeExpenseSummary(bookId, prevStart, prevEnd);
+
+    const netFlowMinor = grossIncomeMinor - grossExpenseMinor;
+    const savingsRatePercent =
+      grossIncomeMinor > 0
+        ? Math.round(((grossIncomeMinor - grossExpenseMinor) / grossIncomeMinor) * 1000) / 10
+        : null;
+    const dailyAverageExpenseMinor = Math.round(grossExpenseMinor / daysDenominator);
+
+    return {
+      startDate,
+      endDate,
+      bookCurrency,
+      daysDenominator,
+      grossIncomeMinor,
+      grossExpenseMinor,
+      netFlowMinor,
+      savingsRatePercent,
+      dailyAverageExpenseMinor,
+      previousPeriodExpenseMinor: prevFlow.grossExpenseMinor,
+      previousPeriodIncomeMinor: prevFlow.grossIncomeMinor,
+      expenseByParentCategory,
+      incomeByCategory,
+      dailyFlow: dailyRows.map((d) => ({
+        localDate: d.entry_date,
+        incomeMinor: d.inc_sum,
+        expenseMinor: d.exp_sum,
+      })),
+      topExpenses: topRows.map((t) => ({
+        id: t.id,
+        localDate: t.local_date,
+        note: t.note,
+        amountMinor: t.total_amount_minor,
+        categoryNameEn: t.cat_name_en ?? 'Uncategorized',
+        categoryNameAr: t.cat_name_ar ?? 'غير مصنّف',
+      })),
+    };
+  }
+}
+
+export interface CategoryBreakdownRow {
+  readonly categoryId: string | null;
+  readonly nameEn: string;
+  readonly nameAr: string;
+  readonly amountMinor: number;
+  readonly sharePercent: number | null;
+  readonly txnCount: number;
+  readonly children: readonly {
+    readonly categoryId: string | null;
+    readonly nameEn: string;
+    readonly nameAr: string;
+    readonly amountMinor: number;
+    readonly txnCount: number;
+  }[];
+}
+
+export interface MonthlySpendingAnalytics {
+  readonly startDate: string;
+  readonly endDate: string;
+  readonly bookCurrency: string;
+  readonly daysDenominator: number;
+  readonly grossIncomeMinor: number;
+  readonly grossExpenseMinor: number;
+  readonly netFlowMinor: number;
+  readonly savingsRatePercent: number | null;
+  readonly dailyAverageExpenseMinor: number;
+  readonly previousPeriodExpenseMinor: number;
+  readonly previousPeriodIncomeMinor: number;
+  readonly expenseByParentCategory: readonly CategoryBreakdownRow[];
+  readonly incomeByCategory: readonly CategoryBreakdownRow[];
+  readonly dailyFlow: readonly {
+    readonly localDate: string;
+    readonly incomeMinor: number;
+    readonly expenseMinor: number;
+  }[];
+  readonly topExpenses: readonly {
+    readonly id: string;
+    readonly localDate: string;
+    readonly note: string | null;
+    readonly amountMinor: number;
+    readonly categoryNameEn: string;
+    readonly categoryNameAr: string;
+  }[];
 }

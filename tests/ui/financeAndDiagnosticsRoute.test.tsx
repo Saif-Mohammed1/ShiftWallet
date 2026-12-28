@@ -115,6 +115,8 @@ describe('Real-SQLite Screen Route tests (Lessons 17, 24, 41 & Mandates #2, #4, 
         writeFileSync(backupFile, sealed.bytes);
         return { uri: backupFile, manifest: sealed.manifest, bytesLength: sealed.bytes.byteLength };
       },
+      exportBackupToExternalDirectory: async () => null,
+      pickExternalBackupFile: async () => null,
       listBackups: () =>
         existsSync(backupFile)
           ? [{ uri: backupFile, fileName: 'latest.swbak', size: readFileSync(backupFile).byteLength }]
@@ -215,16 +217,11 @@ describe('Real-SQLite Screen Route tests (Lessons 17, 24, 41 & Mandates #2, #4, 
         );
       });
 
-      // Before any account exists, expense button MUST be disabled (Lesson 41 guard)
-      let disabledErr: unknown;
-      try {
-        await pressControl(tree.root, 'finance-post-expense-btn');
-      } catch (err) {
-        disabledErr = err;
-      }
-      expect((disabledErr as Error).message).toContain('Refused to press disabled control');
+      // Before any account exists, onboarding empty state is shown (zero fake data)
+      expect(tree.root.findByProps({ testID: 'finance-empty-onboarding' })).toBeDefined();
 
-      // Type Cash + 1000 opening balance and press Save Account
+      // Open Add Account modal, type Cash + 1000 opening balance and press Save Account
+      await pressControl(tree.root, 'finance-add-account-btn');
       await act(async () => {
         tree.root.findByProps({ testID: 'finance-account-name-input' }).props.onChangeText('Cash');
         tree.root.findByProps({ testID: 'finance-opening-balance-input' }).props.onChangeText('1000');
@@ -233,20 +230,21 @@ describe('Real-SQLite Screen Route tests (Lessons 17, 24, 41 & Mandates #2, #4, 
 
       expect(tree.root.findByProps({ testID: 'finance-available-liquid' }).props.children).toBe('1,000.00 EGP');
 
-      // Type 120 expense and fire TWO simultaneous taps in the exact same tick (double-tap test!)
+      // Open Transaction modal, type 120 expense and fire TWO simultaneous taps in the exact same tick (double-tap test!)
+      await pressControl(tree.root, 'finance-add-txn-btn');
       await act(async () => {
-        tree.root.findByProps({ testID: 'finance-expense-amount-input' }).props.onChangeText('120');
+        tree.root.findByProps({ testID: 'txn-amount-input' }).props.onChangeText('120');
+        tree.root.findByProps({ testID: 'txn-note-input' }).props.onChangeText('Coffee');
       });
-      const expBtn = tree.root
-        .findByProps({ testID: 'finance-post-expense-btn' })
-        .find((n) => n.props.accessibilityRole === 'button');
+      const expBtn = tree.root.findByProps({ testID: 'txn-save-btn' });
       await act(async () => {
         await Promise.all([expBtn.props.onPress(), expBtn.props.onPress()]);
       });
 
-      // MUST subtract 120 ONCE (880.00), NEVER twice (760.00)!
+      // MUST subtract 120 ONCE (880.00), NEVER twice (760.00), AND render visibly in register!
       expect(tree.root.findByProps({ testID: 'finance-available-liquid' }).props.children).toBe('880.00 EGP');
       expect(tree.root.findByProps({ testID: 'finance-feedback-ok' })).toBeDefined();
+      expect(tree.root.findByProps({ testID: 'finance-txn-list' })).toBeDefined();
 
       // Close and reopen real SQLite file to verify persistence + balanced journal invariants
       await driver.close();
