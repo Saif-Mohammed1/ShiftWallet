@@ -1,0 +1,87 @@
+appId: com.shiftwallet.app
+---
+# Real In-Place Upgrade Verification (v0.4.0 -> v0.4.1 WITHOUT pm clear):
+# Proves ZERO data loss, identical SQLCipher Keystore decryption, exact 1,880.00 EGP balance,
+# idempotent official category auto-seeding (no fake accounts), preserved Work/Payroll & Monthly Register,
+# cold restart persistence, and balanced double-entry ledger on Android 36.
+
+- launchApp:
+    clearState: false
+    stopApp: true
+- tapOn:
+    text: "Close app"
+    optional: true
+
+# 1. Unified Home immediately shows preserved 1,880.00 EGP (zero crash, zero reset)
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 30000
+- assertVisible: ".*1,880\\.00 EGP.*"
+
+# 2. Finance Monthly Register shows preserved 1,880.00 EGP + official categories auto-seeded cleanly
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: finance-available-liquid
+    timeout: 15000
+- assertVisible: ".*1,880\\.00 EGP.*"
+- assertVisible: ".*الحسابات النشطة: 1.*"
+- tapOn:
+    id: finance-manage-categories-btn
+- extendedWaitUntil:
+    visible:
+      id: category-manager-modal
+    timeout: 10000
+- assertVisible: ".*طعام ومشروبات.*"
+- tapOn:
+    id: modal-close-btn
+
+# 3. Work Tab preserves Ops job, true 7-column calendar, 1,000.00 received & 5,000.00 outstanding
+- tapOn:
+    id: tab-work
+- extendedWaitUntil:
+    visible:
+      id: work-calendar-weekdays
+    timeout: 15000
+- assertVisible: ".*1,000\\.00 EGP.*"
+- assertVisible: ".*5,000\\.00 EGP.*"
+
+# 4. Settings SQLCipher security & balanced ledger check after upgrade
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: diag-run-security-check
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: diag-run-security-check
+- extendedWaitUntil:
+    visible:
+      id: diag-verdict-pass
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: diag-ledger-balanced-pass
+    direction: DOWN
+    timeout: 10000
+- assertVisible:
+    id: diag-header-encrypted
+- assertVisible:
+    id: diag-wrong-key-pass
+- assertVisible:
+    id: diag-isolation-pass
+- assertVisible:
+    id: diag-ledger-balanced-pass
+
+# 5. Cold restart after upgrade -> 1,880.00 EGP persists cleanly
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 30000
+- assertVisible: ".*1,880\\.00 EGP.*"

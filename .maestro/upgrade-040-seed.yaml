@@ -1,0 +1,244 @@
+appId: com.shiftwallet.app
+---
+# Real Upgrade Baseline (v0.4.0 / phase-4-verified):
+# Seeds synthetic Finance + Recurring Bill + Work Job + Overnight Shift + Finalized Payroll + Advance
+# Resulting Available Liquid = 1,880.00 EGP (1,000 Cash - 120 Rent + 1,000 Payroll Advance)
+# before in-place `adb install -r` upgrade to v0.4.1 (WITHOUT pm clear).
+
+- launchApp:
+    clearState: true
+    stopApp: true
+- tapOn:
+    text: "Close app"
+    optional: true
+
+# 1. Finance: Create Cash with 1,000 opening balance (inline form in v0.4.0)
+- extendedWaitUntil:
+    visible:
+      id: tab-finance
+    timeout: 30000
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: screen-finance
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: finance-account-name-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-account-name-input
+- inputText: "Cash"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-opening-balance-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-opening-balance-input
+- inputText: "1000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-create-account-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-create-account-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*1,000\\.00.*"
+
+# 2. Obligations: Create & pay recurring bill Rent 120 -> 880.00
+- tapOn:
+    id: finance-section-obligations
+- scrollUntilVisible:
+    element:
+      id: bill-name-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: bill-name-input
+- inputText: "Rent"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: bill-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: bill-amount-input
+- inputText: "120"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: bill-create-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: bill-create-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: bill-generate-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: bill-generate-btn
+- scrollUntilVisible:
+    element:
+      id: bill-post-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: bill-post-btn
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*880\\.00.*"
+
+# 3. Work: Create Monthly 6,000 job, complete overnight shift, finalize & receive 1,000 advance -> 1,880.00
+- tapOn:
+    id: tab-work
+- extendedWaitUntil:
+    visible:
+      id: screen-work
+    timeout: 15000
+- tapOn:
+    id: work-section-jobs
+- scrollUntilVisible:
+    element:
+      id: work-job-title-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-job-title-input
+- inputText: "Ops"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-wage-monthly
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-wage-monthly
+- scrollUntilVisible:
+    element:
+      id: work-job-rate-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-job-rate-input
+- inputText: "6000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-create-job-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-create-job-btn
+- scrollUntilVisible:
+    element:
+      id: work-section-calendar
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: work-section-calendar
+- scrollUntilVisible:
+    element:
+      id: work-add-shift-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-add-shift-btn
+- scrollUntilVisible:
+    element:
+      id: work-complete-shift-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: work-complete-shift-btn
+- extendedWaitUntil:
+    visible: ".*COMPLETED.*900m.*"
+    timeout: 15000
+
+- scrollUntilVisible:
+    element:
+      id: work-section-payroll
+    direction: UP
+    timeout: 15000
+- tapOn:
+    id: work-section-payroll
+- scrollUntilVisible:
+    element:
+      id: work-create-period-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-create-period-btn
+- scrollUntilVisible:
+    element:
+      id: work-finalize-period-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: work-finalize-period-btn
+- scrollUntilVisible:
+    element:
+      id: work-receipt-advance
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-advance
+- scrollUntilVisible:
+    element:
+      id: work-receipt-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-amount-input
+- inputText: "1000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-receipt-key-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-key-input
+- inputText: "upg-adv-1"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-record-receipt-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-record-receipt-btn
+- scrollUntilVisible:
+    element:
+      id: work-kpi-received
+    direction: UP
+    timeout: 15000
+- assertVisible: ".*1,000\\.00.*"
+
+# Confirm pre-upgrade Home Liquid == 1,880.00
+- tapOn:
+    id: tab-home
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 15000
+- assertVisible: ".*1,880\\.00.*"

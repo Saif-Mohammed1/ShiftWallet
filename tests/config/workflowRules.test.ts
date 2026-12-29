@@ -117,6 +117,17 @@ describe('Android E2E workflow & harness safety guards (ported from Language Not
       // Never trigger on pull_request_target
       expect(content).not.toContain('pull_request_target');
     }
+
+    // Strict least-privilege: `build` and `emulator` jobs must be READ-ONLY (`contents: read`),
+    // while ONLY the isolated `publish` job holds `contents: write`.
+    const buildSection = WORKFLOW.slice(WORKFLOW.indexOf('  build:'), WORKFLOW.indexOf('  emulator:'));
+    const emulatorSection = WORKFLOW.slice(WORKFLOW.indexOf('  emulator:'), WORKFLOW.indexOf('  publish:'));
+    const publishSection = WORKFLOW.slice(WORKFLOW.indexOf('  publish:'));
+    expect(buildSection).toContain('contents: read');
+    expect(buildSection).not.toContain('contents: write');
+    expect(emulatorSection).toContain('contents: read');
+    expect(emulatorSection).not.toContain('contents: write');
+    expect(publishSection).toContain('contents: write');
   });
 
   it('prevents workflow script injection, curl-pipe-bash, URL-embedded tokens, and DB/backup uploads in CI artifacts', () => {
