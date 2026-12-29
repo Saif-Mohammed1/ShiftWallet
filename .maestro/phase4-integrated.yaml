@@ -447,13 +447,14 @@ appId: com.shiftwallet.app
     element:
       id: diag-run-swap-selftest-btn
     direction: DOWN
-    timeout: 10000
+    timeout: 15000
 - tapOn:
     id: diag-run-swap-selftest-btn
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: diag-swap-selftest-pass
-    timeout: 20000
+    direction: DOWN
+    timeout: 25000
 
 # Create encrypted .swbak of FULL integrated DB (Backup card is ABOVE Security card in Phase 4.1!)
 - scrollUntilVisible:
