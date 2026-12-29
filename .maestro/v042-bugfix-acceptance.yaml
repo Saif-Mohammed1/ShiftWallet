@@ -564,10 +564,10 @@ appId: com.shiftwallet.app
     visible: ".*7,000\\.00 EGP.*"
     timeout: 15000
 
-# Overnight Shift Template 15:00 -> 07:00 + 60m break = 15.0h paid (R05)
+# Overnight Shift Template 15:00 -> 07:00 + 60m break (Paid 16.0h vs Unpaid 15.0h) (R05 + v0.4.3)
 - swipe:
-    start: 50%, 22%
-    end: 50%, 85%
+    start: 4%, 22%
+    end: 4%, 85%
 - scrollUntilVisible:
     element:
       id: work-panel-templates-tab
@@ -584,30 +584,14 @@ appId: com.shiftwallet.app
     id: work-tpl-name-input
 - inputText: "Night16"
 - hideKeyboard
-- scrollUntilVisible:
-    element:
-      id: work-create-template-btn
-    direction: DOWN
-    timeout: 10000
-- assertVisible: ".*15\\.0.*"
-- tapOn:
-    id: work-create-template-btn
-- scrollUntilVisible:
-    element: ".*Night16.*"
-    direction: DOWN
-    timeout: 15000
-# v0.4.3: Verify Paid vs Unpaid break 4-metric preview (15:00->07:00 + 60m Paid = 16.0h paid, 15.0h work)
-- swipe:
-    start: 50%, 22%
-    end: 50%, 82%
+# v0.4.3: Verify Paid break 4-metric preview (15:00->07:00 + 60m Paid = 16.0h paid, 15.0h actual work)
 - scrollUntilVisible:
     element:
       id: work-tpl-break-paid-btn
-    direction: UP
-    timeout: 15000
+    direction: DOWN
+    timeout: 10000
 - tapOn:
     id: work-tpl-break-paid-btn
-- hideKeyboard
 - scrollUntilVisible:
     element:
       id: work-create-template-btn
@@ -615,15 +599,25 @@ appId: com.shiftwallet.app
     timeout: 10000
 - assertVisible: ".*16\\.0.*"
 - assertVisible: ".*15\\.0.*"
+# Switch back to Unpaid break (15.0h paid) and save Night16 template
+- tapOn:
+    id: work-tpl-break-unpaid-btn
+- assertVisible: ".*15\\.0.*"
+- tapOn:
+    id: work-create-template-btn
+- scrollUntilVisible:
+    element: ".*Night16.*"
+    direction: DOWN
+    timeout: 15000
 - takeScreenshot: v042-04-work-jobs-templates
 
 # v0.4.3: Verify Daytime 07:00->19:00 + 60m Paid break on Calendar (12.0h paid, 11.0h actual work) + Native TimePicker button
 - swipe:
-    start: 50%, 22%
-    end: 50%, 85%
+    start: 4%, 22%
+    end: 4%, 85%
 - swipe:
-    start: 50%, 22%
-    end: 50%, 85%
+    start: 4%, 22%
+    end: 4%, 85%
 - scrollUntilVisible:
     element:
       id: work-section-calendar
