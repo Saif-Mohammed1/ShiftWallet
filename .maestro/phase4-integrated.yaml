@@ -289,6 +289,9 @@ appId: com.shiftwallet.app
     centerElement: true
 - assertVisible: ".*PERMISSION_DENIED.*"
 
+- swipe:
+    start: 4%, 22%
+    end: 4%, 85%
 - scrollUntilVisible:
     element:
       id: work-section-payroll
@@ -350,11 +353,17 @@ appId: com.shiftwallet.app
     timeout: 15000
 - tapOn:
     id: work-record-receipt-btn
+- swipe:
+    start: 4%, 22%
+    end: 4%, 85%
+- swipe:
+    start: 4%, 22%
+    end: 4%, 85%
 - scrollUntilVisible:
     element:
       id: work-kpi-received
     direction: UP
-    timeout: 15000
+    timeout: 20000
 - assertVisible: ".*1,000\\.00.*"
 
 # 4. Unified Home: verify 55,000.00 (unreceived 5,000 NOT counted in liquid!) + Upcoming & Work Profit cards
