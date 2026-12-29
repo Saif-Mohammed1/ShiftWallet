@@ -372,7 +372,6 @@ appId: com.shiftwallet.app
 - extendedWaitUntil:
     visible: ".*SaraP2 \\(3\\).*"
     timeout: 10000
-- hideKeyboard
 # Swipe starting from lower area (82% -> 20%) so touch-down does not focus people-name-input at y=50%
 - swipe:
     start: 50%, 82%
@@ -584,8 +583,11 @@ appId: com.shiftwallet.app
     visible:
       id: home-available-liquid
     timeout: 30000
-# 1500 - 125 (V042Meal) - 200 (SaraP2 lend) = 1,175.00 EGP!
+# 1500 - 125 (V042Meal) - 200 (SaraP2 lend) = 1,175.00 EGP, and KWDVault stays separate as 10.500 KWD!
 - assertVisible: ".*1,175\\.00 EGP.*"
+- assertVisible:
+    id: home-foreign-balances
+- assertVisible: ".*10\\.500 KWD.*"
 
 - tapOn:
     id: tab-settings

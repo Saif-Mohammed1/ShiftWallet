@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { getDefaultCurrencyMinorUnit, parseMajorToMinor } from '../../domain/money/money';
 import type {
@@ -819,6 +819,7 @@ export function FinanceScreenRoute({
         try {
           const p = await peopleDebt.createPerson({ bookId, name: personNameInput });
           setPersonNameInput('');
+          Keyboard.dismiss();
           // Pin newly created person in ref BEFORE loadState() so selection NEVER snaps back to person #1!
           selectPersonStable(p.id);
           await loadState();
@@ -1102,11 +1103,12 @@ export function FinanceScreenRoute({
   );
 
   const bookCurrency = summary?.bookCurrency ?? 'EGP';
+  const bookMinorUnit = getDefaultCurrencyMinorUnit(bookCurrency);
   const liquidFormatted = summary
-    ? formatMoneyDisplay(summary.availableLiquidMinor, 2, bookCurrency, locale)
+    ? formatMoneyDisplay(summary.availableLiquidMinor, bookMinorUnit, bookCurrency, locale)
     : '—';
   const netWorthFormatted = summary
-    ? formatMoneyDisplay(summary.netWorthMinor, 2, bookCurrency, locale)
+    ? formatMoneyDisplay(summary.netWorthMinor, bookMinorUnit, bookCurrency, locale)
     : '—';
 
   const expenseCategories = useMemo(
@@ -1428,19 +1430,19 @@ export function FinanceScreenRoute({
                   <View style={styles.totalBox}>
                     <Text style={styles.totalLabel}>{locale === 'ar' ? 'الدخل' : 'Income'}</Text>
                     <Text testID="finance-period-income" style={[styles.totalVal, styles.positiveText]}>
-                      {formatMoneyDisplay(periodTotals.incomeMinor, 2, bookCurrency, locale)}
+                      {formatMoneyDisplay(periodTotals.incomeMinor, bookMinorUnit, bookCurrency, locale)}
                     </Text>
                   </View>
                   <View style={styles.totalBox}>
                     <Text style={styles.totalLabel}>{locale === 'ar' ? 'المصروف' : 'Expense'}</Text>
                     <Text testID="finance-period-expense" style={[styles.totalVal, styles.negativeText]}>
-                      {formatMoneyDisplay(periodTotals.expenseMinor, 2, bookCurrency, locale)}
+                      {formatMoneyDisplay(periodTotals.expenseMinor, bookMinorUnit, bookCurrency, locale)}
                     </Text>
                   </View>
                   <View style={styles.totalBox}>
                     <Text style={styles.totalLabel}>{locale === 'ar' ? 'الصافي' : 'Net'}</Text>
                     <Text testID="finance-period-net" style={styles.totalVal}>
-                      {formatMoneyDisplay(periodTotals.netMinor, 2, bookCurrency, locale)}
+                      {formatMoneyDisplay(periodTotals.netMinor, bookMinorUnit, bookCurrency, locale)}
                     </Text>
                   </View>
                 </View>
@@ -2282,8 +2284,19 @@ export function FinanceScreenRoute({
                       />
                     </View>
                     <Text style={[styles.caption, { textAlign: align }]}>
-                      {formatMoneyDisplay(b.spentMinor, 2, b.budget.currencyCode, locale)} /{' '}
-                      {formatMoneyDisplay(b.budget.limitMinor, 2, b.budget.currencyCode, locale)}
+                      {formatMoneyDisplay(
+                        b.spentMinor,
+                        getDefaultCurrencyMinorUnit(b.budget.currencyCode),
+                        b.budget.currencyCode,
+                        locale,
+                      )}{' '}
+                      /{' '}
+                      {formatMoneyDisplay(
+                        b.budget.limitMinor,
+                        getDefaultCurrencyMinorUnit(b.budget.currencyCode),
+                        b.budget.currencyCode,
+                        locale,
+                      )}
                     </Text>
                   </View>
                 );
@@ -2308,7 +2321,12 @@ export function FinanceScreenRoute({
                   <View key={h.id} testID={`hold-item-${h.id}`} style={styles.infoBox}>
                     <Text style={[styles.detail, { textAlign: align }]}>
                       {h.note ?? (locale === 'ar' ? 'حجز مؤقت' : 'Hold')} •{' '}
-                      {formatMoneyDisplay(h.amountMinor, 2, h.currencyCode, locale)}
+                      {formatMoneyDisplay(
+                        h.amountMinor,
+                        getDefaultCurrencyMinorUnit(h.currencyCode),
+                        h.currencyCode,
+                        locale,
+                      )}
                     </Text>
                     <View style={[styles.miniBtnRow, { flexDirection: rowDir }]}>
                       <Pressable

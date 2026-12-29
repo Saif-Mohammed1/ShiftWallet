@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { parseMajorToMinor } from '../../domain/money/money';
+import { getDefaultCurrencyMinorUnit, parseMajorToMinor } from '../../domain/money/money';
 import { rowDirectionForLocale, textAlignForLocale } from '../../i18n/direction';
 import type { AppLocale } from '../../i18n/formatDate';
 import { formatMoneyDisplay } from '../../i18n/formatMoney';
@@ -89,7 +89,8 @@ export function ObligationsSection({
   const [instName, setInstName] = useState('');
   const [instPrincipal, setInstPrincipal] = useState('');
 
-  const fmt = (minor: number) => formatMoneyDisplay(minor, 2, bookCurrency, locale);
+  const fmt = (minor: number) =>
+    formatMoneyDisplay(minor, getDefaultCurrencyMinorUnit(bookCurrency), bookCurrency, locale);
 
   const loadLocal = useCallback(async () => {
     if (schedules) {

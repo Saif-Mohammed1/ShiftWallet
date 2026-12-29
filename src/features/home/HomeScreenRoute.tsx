@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { getDefaultCurrencyMinorUnit } from '../../domain/money/money';
 import { rowDirectionForLocale, textAlignForLocale, writingDirectionForLocale } from '../../i18n/direction';
 import {
   formatMonthYearLabel,
@@ -105,9 +106,10 @@ export function HomeScreenRoute({
   }, [load, revision]);
 
   const currency = summary?.bookCurrency ?? 'EGP';
+  const currencyMinorUnit = getDefaultCurrencyMinorUnit(currency);
   const fmt = (minor: number | undefined | null) =>
     summary && minor !== undefined && minor !== null
-      ? formatMoneyDisplay(minor, 2, currency, locale)
+      ? formatMoneyDisplay(minor, currencyMinorUnit, currency, locale)
       : '—';
 
   const notAvailable = locale === 'ar' ? 'غير متاح' : 'N/A';
@@ -137,6 +139,17 @@ export function HomeScreenRoute({
             ? `صافي الثروة: ${fmt(summary?.netWorthMinor)}`
             : `Net Worth: ${fmt(summary?.netWorthMinor)}`}
         </Text>
+        {summary && summary.foreignBalances.length > 0 && (
+          <Text
+            testID="home-foreign-balances"
+            style={[styles.heroSub, { textAlign: align, writingDirection: writingDir }]}
+          >
+            {locale === 'ar' ? 'عملات أخرى (منفصلة): ' : 'Other Currencies (separate): '}
+            {summary.foreignBalances
+              .map((fb) => formatMoneyDisplay(fb.totalMinor, fb.minorUnit, fb.currencyCode, locale))
+              .join(' • ')}
+          </Text>
+        )}
       </View>
 
       {/* 4 Quick Action Buttons */}
@@ -383,7 +396,12 @@ export function HomeScreenRoute({
                         : styles.neutralText,
                   ]}
                 >
-                  {formatMoneyDisplay(signed, 2, item.primaryCurrency, locale)}
+                  {formatMoneyDisplay(
+                    signed,
+                    getDefaultCurrencyMinorUnit(item.primaryCurrency),
+                    item.primaryCurrency,
+                    locale,
+                  )}
                 </Text>
               </View>
             );

@@ -220,6 +220,20 @@ describe('v0.4.2 Consolidated Bugfix & UX Acceptance Suite (R02–R08, R12–R13
 
       // Snapshot accounting state BEFORE moving cashBank to gSavings
       const beforeSummary = await ledger.getBookBalancesSummary(bookId);
+      // KWD (3 decimals, 12.345 KWD) MUST NEVER raw-sum into EGP allocatedSavings or netWorth!
+      expect(beforeSummary.allocatedSavingsMinor).toBe(0);
+      expect(beforeSummary.availableLiquidMinor).toBe(285_000); // 1000 + 2000 - 150 = 2850.00 EGP
+      expect(beforeSummary.netWorthMinor).toBe(285_000);
+      expect(beforeSummary.foreignBalances).toEqual([
+        {
+          currencyCode: 'KWD',
+          minorUnit: 3,
+          availableLiquidMinor: 0,
+          allocatedSavingsMinor: 12_345,
+          liabilitiesMinor: 0,
+          totalMinor: 12_345,
+        },
+      ]);
       const beforeJournalCount = (await driver.get<{ c: number }>('SELECT COUNT(*) AS c FROM journal_entries'))!.c;
       const beforePostingCount = (await driver.get<{ c: number }>('SELECT COUNT(*) AS c FROM journal_postings'))!.c;
       const beforeBankBal = await ledger.getAccountNativeBalanceMinor(bookId, cashBank.id);

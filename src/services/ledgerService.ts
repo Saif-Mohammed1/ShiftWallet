@@ -29,6 +29,7 @@ import {
   assertNonNegativeMinor,
   assertPositiveMinor,
   DEFAULT_CURRENCIES,
+  getDefaultCurrencyMinorUnit,
   negateMinor,
   subtractMinor,
   type MinorUnits,
@@ -115,24 +116,35 @@ export interface PostedTransactionResult {
   readonly postingCount: number;
 }
 
+export interface ForeignCurrencyBalanceSummary {
+  readonly currencyCode: string;
+  readonly minorUnit: number;
+  readonly availableLiquidMinor: MinorUnits;
+  readonly allocatedSavingsMinor: MinorUnits;
+  readonly liabilitiesMinor: MinorUnits;
+  readonly totalMinor: MinorUnits;
+}
+
 export interface BookBalancesSummary {
   readonly bookCurrency: string;
-  /** Truly liquid cash/bank/card/e-wallet funds available for spending. */
+  /** Truly liquid cash/bank/card/e-wallet funds available for spending (book reporting currency only). */
   readonly availableLiquidMinor: MinorUnits;
-  /** Allocated savings (excluded from free liquidity, included in gross assets/net worth). */
+  /** Allocated savings (excluded from free liquidity, included in gross assets/net worth; book currency only). */
   readonly allocatedSavingsMinor: MinorUnits;
-  /** Receivables owed to owner (excluded from free liquidity). */
+  /** Receivables owed to owner (excluded from free liquidity; book currency only). */
   readonly receivablesMinor: MinorUnits;
-  /** Custody / trust funds (excluded from free liquidity and net worth). */
+  /** Custody / trust funds (excluded from free liquidity and net worth; book currency only). */
   readonly custodyMinor: MinorUnits;
-  /** Restricted rewards/vouchers (shown separately, excluded from default net worth). */
+  /** Restricted rewards/vouchers (shown separately, excluded from default net worth; book currency only). */
   readonly restrictedRewardsMinor: MinorUnits;
-  /** Positive magnitude of total liabilities owed by owner. */
+  /** Positive magnitude of total liabilities owed by owner (book currency only). */
   readonly liabilitiesMinor: MinorUnits;
-  /** Assets included in net worth (liquid + allocated savings + receivables + other included assets). */
+  /** Assets included in net worth (liquid + allocated savings + receivables + other included assets; book currency only). */
   readonly grossNetWorthAssetsMinor: MinorUnits;
-  /** Gross included assets minus liabilities. */
+  /** Gross included assets minus liabilities (book currency only). */
   readonly netWorthMinor: MinorUnits;
+  /** Non-book-currency balances grouped strictly by currency code (NEVER raw-summed into bookCurrency). */
+  readonly foreignBalances: readonly ForeignCurrencyBalanceSummary[];
 }
 
 export interface PeriodIncomeExpenseSummary {
@@ -1702,13 +1714,16 @@ export class LedgerService {
     if (!book) throw new DomainError('BOOK_NOT_FOUND', `Book not found: ${bookId}`);
 
     const rows = await this.driver.all<{
+      currency_code: string;
       account_class: AccountClass;
       liquidity_class: LiquidityClass;
       include_in_net_worth: number;
       book_sum: number;
+      native_sum: number;
     }>(
-      `SELECT a.account_class, a.liquidity_class, a.include_in_net_worth,
-              COALESCE(SUM(jp.book_amount_minor), 0) AS book_sum
+      `SELECT a.currency_code, a.account_class, a.liquidity_class, a.include_in_net_worth,
+              COALESCE(SUM(jp.book_amount_minor), 0) AS book_sum,
+              COALESCE(SUM(jp.native_amount_minor), 0) AS native_sum
        FROM accounts a
        LEFT JOIN journal_postings jp ON jp.account_id = a.id
        WHERE a.book_id = ? AND a.system_role IS NULL
@@ -1724,7 +1739,44 @@ export class LedgerService {
     let liabilities = 0;
     let grossNetWorthAssets = 0;
 
+    const foreignMap = new Map<
+      string,
+      {
+        availableLiquidMinor: number;
+        allocatedSavingsMinor: number;
+        liabilitiesMinor: number;
+        totalMinor: number;
+      }
+    >();
+
     for (const r of rows) {
+      if (r.currency_code !== book.reporting_currency) {
+        // NEVER raw-sum foreign currency minor units (e.g. KWD 3-decimal fils) into book reporting currency!
+        if (r.native_sum === 0) continue;
+        const entry = foreignMap.get(r.currency_code) ?? {
+          availableLiquidMinor: 0,
+          allocatedSavingsMinor: 0,
+          liabilitiesMinor: 0,
+          totalMinor: 0,
+        };
+        if (r.account_class === 'LIABILITY') {
+          const mag = negateMinor(r.native_sum);
+          entry.liabilitiesMinor = addMinor(entry.liabilitiesMinor, mag);
+          entry.totalMinor = subtractMinor(entry.totalMinor, mag);
+        } else if (r.account_class === 'ASSET') {
+          if (r.liquidity_class === 'LIQUID') {
+            entry.availableLiquidMinor = addMinor(entry.availableLiquidMinor, r.native_sum);
+          } else if (r.liquidity_class === 'ALLOCATED_SAVINGS') {
+            entry.allocatedSavingsMinor = addMinor(entry.allocatedSavingsMinor, r.native_sum);
+          }
+          if (r.include_in_net_worth === 1 && r.liquidity_class !== 'CUSTODY') {
+            entry.totalMinor = addMinor(entry.totalMinor, r.native_sum);
+          }
+        }
+        foreignMap.set(r.currency_code, entry);
+        continue;
+      }
+
       if (r.account_class === 'LIABILITY') {
         const liabilityMag = negateMinor(r.book_sum);
         liabilities = addMinor(liabilities, liabilityMag);
@@ -1757,6 +1809,17 @@ export class LedgerService {
       }
     }
 
+    const foreignBalances: ForeignCurrencyBalanceSummary[] = Array.from(foreignMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([currencyCode, v]) => ({
+        currencyCode,
+        minorUnit: getDefaultCurrencyMinorUnit(currencyCode),
+        availableLiquidMinor: v.availableLiquidMinor,
+        allocatedSavingsMinor: v.allocatedSavingsMinor,
+        liabilitiesMinor: v.liabilitiesMinor,
+        totalMinor: v.totalMinor,
+      }));
+
     return {
       bookCurrency: book.reporting_currency,
       availableLiquidMinor: availableLiquid,
@@ -1767,6 +1830,7 @@ export class LedgerService {
       liabilitiesMinor: liabilities,
       grossNetWorthAssetsMinor: grossNetWorthAssets,
       netWorthMinor: subtractMinor(grossNetWorthAssets, liabilities),
+      foreignBalances,
     };
   }
 

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { parseMajorToMinor, subtractMinor } from '../../domain/money/money';
+import { getDefaultCurrencyMinorUnit, parseMajorToMinor, subtractMinor } from '../../domain/money/money';
 import { rowDirectionForLocale, textAlignForLocale, writingDirectionForLocale } from '../../i18n/direction';
 import {
   formatMonthYearLabel,
@@ -176,9 +176,10 @@ export function ReportsScreenRoute({
 
   const notAvailable = locale === 'ar' ? 'غير متاح' : 'N/A';
   const bookCurrency = analytics?.bookCurrency ?? report?.bookCurrency ?? 'EGP';
+  const bookMinorUnit = getDefaultCurrencyMinorUnit(bookCurrency);
   const fmt = (minor: number | undefined | null) =>
     minor !== undefined && minor !== null
-      ? formatMoneyDisplay(minor, 2, bookCurrency, locale)
+      ? formatMoneyDisplay(minor, bookMinorUnit, bookCurrency, locale)
       : notAvailable;
 
   const handleShiftPeriod = (delta: number) => {
