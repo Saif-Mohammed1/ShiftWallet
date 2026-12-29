@@ -665,16 +665,11 @@ appId: com.shiftwallet.app
     id: work-shift-break-paid-btn
 - scrollUntilVisible:
     element:
-      id: work-shift-preview
+      id: work-add-shift-btn
     direction: DOWN
     timeout: 10000
 - assertVisible: ".*12\\.0.*"
 - assertVisible: ".*11\\.0.*"
-- scrollUntilVisible:
-    element:
-      id: work-add-shift-btn
-    direction: DOWN
-    timeout: 10000
 - tapOn:
     id: work-add-shift-btn
 - scrollUntilVisible:
