@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import appConfig from '../../../app.json';
 import { rowDirectionForLocale, textAlignForLocale, writingDirectionForLocale } from '../../i18n/direction';
 import type { AppLocale, WeekStartDay } from '../../i18n/formatDate';
 import type { BackupFileInfo } from '../../platform/native/backupFiles';
@@ -706,7 +707,9 @@ export function DiagnosticsScreenRoute({
 
         <View testID="diag-status-ready" style={[styles.kvRow, { flexDirection: rowDir }]}>
           <Text style={styles.label}>{locale === 'ar' ? 'الإصدار' : 'Version'}</Text>
-          <Text style={styles.value}>0.4.2</Text>
+          <Text testID="diag-app-version" style={styles.value}>
+            {appConfig.expo.version}
+          </Text>
         </View>
 
         <View style={[styles.kvRow, { flexDirection: rowDir }]}>

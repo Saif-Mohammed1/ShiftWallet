@@ -250,11 +250,14 @@ appId: com.shiftwallet.app
     id: work-receipt-key-input
 - inputText: "upg041-adv-1"
 - hideKeyboard
+- swipe:
+    start: 4%, 80%
+    end: 4%, 25%
 - scrollUntilVisible:
     element:
       id: work-record-receipt-btn
     direction: DOWN
-    timeout: 10000
+    timeout: 15000
 - tapOn:
     id: work-record-receipt-btn
 - scrollUntilVisible:

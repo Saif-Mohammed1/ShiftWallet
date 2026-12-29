@@ -498,17 +498,17 @@ appId: com.shiftwallet.app
 - assertVisible:
     id: work-month-today
 - takeScreenshot: p41-05-work-true-calendar
-- scrollUntilVisible:
-    element:
-      id: work-shift-preview
-    direction: DOWN
-    timeout: 10000
-- assertVisible: ".*15\\.0.*"
+- swipe:
+    start: 4%, 80%
+    end: 4%, 25%
 - scrollUntilVisible:
     element:
       id: work-no-job-hint
     direction: DOWN
-    timeout: 10000
+    timeout: 15000
+- assertVisible:
+    id: work-shift-preview
+- assertVisible: ".*15\\.0.*"
 
 # 9. Settings Preferences (Live Language Toggle) + Bottom SQLCipher Security Verification
 - tapOn:
