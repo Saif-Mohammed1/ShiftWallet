@@ -21,7 +21,7 @@ describe('Android E2E workflow & harness safety guards (ported from Language Not
   });
 
   it('runs pointer git fetch inside an if-conditional so set -e never aborts on missing ref (Lesson 28)', () => {
-    expect(WORKFLOW).toContain('if git fetch --depth=1');
+    expect(WORKFLOW).toMatch(/if git[\s\S]{0,160}fetch --depth=1/);
   });
 
   it('requires actions: read and contents: write for cross-run APK reuse and ci-results publishing', () => {

@@ -177,8 +177,8 @@ jobs:
           remote="https://github.com/${GITHUB_REPOSITORY}.git"
           pointer_ref="refs/remotes/apk-pointer/tip"
 
-          if git fetch --depth=1 \
-            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+          if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+            fetch --depth=1 \
             "$remote" "+refs/heads/apk-pointer:${pointer_ref}" > artifacts/apk-pointer-fetch.log 2>&1; then
             echo "pointer_ref=present" | tee -a "$log"
           else
