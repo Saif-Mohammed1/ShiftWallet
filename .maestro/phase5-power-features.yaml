@@ -230,6 +230,9 @@ appId: com.shiftwallet.app
 - swipe:
     start: 4%, 82%
     end: 4%, 20%
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
 - scrollUntilVisible:
     element:
       id: work-day-note-input
