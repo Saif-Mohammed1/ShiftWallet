@@ -468,15 +468,14 @@ appId: com.shiftwallet.app
 - hideKeyboard
 - scrollUntilVisible:
     element:
-      id: backup-create-btn
+      id: backup-count-label
     direction: DOWN
     timeout: 10000
 - tapOn:
     id: backup-create-btn
-- scrollUntilVisible:
-    element:
+- extendedWaitUntil:
+    visible:
       id: backup-create-status-ok
-    direction: DOWN
     timeout: 25000
 
 # Mutate with decoy 500 expense in Finance -> Liquid drops to 54,500.00
