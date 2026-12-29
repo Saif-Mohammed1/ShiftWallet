@@ -273,7 +273,7 @@ appId: com.shiftwallet.app
 - assertNotVisible: ".*6,000.*"
 
 # =========================================================
-# 3. SETTINGS: Encrypted .swbak v2 Backup + Multi-Book Isolation + SQLCipher Check
+# 3. SETTINGS (strictly top-to-bottom): Multi-Book Isolation -> .swbak v2 Backup -> SQLCipher Check -> Home + Cold Restart
 # =========================================================
 - tapOn:
     id: tab-settings
@@ -282,7 +282,35 @@ appId: com.shiftwallet.app
       id: settings-books-toggle-btn
     timeout: 15000
 
-# Create .swbak v2 backup bundling the encrypted attachment
+# 3a. Multi-Book (right at top of Settings!): create isolated USD book & switch to it
+- tapOn:
+    id: settings-books-toggle-btn
+- scrollUntilVisible:
+    element:
+      id: settings-new-book-name-input
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: settings-new-book-name-input
+- inputText: "SideBookP5"
+- hideKeyboard
+- tapOn: "USD"
+- scrollUntilVisible:
+    element:
+      id: settings-create-book-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: settings-create-book-btn
+- extendedWaitUntil:
+    visible:
+      id: settings-book-feedback
+    timeout: 20000
+# Collapse books panel so Settings stays compact
+- tapOn:
+    id: settings-books-toggle-btn
+
+# 3b. Create .swbak v2 backup bundling BOTH books + the encrypted attachment
 - swipe:
     start: 4%, 82%
     end: 4%, 20%
@@ -307,59 +335,15 @@ appId: com.shiftwallet.app
       id: backup-create-status-ok
     timeout: 45000
 
-# Multi-Book: create an isolated USD book & switch to it
+# 3c. Run SQLCipher + Balanced Ledger security check on Settings (v0.5.0)
 - swipe:
-    start: 4%, 20%
-    end: 4%, 84%
-- swipe:
-    start: 4%, 20%
-    end: 4%, 84%
-- scrollUntilVisible:
-    element:
-      id: settings-books-toggle-btn
-    direction: UP
-    timeout: 20000
-- tapOn:
-    id: settings-books-toggle-btn
-- scrollUntilVisible:
-    element:
-      id: settings-new-book-name-input
-    direction: DOWN
-    timeout: 15000
-- tapOn:
-    id: settings-new-book-name-input
-- inputText: "SideBookP5"
-- hideKeyboard
-- tapOn: "USD"
-- scrollUntilVisible:
-    element:
-      id: settings-create-book-btn
-    direction: DOWN
-    timeout: 15000
-- tapOn:
-    id: settings-create-book-btn
-- extendedWaitUntil:
-    visible:
-      id: settings-book-feedback
-    timeout: 20000
-
-# Verify isolated new book starts at 0.00 USD on Home!
-- tapOn:
-    id: tab-home
-- extendedWaitUntil:
-    visible:
-      id: home-available-liquid
-    timeout: 15000
-- assertVisible: ".*0\\.00 USD.*"
-
-# Run SQLCipher + Balanced Ledger security check on Settings (v0.5.0)
-- tapOn:
-    id: tab-settings
+    start: 4%, 82%
+    end: 4%, 20%
 - scrollUntilVisible:
     element:
       id: diag-run-security-check
     direction: DOWN
-    timeout: 15000
+    timeout: 20000
 - assertVisible: ".*0\\.5\\.0.*"
 - tapOn:
     id: diag-run-security-check
@@ -382,7 +366,15 @@ appId: com.shiftwallet.app
 - assertVisible:
     id: diag-ledger-balanced-pass
 
-# Cold restart -> active isolated USD book persists!
+# 3d. Verify isolated new USD book on Home & cold restart persistence!
+- tapOn:
+    id: tab-home
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 15000
+- assertVisible: ".*0\\.00 USD.*"
+
 - stopApp
 - launchApp:
     clearState: false
