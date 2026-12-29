@@ -4,10 +4,10 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { getDefaultCurrencyMinorUnit, parseMajorToMinor, type MinorUnits } from '../../domain/money/money';
 import { rowDirectionForLocale, textAlignForLocale, writingDirectionForLocale } from '../../i18n/direction';
 import { getTodayLocalDate, type AppLocale, type WeekStartDay } from '../../i18n/formatDate';
-import { formatMoneyDisplay } from '../../i18n/formatMoney';
-import type { AccountRecord, LedgerService } from '../../services/ledgerService';
+import type { AccountGroupRecord, AccountRecord, LedgerService } from '../../services/ledgerService';
 import type { PeopleDebtService, PersonRecord } from '../../services/peopleDebtService';
 import type { RefundHoldService } from '../../services/refundHoldService';
+import { AccountPickerField } from '../../ui/components/AccountPickerField';
 import { ActionSheetModal } from '../../ui/components/ActionSheetModal';
 import { DatePickerField } from '../../ui/components/DatePickerField';
 import { LabeledField } from '../../ui/components/LabeledField';
@@ -34,6 +34,7 @@ export interface TransactionFormModalProps {
   readonly refundHold?: RefundHoldService;
   readonly bookId: string;
   readonly accounts: readonly AccountWithBalance[];
+  readonly accountGroups?: readonly AccountGroupRecord[];
   readonly categories: readonly CategoryItem[];
   readonly tags: readonly TagItem[];
   readonly people: readonly PersonRecord[];
@@ -59,7 +60,8 @@ function accountSubTypeShort(subType: string, locale: AppLocale): string {
 }
 
 /**
- * Compact, uncluttered Transaction Form Modal (Section 7 & 8 / R01 / R09):
+ * Compact, uncluttered Transaction Form Modal (Section 7 & 8 / R01 / R09 / v0.4.3):
+ * - Grouped, collapsible, searchable AccountPickerField (Account Group -> Account).
  * - Progressive 2-step Parent -> Subcategory picker with instant search (no 24-chip inline dump).
  * - Searchable multi-tag picker showing only selected tags inline with quick removal.
  * - Visual DatePickerField (no forced manual date typing, BiDi-safe ISO format).
@@ -77,6 +79,7 @@ export function TransactionFormModal({
   refundHold,
   bookId,
   accounts,
+  accountGroups = [],
   categories,
   tags,
   people,
@@ -612,79 +615,58 @@ export function TransactionFormModal({
         testID="txn-amount-input"
       />
 
-      {/* Account Selector (disambiguated with Type & Currency, strictly keyed by account.id!) */}
+      {/* Grouped, collapsible, searchable Account Selector (v0.4.3 — strictly keyed by account.id) */}
       <View style={styles.block}>
-        <Text style={[styles.fieldLabel, { textAlign: align }]}>
-          {mode === 'INCOME'
-            ? locale === 'ar'
-              ? 'حساب الإيداع *'
-              : 'Deposit Account *'
-            : mode === 'TRANSFER'
+        <AccountPickerField
+          label={
+            mode === 'INCOME'
               ? locale === 'ar'
-                ? 'من حساب *'
-                : 'From Account *'
-              : locale === 'ar'
-                ? 'الحساب *'
-                : 'Account *'}
-        </Text>
-        <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
-          {accounts.map((a) => {
-            const active = a.id === accountId;
-            return (
-              <Pressable
-                key={a.id}
-                testID={`txn-account-${a.id}`}
-                accessibilityRole="button"
-                onPress={() => setAccountId(a.id)}
-                style={[styles.chip, active && styles.chipActive]}
-              >
-                <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                  {formatAccountChip(a)}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        {selectedAccount && (
-          <Text style={[styles.helperSmall, { textAlign: align }]}>
-            {locale === 'ar' ? 'الرصيد الحالي: ' : 'Current balance: '}
-            {formatMoneyDisplay(selectedAccount.nativeBalanceMinor, minorUnit, currency, locale)}
-          </Text>
-        )}
+                ? 'حساب الإيداع *'
+                : 'Deposit Account *'
+              : mode === 'TRANSFER'
+                ? locale === 'ar'
+                  ? 'من حساب *'
+                  : 'From Account *'
+                : locale === 'ar'
+                  ? 'الحساب *'
+                  : 'Account *'
+          }
+          accounts={accounts}
+          accountGroups={accountGroups}
+          selectedAccountId={accountId}
+          onSelectAccount={(nextId) => setAccountId(nextId)}
+          locale={locale}
+          triggerTestID="txn-account-picker-trigger"
+          searchTestID="txn-account-search-input"
+          itemTestIDPrefix="txn-account"
+          showSelectedBalance
+        />
       </View>
 
       {/* Destination / Second Account */}
       {(mode === 'TRANSFER' || (mode === 'EXPENSE' && expenseSubMode === 'MIXED')) && (
         <View style={styles.block}>
-          <Text style={[styles.fieldLabel, { textAlign: align }]}>
-            {mode === 'TRANSFER'
-              ? locale === 'ar'
-                ? 'إلى حساب *'
-                : 'To Account *'
-              : locale === 'ar'
-                ? 'الحساب الثاني للتمويل *'
-                : 'Second Funding Account *'}
-          </Text>
-          <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
-            {accounts
-              .filter((a) => a.id !== accountId)
-              .map((a) => {
-                const active = a.id === secondAccountId;
-                return (
-                  <Pressable
-                    key={a.id}
-                    testID={`txn-second-account-${a.id}`}
-                    accessibilityRole="button"
-                    onPress={() => setSecondAccountId(a.id)}
-                    style={[styles.chip, active && styles.chipActive]}
-                  >
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                      {formatAccountChip(a)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-          </View>
+          <AccountPickerField
+            label={
+              mode === 'TRANSFER'
+                ? locale === 'ar'
+                  ? 'إلى حساب *'
+                  : 'To Account *'
+                : locale === 'ar'
+                  ? 'الحساب الثاني للتمويل *'
+                  : 'Second Funding Account *'
+            }
+            accounts={accounts}
+            accountGroups={accountGroups}
+            selectedAccountId={secondAccountId}
+            onSelectAccount={(nextId) => setSecondAccountId(nextId)}
+            excludeAccountId={accountId}
+            locale={locale}
+            triggerTestID="txn-second-account-picker-trigger"
+            searchTestID="txn-second-account-search-input"
+            itemTestIDPrefix="txn-second-account"
+            showSelectedBalance
+          />
         </View>
       )}
 

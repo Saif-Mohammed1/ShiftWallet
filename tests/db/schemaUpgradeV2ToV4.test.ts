@@ -182,7 +182,7 @@ describe('Real step-by-step schema upgrade v2 -> v3 -> v4 with interconnected da
       const m4 = await runMigrations(driver, MIGRATIONS, () => clock.nowIso());
       expect(m4.fromVersion).toBe(3);
       expect(m4.toVersion).toBe(LATEST_SCHEMA_VERSION);
-      expect(m4.applied).toEqual([4, 5]);
+      expect(m4.applied).toEqual([4, 5, 6]);
       expect(await getUserVersion(driver)).toBe(LATEST_SCHEMA_VERSION);
 
       const ledger = new LedgerService(driver, clock, ids);

@@ -43,6 +43,7 @@ ShiftWallet is **Source-Available (All Rights Reserved)** (see [`LICENSE`](./LIC
 | Package | License | Scope / Notes |
 |---|---|---|
 | `better-sqlite3` | MIT | Local Node.js Jest SQLite test driver (devDependency only) |
+| `@react-native-community/datetimepicker` | MIT | Official Expo-compatible native Android/iOS 24-hour Time Picker dialog |
 | `jest` / `jest-expo` / `typescript` | MIT / Apache-2.0 | Local test & type-checking toolchain (devDependencies only) |
 | `lightningcss` (transitive via Metro/Expo) | MPL-2.0 | Build-time CSS transform tool only (weak file-level copyleft; unmodified) |
 | `node-forge` (transitive dev/build tool) | Dual `(BSD-3-Clause OR GPL-2.0)` | Used strictly under the **BSD-3-Clause** license option |

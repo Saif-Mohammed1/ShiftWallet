@@ -33,6 +33,7 @@ import type { WorkExpenseService } from '../../services/phase4/workExpenseServic
 import type { ReconciliationService, ReconciliationSessionRecord } from '../../services/reconciliationService';
 import type { HoldRecord, RefundHoldService } from '../../services/refundHoldService';
 import type { WorkCoreService } from '../../services/work/workCoreService';
+import { AccountPickerField } from '../../ui/components/AccountPickerField';
 import { ActionSheetModal } from '../../ui/components/ActionSheetModal';
 import { CurrencyPickerModal } from '../../ui/components/CurrencyPickerModal';
 import { DatePickerField } from '../../ui/components/DatePickerField';
@@ -213,6 +214,8 @@ export function FinanceScreenRoute({
   const [editAccountGroupId, setEditAccountGroupId] = useState<string | null>(null);
   const [editAccountSortInput, setEditAccountSortInput] = useState('0');
   const [editAccountColor, setEditAccountColor] = useState<string>(ACCOUNT_COLOR_SWATCHES[0]);
+  const [inlineGroupOpen, setInlineGroupOpen] = useState(false);
+  const [inlineGroupName, setInlineGroupName] = useState('');
 
   // People & IOUs state (race-free stable-ID selection via ref + monotonic sequence!)
   const [people, setPeople] = useState<readonly PersonRecord[]>([]);
@@ -607,8 +610,48 @@ export function FinanceScreenRoute({
       setEditAccountGroupId(acc.groupId ?? null);
       setEditAccountSortInput(String(acc.sortOrder ?? 0));
       setEditAccountColor(acc.color ?? ACCOUNT_COLOR_SWATCHES[0]);
+      setInlineGroupOpen(false);
+      setInlineGroupName('');
     },
     [locale],
+  );
+
+  const handleQuickCreateGroup = useCallback(
+    (target: 'create' | 'edit') =>
+      runExclusive(async () => {
+        const trimmed = inlineGroupName.trim();
+        if (!trimmed) return;
+        setFeedback(null);
+        try {
+          const created = await ledger.createAccountGroup({
+            bookId,
+            nameEn: trimmed,
+            nameAr: trimmed,
+            sortOrder: accountGroups.length,
+          });
+          setInlineGroupName('');
+          setInlineGroupOpen(false);
+          if (target === 'create') {
+            setAccountGroupId(created.id);
+          } else {
+            setEditAccountGroupId(created.id);
+          }
+          await loadState();
+          onDataChanged?.();
+        } catch (err) {
+          reportError(err);
+        }
+      }),
+    [
+      accountGroups.length,
+      bookId,
+      inlineGroupName,
+      ledger,
+      loadState,
+      onDataChanged,
+      reportError,
+      runExclusive,
+    ],
   );
 
   const handleSaveEditAccount = useCallback(
@@ -2026,29 +2069,21 @@ export function FinanceScreenRoute({
             </View>
           )}
 
-          {/* Account selector for Debt actions (keyed strictly by account.id!) */}
+          {/* Grouped, searchable Account selector for Debt actions (keyed strictly by account.id!) */}
           {accounts.length > 0 && (
             <View style={styles.block}>
-              <Text style={[styles.caption, { textAlign: align }]}>
-                {locale === 'ar' ? 'الحساب المستخدم للسلفة' : 'Funding / Target Account'}
-              </Text>
-              <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
-                {accounts.map((acc) => {
-                  const active = selectedAccountId === acc.id;
-                  return (
-                    <Pressable
-                      key={acc.id}
-                      testID={`people-account-${acc.id}`}
-                      onPress={() => selectAccountStable(acc.id)}
-                      style={[styles.chip, active && styles.chipActive]}
-                    >
-                      <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                        {formatAccountChipLabel(acc)}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <AccountPickerField
+                label={locale === 'ar' ? 'الحساب المستخدم للسلفة' : 'Funding / Target Account'}
+                accounts={accounts}
+                accountGroups={accountGroups}
+                selectedAccountId={selectedAccountId}
+                onSelectAccount={(id) => selectAccountStable(id)}
+                locale={locale}
+                triggerTestID="people-account-picker-trigger"
+                searchTestID="people-account-search-input"
+                itemTestIDPrefix="people-account"
+                showSelectedBalance
+              />
             </View>
           )}
 
@@ -2455,6 +2490,7 @@ export function FinanceScreenRoute({
         refundHold={refundHold}
         bookId={bookId}
         accounts={accounts}
+        accountGroups={accountGroups}
         categories={categories}
         tags={tags}
         people={people}
@@ -2477,7 +2513,11 @@ export function FinanceScreenRoute({
         }
         locale={locale}
         testID="finance-account-modal"
-        onClose={() => setAccountModalVisible(false)}
+        onClose={() => {
+          setAccountModalVisible(false);
+          setInlineGroupOpen(false);
+          setInlineGroupName('');
+        }}
         footer={
           <View testID="finance-create-account-btn">
             <Pressable
@@ -2523,7 +2563,7 @@ export function FinanceScreenRoute({
           </View>
         </View>
 
-        {/* Organizational Account Group selector */}
+        {/* Organizational Account Group selector + inline + New Group shortcut (v0.4.3) */}
         <View style={styles.block}>
           <Text style={[styles.caption, { textAlign: align }]}>
             {locale === 'ar' ? 'مجموعة الحساب (تنظيمية اختيارية)' : 'Account Group (optional)'}
@@ -2550,7 +2590,57 @@ export function FinanceScreenRoute({
                 </Text>
               </Pressable>
             ))}
+            <Pressable
+              testID="finance-account-inline-new-group-btn"
+              accessibilityRole="button"
+              onPress={() => setInlineGroupOpen((v) => !v)}
+              style={[styles.chip, styles.inlineAddChip]}
+            >
+              <Text style={[styles.chipText, styles.inlineAddChipText]}>
+                {locale === 'ar' ? '+ مجموعة جديدة' : '+ New Group'}
+              </Text>
+            </Pressable>
           </View>
+          {inlineGroupOpen && (
+            <View style={styles.inlineGroupBox}>
+              <LabeledField
+                label={locale === 'ar' ? 'اسم المجموعة الجديدة' : 'New Group Name'}
+                value={inlineGroupName}
+                onChangeText={setInlineGroupName}
+                placeholder={locale === 'ar' ? 'مثال: بنوك / محافظ' : 'e.g. Banks / Wallets'}
+                locale={locale}
+                testID="finance-account-inline-group-name-input"
+              />
+              <View style={[styles.actionRow, { flexDirection: rowDir }]}>
+                <Pressable
+                  testID="finance-account-inline-group-save-btn"
+                  accessibilityRole="button"
+                  disabled={busy || !inlineGroupName.trim()}
+                  onPress={() => void handleQuickCreateGroup('create')}
+                  style={[
+                    styles.button,
+                    styles.half,
+                    (busy || !inlineGroupName.trim()) && styles.buttonDisabled,
+                  ]}
+                >
+                  <Text style={styles.buttonText}>
+                    {locale === 'ar' ? 'إنشاء واختيار' : 'Create & Select'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setInlineGroupOpen(false);
+                    setInlineGroupName('');
+                  }}
+                  style={[styles.secondaryBtn, styles.half]}
+                >
+                  <Text style={styles.secondaryBtnText}>
+                    {locale === 'ar' ? 'إلغاء' : 'Cancel'}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
         </View>
 
         {/* Searchable ISO-4217 Currency Selector Trigger */}
@@ -2692,7 +2782,57 @@ export function FinanceScreenRoute({
                     </Text>
                   </Pressable>
                 ))}
+                <Pressable
+                  testID="finance-edit-account-inline-new-group-btn"
+                  accessibilityRole="button"
+                  onPress={() => setInlineGroupOpen((v) => !v)}
+                  style={[styles.chip, styles.inlineAddChip]}
+                >
+                  <Text style={[styles.chipText, styles.inlineAddChipText]}>
+                    {locale === 'ar' ? '+ مجموعة جديدة' : '+ New Group'}
+                  </Text>
+                </Pressable>
               </View>
+              {inlineGroupOpen && (
+                <View style={styles.inlineGroupBox}>
+                  <LabeledField
+                    label={locale === 'ar' ? 'اسم المجموعة الجديدة' : 'New Group Name'}
+                    value={inlineGroupName}
+                    onChangeText={setInlineGroupName}
+                    placeholder={locale === 'ar' ? 'مثال: بنوك / محافظ' : 'e.g. Banks / Wallets'}
+                    locale={locale}
+                    testID="finance-edit-account-inline-group-name-input"
+                  />
+                  <View style={[styles.actionRow, { flexDirection: rowDir }]}>
+                    <Pressable
+                      testID="finance-edit-account-inline-group-save-btn"
+                      accessibilityRole="button"
+                      disabled={busy || !inlineGroupName.trim()}
+                      onPress={() => void handleQuickCreateGroup('edit')}
+                      style={[
+                        styles.button,
+                        styles.half,
+                        (busy || !inlineGroupName.trim()) && styles.buttonDisabled,
+                      ]}
+                    >
+                      <Text style={styles.buttonText}>
+                        {locale === 'ar' ? 'إنشاء واختيار' : 'Create & Select'}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        setInlineGroupOpen(false);
+                        setInlineGroupName('');
+                      }}
+                      style={[styles.secondaryBtn, styles.half]}
+                    >
+                      <Text style={styles.secondaryBtnText}>
+                        {locale === 'ar' ? 'إلغاء' : 'Cancel'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )}
             </View>
             <LabeledField
               label={locale === 'ar' ? 'ترتيب العرض (رقم)' : 'Display Order'}
@@ -3240,4 +3380,22 @@ const styles = StyleSheet.create({
   feedbackOk: { backgroundColor: LIGHT_PALETTE.financeSoft },
   feedbackErr: { backgroundColor: '#FEE2E2' },
   feedbackText: { fontSize: TYPOGRAPHY.captionSize, color: LIGHT_PALETTE.textPrimary, fontWeight: '600' },
+  inlineAddChip: {
+    borderStyle: 'dashed',
+    borderColor: LIGHT_PALETTE.financePrimary,
+    backgroundColor: LIGHT_PALETTE.financeSoft,
+  },
+  inlineAddChipText: {
+    color: LIGHT_PALETTE.financePrimary,
+    fontWeight: '700',
+  },
+  inlineGroupBox: {
+    marginTop: 6,
+    padding: SPACING.sm,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: LIGHT_PALETTE.financePrimary,
+    backgroundColor: LIGHT_PALETTE.financeSoft,
+    gap: SPACING.xs,
+  },
 });

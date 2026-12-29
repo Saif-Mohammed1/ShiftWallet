@@ -56,6 +56,7 @@ export function CategoryTagManagerModal({
 }: CategoryTagManagerModalProps): React.JSX.Element {
   const [tab, setTab] = useState<ManagerTab>('EXPENSE');
   const [showArchived, setShowArchived] = useState(false);
+  const [expandedParents, setExpandedParents] = useState<Readonly<Record<string, boolean>>>({});
   const [categories, setCategories] = useState<readonly CategoryItem[]>([]);
   const [tags, setTags] = useState<readonly TagItem[]>([]);
   const [search, setSearch] = useState('');
@@ -526,29 +527,72 @@ export function CategoryTagManagerModal({
             </Pressable>
           </View>
 
-          <Text style={[styles.countText, { textAlign: align }]}>
-            {locale === 'ar'
-              ? `عدد التصنيفات الرئيسية المعروضة: ${parents.length}`
-              : `Visible parent categories: ${parents.length}`}
-          </Text>
+          <View style={[styles.catHeaderRow, { flexDirection: rowDir }]}>
+            <Text style={[styles.countText, { textAlign: align }]}>
+              {locale === 'ar'
+                ? `عدد التصنيفات الرئيسية المعروضة: ${parents.length}`
+                : `Visible parent categories: ${parents.length}`}
+            </Text>
+            {parents.length > 0 && (
+              <Pressable
+                testID="cat-mgr-toggle-expand-all-btn"
+                accessibilityRole="button"
+                onPress={() => {
+                  const anyCollapsed = parents.some((p) => !expandedParents[p.id]);
+                  const next: Record<string, boolean> = {};
+                  for (const p of parents) next[p.id] = anyCollapsed;
+                  setExpandedParents(next);
+                }}
+                style={styles.miniChip}
+              >
+                <Text style={styles.miniChipText}>
+                  {parents.some((p) => !expandedParents[p.id])
+                    ? locale === 'ar'
+                      ? 'توسيع الكل ▾'
+                      : 'Expand All ▾'
+                    : locale === 'ar'
+                      ? 'طي الكل ▸'
+                      : 'Collapse All ▸'}
+                </Text>
+              </Pressable>
+            )}
+          </View>
 
           {parents.map((p) => {
             const kids = childrenByParent.get(p.id) ?? [];
             const isRenaming = renamingId === p.id;
             const isArchived = Boolean(p.archivedAtUtc);
+            const isExpanded =
+              search.trim().length > 0 ||
+              selectedParentId === p.id ||
+              kids.some((k) => renamingId === k.id) ||
+              Boolean(expandedParents[p.id]);
             return (
               <View key={p.id} style={[styles.catGroup, isArchived && styles.catGroupArchived]}>
                 <View style={[styles.catHeaderRow, { flexDirection: rowDir }]}>
-                  <Text style={[styles.parentTitle, { textAlign: align, writingDirection: writingDir }]}>
-                    {locale === 'ar' ? p.nameAr : p.nameEn}
-                    {isArchived ? (locale === 'ar' ? ' (مؤرشف)' : ' (Archived)') : ''}
-                  </Text>
+                  <Pressable
+                    testID={`cat-toggle-${p.id}`}
+                    accessibilityRole="button"
+                    onPress={() =>
+                      setExpandedParents((prev) => ({ ...prev, [p.id]: !isExpanded }))
+                    }
+                    style={[styles.parentTitleBtn, { flexDirection: rowDir }]}
+                  >
+                    <Text style={styles.chevronText}>{isExpanded ? '▾' : '▸'}</Text>
+                    <Text style={[styles.parentTitle, { textAlign: align, writingDirection: writingDir }]}>
+                      {`${locale === 'ar' ? p.nameAr : p.nameEn} (${kids.length})`}
+                      {isArchived ? (locale === 'ar' ? ' (مؤرشف)' : ' (Archived)') : ''}
+                    </Text>
+                  </Pressable>
                   <View style={[styles.miniActions, { flexDirection: rowDir }]}>
                     {!isArchived && (
                       <Pressable
                         testID={`cat-add-sub-${p.id}`}
                         accessibilityRole="button"
-                        onPress={() => setSelectedParentId(p.id)}
+                        onPress={() => {
+                          setSelectedParentId(p.id);
+                          setExpandedParents((prev) => ({ ...prev, [p.id]: true }));
+                        }}
                         style={styles.miniChip}
                       >
                         <Text style={styles.miniChipText}>{locale === 'ar' ? '+ فرعي' : '+ Sub'}</Text>
@@ -627,7 +671,7 @@ export function CategoryTagManagerModal({
                   </View>
                 )}
 
-                {kids.length > 0 && (
+                {isExpanded && kids.length > 0 && (
                   <View style={styles.subList}>
                     {kids.map((k) => {
                       const kidArchived = Boolean(k.archivedAtUtc);
@@ -947,6 +991,8 @@ const styles = StyleSheet.create({
   },
   catGroupArchived: { opacity: 0.78, backgroundColor: '#F8FAFC' },
   catHeaderRow: { justifyContent: 'space-between', alignItems: 'center', gap: SPACING.xs },
+  parentTitleBtn: { flex: 1, alignItems: 'center', gap: 6, minHeight: 38 },
+  chevronText: { fontSize: 15, fontWeight: '700', color: LIGHT_PALETTE.financePrimary },
   parentTitle: { flex: 1, fontSize: TYPOGRAPHY.bodySize, fontWeight: '700', color: LIGHT_PALETTE.textPrimary },
   miniActions: { gap: 6, alignItems: 'center' },
   miniChip: {

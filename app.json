@@ -2,13 +2,13 @@
   "expo": {
     "name": "ShiftWallet",
     "slug": "shiftwallet",
-    "version": "0.4.2",
+    "version": "0.4.3",
     "orientation": "portrait",
     "scheme": "shiftwallet",
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "com.shiftwallet.app",
-      "versionCode": 6,
+      "versionCode": 7,
       "allowBackup": false,
       "softwareKeyboardLayoutMode": "resize"
     },
@@ -22,7 +22,8 @@
           "enableFTS": true,
           "useSQLCipher": true
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "typedRoutes": false

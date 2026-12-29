@@ -259,6 +259,10 @@ describe('v0.4.2 UI & Selection Stability Acceptance Tests (R01, R02, R03, R06, 
     await flushAsync();
     const root = tree.root;
 
+    // Parent starts collapsed by default with branch count shown (v0.4.3)
+    expect(readText(root, `cat-toggle-${sub.parentId!}`)).toContain('(');
+    await pressControl(root, `cat-toggle-${sub.parentId!}`);
+
     // Archive subcategory
     await pressControl(root, `cat-archive-${sub.id}`);
     const afterArchive = await ledger.listCategories(bookId, 'EXPENSE');

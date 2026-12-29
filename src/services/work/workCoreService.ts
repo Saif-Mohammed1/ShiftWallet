@@ -3,6 +3,7 @@ import { DomainError } from '../../core/domain/errors';
 import type { IdGenerator } from '../../core/domain/ids';
 import {
   DEFAULT_OVERTIME_POLICY,
+  type MonthlyAbsenceDivisorMode,
   type OvertimeAndModifierPolicy,
   type PayAllowanceRule,
   type PayDeductionRule,
@@ -175,6 +176,8 @@ interface RateRow {
   weekly_standard_min: number;
   expected_work_days_per_period: number;
   prorate_fixed_salary: number;
+  monthly_rest_days_quota?: number;
+  monthly_absence_divisor_mode?: MonthlyAbsenceDivisorMode;
   overtime_policy_json: string;
   allowances_json: string;
   deductions_json: string;
@@ -262,6 +265,8 @@ function mapRate(r: RateRow): PayRateVersionSpec {
     weeklyStandardMin: r.weekly_standard_min,
     expectedWorkDaysPerPeriod: r.expected_work_days_per_period,
     prorateFixedSalary: r.prorate_fixed_salary === 1,
+    monthlyRestDaysQuota: r.monthly_rest_days_quota ?? 4,
+    monthlyAbsenceDivisorMode: r.monthly_absence_divisor_mode ?? 'EXPECTED_WORK_DAYS',
     policy: { ...DEFAULT_OVERTIME_POLICY, ...parsedPolicy },
     allowances: JSON.parse(r.allowances_json) as PayAllowanceRule[],
     deductions: JSON.parse(r.deductions_json) as PayDeductionRule[],
@@ -357,6 +362,8 @@ export class WorkCoreService {
       readonly weeklyStandardMin?: number;
       readonly expectedWorkDaysPerPeriod?: number;
       readonly prorateFixedSalary?: boolean;
+      readonly monthlyRestDaysQuota?: number;
+      readonly monthlyAbsenceDivisorMode?: MonthlyAbsenceDivisorMode;
       readonly policy?: Partial<OvertimeAndModifierPolicy>;
       readonly allowances?: readonly PayAllowanceRule[];
       readonly deductions?: readonly PayDeductionRule[];
@@ -379,6 +386,7 @@ export class WorkCoreService {
     const iconGlyph = params.iconGlyph ?? '◷';
     const defaultPayPeriodKind = params.defaultPayPeriodKind ?? 'MONTHLY';
     const cutoffDay = params.cutoffDay ?? 1;
+    const monthlyRestQuota = Math.max(0, Math.min(15, params.initialRate?.monthlyRestDaysQuota ?? 4));
 
     await this.driver.transaction(async (tx) => {
       await tx.run(
@@ -407,7 +415,7 @@ export class WorkCoreService {
         ],
       );
 
-      // Seed default leave types for this job (Annual paid, Sick paid, Unpaid absence)
+      // Seed default leave types for this job (Monthly rest paid, Annual paid, Sick paid, Unpaid absence)
       const defaultLeaves: {
         code: LeaveCode;
         en: string;
@@ -416,6 +424,14 @@ export class WorkCoreService {
         bps: number;
         quotaMin: number;
       }[] = [
+        {
+          code: 'CUSTOM',
+          en: 'Monthly Rest / Paid Off Day',
+          ar: 'راحة / إجازة شهرية مدفوعة',
+          paid: 1,
+          bps: 10000,
+          quotaMin: monthlyRestQuota * 12 * 480,
+        },
         { code: 'ANNUAL', en: 'Annual Leave', ar: 'إجازة سنوية', paid: 1, bps: 10000, quotaMin: 21 * 480 },
         { code: 'SICK', en: 'Sick Leave', ar: 'إجازة مرضية', paid: 1, bps: 10000, quotaMin: 14 * 480 },
         { code: 'UNPAID', en: 'Unpaid Leave / Absence', ar: 'إجازة بدون أجر / غياب', paid: 0, bps: 0, quotaMin: 0 },
@@ -544,6 +560,8 @@ export class WorkCoreService {
     readonly weeklyStandardMin?: number;
     readonly expectedWorkDaysPerPeriod?: number;
     readonly prorateFixedSalary?: boolean;
+    readonly monthlyRestDaysQuota?: number;
+    readonly monthlyAbsenceDivisorMode?: MonthlyAbsenceDivisorMode;
     readonly policy?: Partial<OvertimeAndModifierPolicy>;
     readonly allowances?: readonly PayAllowanceRule[];
     readonly deductions?: readonly PayDeductionRule[];
@@ -555,6 +573,9 @@ export class WorkCoreService {
     if (params.monthlySalaryMinor !== undefined && params.monthlySalaryMinor !== null) {
       assertNonNegativeMinor(params.monthlySalaryMinor, 'monthlySalaryMinor');
     }
+    const monthlyRestDaysQuota = Math.max(0, Math.min(15, Math.floor(params.monthlyRestDaysQuota ?? 4)));
+    const monthlyAbsenceDivisorMode: MonthlyAbsenceDivisorMode =
+      params.monthlyAbsenceDivisorMode ?? 'EXPECTED_WORK_DAYS';
 
     const job = await this.getJobOrThrow(params.jobId);
     const now = this.clock.nowIso();
@@ -563,6 +584,9 @@ export class WorkCoreService {
       ...DEFAULT_OVERTIME_POLICY,
       ...(params.policy ?? {}),
     };
+
+    const cols = await this.driver.all<{ name: string }>('PRAGMA table_info(pay_rate_versions)');
+    const hasV6MonthlyCols = cols.some((c) => c.name === 'monthly_rest_days_quota');
 
     await this.driver.transaction(async (tx) => {
       // Guard T30: refuse adding a rate version whose effectiveFrom falls inside a FINALIZED period
@@ -602,34 +626,68 @@ export class WorkCoreService {
         }
       }
 
-      await tx.run(
-        `INSERT INTO pay_rate_versions (
-          id, job_id, version_number, effective_from, effective_to, wage_mode, currency_code,
-          base_rate_minor, monthly_salary_minor, daily_standard_min, weekly_standard_min,
-          expected_work_days_per_period, prorate_fixed_salary, overtime_policy_json,
-          allowances_json, deductions_json, note, created_at_utc
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          rateId,
-          job.id,
-          nextVersion,
-          params.effectiveFrom,
-          params.effectiveTo ?? null,
-          params.wageMode,
-          params.currencyCode ?? job.currencyCode,
-          params.baseRateMinor,
-          params.monthlySalaryMinor ?? null,
-          params.dailyStandardMin ?? 480,
-          params.weeklyStandardMin ?? 2400,
-          params.expectedWorkDaysPerPeriod ?? 22,
-          params.prorateFixedSalary ? 1 : 0,
-          JSON.stringify(policy),
-          JSON.stringify(params.allowances ?? []),
-          JSON.stringify(params.deductions ?? []),
-          params.note ?? null,
-          now,
-        ],
-      );
+      if (hasV6MonthlyCols) {
+        await tx.run(
+          `INSERT INTO pay_rate_versions (
+            id, job_id, version_number, effective_from, effective_to, wage_mode, currency_code,
+            base_rate_minor, monthly_salary_minor, daily_standard_min, weekly_standard_min,
+            expected_work_days_per_period, prorate_fixed_salary,
+            monthly_rest_days_quota, monthly_absence_divisor_mode,
+            overtime_policy_json, allowances_json, deductions_json, note, created_at_utc
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            rateId,
+            job.id,
+            nextVersion,
+            params.effectiveFrom,
+            params.effectiveTo ?? null,
+            params.wageMode,
+            params.currencyCode ?? job.currencyCode,
+            params.baseRateMinor,
+            params.monthlySalaryMinor ?? null,
+            params.dailyStandardMin ?? 480,
+            params.weeklyStandardMin ?? 2400,
+            params.expectedWorkDaysPerPeriod ?? 22,
+            params.prorateFixedSalary ? 1 : 0,
+            monthlyRestDaysQuota,
+            monthlyAbsenceDivisorMode,
+            JSON.stringify(policy),
+            JSON.stringify(params.allowances ?? []),
+            JSON.stringify(params.deductions ?? []),
+            params.note ?? null,
+            now,
+          ],
+        );
+      } else {
+        await tx.run(
+          `INSERT INTO pay_rate_versions (
+            id, job_id, version_number, effective_from, effective_to, wage_mode, currency_code,
+            base_rate_minor, monthly_salary_minor, daily_standard_min, weekly_standard_min,
+            expected_work_days_per_period, prorate_fixed_salary, overtime_policy_json,
+            allowances_json, deductions_json, note, created_at_utc
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            rateId,
+            job.id,
+            nextVersion,
+            params.effectiveFrom,
+            params.effectiveTo ?? null,
+            params.wageMode,
+            params.currencyCode ?? job.currencyCode,
+            params.baseRateMinor,
+            params.monthlySalaryMinor ?? null,
+            params.dailyStandardMin ?? 480,
+            params.weeklyStandardMin ?? 2400,
+            params.expectedWorkDaysPerPeriod ?? 22,
+            params.prorateFixedSalary ? 1 : 0,
+            JSON.stringify(policy),
+            JSON.stringify(params.allowances ?? []),
+            JSON.stringify(params.deductions ?? []),
+            params.note ?? null,
+            now,
+          ],
+        );
+      }
 
       await tx.run(
         `INSERT INTO audit_events (id, book_id, entity_type, entity_id, action, after_json, created_at_utc)
@@ -644,6 +702,8 @@ export class WorkCoreService {
             effectiveFrom: params.effectiveFrom,
             wageMode: params.wageMode,
             baseRateMinor: params.baseRateMinor,
+            monthlyRestDaysQuota,
+            monthlyAbsenceDivisorMode,
           }),
           now,
         ],
@@ -693,8 +753,15 @@ export class WorkCoreService {
     }
     const unpaidBreakMin = params.unpaidBreakMin ?? 0;
     const paidBreakMin = params.paidBreakMin ?? 0;
-    if (unpaidBreakMin < 0 || paidBreakMin < 0 || unpaidBreakMin >= params.durationMin) {
-      throw new DomainError('SHIFT_BREAK_OUT_OF_RANGE', 'Invalid template break minutes');
+    if (
+      unpaidBreakMin < 0 ||
+      paidBreakMin < 0 ||
+      unpaidBreakMin + paidBreakMin >= params.durationMin
+    ) {
+      throw new DomainError(
+        'SHIFT_BREAK_OUT_OF_RANGE',
+        'Break duration cannot equal or exceed shift duration',
+      );
     }
 
     const id = this.ids.next('stpl');
@@ -932,6 +999,16 @@ export class WorkCoreService {
       unpaidBreakMin = validated.unpaidBreakMin;
       paidBreakMin = validated.paidBreakMin;
     } else {
+      if (
+        unpaidBreakMin < 0 ||
+        paidBreakMin < 0 ||
+        unpaidBreakMin + paidBreakMin >= plannedDurationMin
+      ) {
+        throw new DomainError(
+          'SHIFT_BREAK_OUT_OF_RANGE',
+          'Break duration cannot equal or exceed shift duration',
+        );
+      }
       computePaidMinutes(plannedDurationMin, unpaidBreakMin);
     }
 
@@ -1072,6 +1149,16 @@ export class WorkCoreService {
       unpaidBreakMin = validated.unpaidBreakMin;
       paidBreakMin = validated.paidBreakMin;
     } else {
+      if (
+        unpaidBreakMin < 0 ||
+        paidBreakMin < 0 ||
+        unpaidBreakMin + paidBreakMin >= actualDurationMin
+      ) {
+        throw new DomainError(
+          'SHIFT_BREAK_OUT_OF_RANGE',
+          'Break duration cannot equal or exceed shift duration',
+        );
+      }
       computePaidMinutes(actualDurationMin, unpaidBreakMin);
     }
 
@@ -1120,12 +1207,57 @@ export class WorkCoreService {
             status: 'COMPLETED',
             actualDurationMin,
             actualUnpaidBreakMin: unpaidBreakMin,
+            actualPaidBreakMin: paidBreakMin,
           }),
           now,
         ],
       );
     });
 
+    return this.getShiftOrThrow(sh.id);
+  }
+
+  /**
+   * Edits a single shift's break duration and paid/unpaid flag WITHOUT touching its source template.
+   * Marks `is_exception = 1` so future rotation regenerations preserve the manual override.
+   */
+  async updateShiftBreak(params: {
+    readonly shiftId: string;
+    readonly breakMin: number;
+    readonly breakIsPaid: boolean;
+  }): Promise<ShiftRecord> {
+    const sh = await this.getShiftOrThrow(params.shiftId);
+    const totalMin =
+      sh.status === 'COMPLETED' && sh.actualDurationMin !== null
+        ? sh.actualDurationMin
+        : sh.plannedDurationMin;
+    if (!Number.isInteger(params.breakMin) || params.breakMin < 0 || params.breakMin >= totalMin) {
+      throw new DomainError(
+        'SHIFT_BREAK_OUT_OF_RANGE',
+        'Break duration cannot equal or exceed shift duration',
+      );
+    }
+    const unpaidBreakMin = params.breakIsPaid ? 0 : params.breakMin;
+    const paidBreakMin = params.breakIsPaid ? params.breakMin : 0;
+    const now = this.clock.nowIso();
+
+    if (sh.status === 'COMPLETED') {
+      await this.driver.run(
+        `UPDATE shifts
+         SET actual_unpaid_break_min = ?, actual_paid_break_min = ?,
+             is_exception = 1, updated_at_utc = ?
+         WHERE id = ?`,
+        [unpaidBreakMin, paidBreakMin, now, sh.id],
+      );
+    } else {
+      await this.driver.run(
+        `UPDATE shifts
+         SET planned_unpaid_break_min = ?, planned_paid_break_min = ?,
+             is_exception = 1, updated_at_utc = ?
+         WHERE id = ?`,
+        [unpaidBreakMin, paidBreakMin, now, sh.id],
+      );
+    }
     return this.getShiftOrThrow(sh.id);
   }
 
@@ -1423,6 +1555,81 @@ export class WorkCoreService {
       status,
       note: params.note ?? null,
     };
+  }
+
+  /**
+   * Idempotently ensures the job has a paid Monthly Rest / Off Day leave type
+   * (used for legacy jobs created before v0.4.3).
+   */
+  async ensureMonthlyRestLeaveType(
+    jobId: string,
+    monthlyRestDaysQuota = 4,
+  ): Promise<LeaveTypeRecord> {
+    const existing = await this.listLeaveTypes(jobId);
+    const found = existing.find(
+      (lt) => lt.code === 'CUSTOM' && lt.nameEn === 'Monthly Rest / Paid Off Day',
+    );
+    if (found) return found;
+    const quotaDays = Math.max(0, Math.min(15, Math.floor(monthlyRestDaysQuota)));
+    const id = this.ids.next('lvt');
+    await this.driver.run(
+      `INSERT OR IGNORE INTO leave_types
+       (id, job_id, code, name_en, name_ar, is_paid, pay_factor_bps, annual_quota_min, created_at_utc)
+       VALUES (?, ?, 'CUSTOM', 'Monthly Rest / Paid Off Day', 'راحة / إجازة شهرية مدفوعة', 1, 10000, ?, ?)`,
+      [id, jobId, quotaDays * 12 * 480, this.clock.nowIso()],
+    );
+    const reloaded = await this.listLeaveTypes(jobId);
+    return reloaded.find(
+      (lt) => lt.code === 'CUSTOM' && lt.nameEn === 'Monthly Rest / Paid Off Day',
+    )!;
+  }
+
+  /**
+   * Reclassifies an existing leave/absence event to another leave type on the same job
+   * (e.g., converting an unpaid absence into a paid rest/annual day when employer excuses it).
+   */
+  async reclassifyLeaveEvent(
+    eventId: string,
+    targetLeaveTypeId: string,
+  ): Promise<LeaveEventRecord> {
+    const ev = await this.driver.get<{
+      id: string;
+      book_id: string;
+      job_id: string;
+      leave_type_id: string;
+      local_date: string;
+      minutes: number;
+      status: LeaveEventStatus;
+      note: string | null;
+    }>('SELECT * FROM leave_events WHERE id = ?', [eventId]);
+    if (!ev) {
+      throw new DomainError('INVALID_INPUT', `Leave event "${eventId}" not found`);
+    }
+    const lt = await this.driver.get<{ id: string }>(
+      'SELECT id FROM leave_types WHERE id = ? AND job_id = ?',
+      [targetLeaveTypeId, ev.job_id],
+    );
+    if (!lt) {
+      throw new DomainError('LEAVE_TYPE_NOT_FOUND', `Leave type "${targetLeaveTypeId}" not found`);
+    }
+    await this.driver.run('UPDATE leave_events SET leave_type_id = ? WHERE id = ?', [
+      targetLeaveTypeId,
+      eventId,
+    ]);
+    return {
+      id: ev.id,
+      bookId: ev.book_id,
+      jobId: ev.job_id,
+      leaveTypeId: targetLeaveTypeId,
+      localDate: ev.local_date,
+      minutes: ev.minutes,
+      status: ev.status,
+      note: ev.note,
+    };
+  }
+
+  async cancelLeaveEvent(eventId: string): Promise<void> {
+    await this.driver.run(`UPDATE leave_events SET status = 'CANCELLED' WHERE id = ?`, [eventId]);
   }
 
   async listLeaveEventsInRange(

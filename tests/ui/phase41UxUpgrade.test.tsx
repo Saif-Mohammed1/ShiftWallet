@@ -235,12 +235,15 @@ describe('Phase 4.1 UI/UX Acceptance — True Calendar, Monthly Register, Report
       expect(tree.root.findByProps({ testID: 'work-calendar-weekdays' })).toBeDefined();
       // Today button exists
       expect(tree.root.findByProps({ testID: 'work-month-today' })).toBeDefined();
-      // Live overnight preview for default 15:00 -> 07:00 - 60m = 15.0h
+      // Live 4-metric overnight preview for default 15:00 -> 07:00 - 60m unpaid = 15h paid (16h total, 15h work)
       const previewText = tree.root
         .findByProps({ testID: 'work-shift-preview' })
-        .findByType(Text).props.children;
-      expect(String(previewText)).toContain('15.0');
-      expect(String(previewText)).toContain('لليوم التالي');
+        .findAllByType(Text)
+        .map((n) => (Array.isArray(n.props.children) ? n.props.children.join('') : String(n.props.children ?? '')))
+        .join(' ');
+      expect(previewText).toContain('15');
+      expect(previewText).toContain('16');
+      expect(previewText).toContain('لليوم التالي');
       // Disabled explanation shown when 0 jobs exist
       expect(tree.root.findByProps({ testID: 'work-no-job-hint' })).toBeDefined();
     } finally {

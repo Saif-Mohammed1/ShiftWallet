@@ -1,5 +1,5 @@
 import { DomainError } from '../errors';
-import { addDaysToLocalDate, dayOfWeekLocalDate } from './shiftTime';
+import { addDaysToLocalDate, dayOfWeekLocalDate, daysInMonth, parseLocalDate } from './shiftTime';
 
 /**
  * Pure Deterministic Payroll Calculation Engine (Master Spec Sec 5 — W12, W13, W14,
@@ -22,6 +22,11 @@ import { addDaysToLocalDate, dayOfWeekLocalDate } from './shiftTime';
  */
 
 export type WageMode = 'HOURLY' | 'DAILY' | 'MONTHLY' | 'MIXED';
+export type MonthlyAbsenceDivisorMode =
+  | 'FIXED_30'
+  | 'CALENDAR_MONTH_DAYS'
+  | 'REQUIRED_WORK_DAYS'
+  | 'EXPECTED_WORK_DAYS';
 export type OvertimeMode = 'TOTAL_MULTIPLIER' | 'PREMIUM_INCREMENT';
 export type OvertimeConflictPolicy =
   | 'DAILY_FIRST_NO_DOUBLE'
@@ -86,9 +91,36 @@ export interface PayRateVersionSpec {
   readonly weeklyStandardMin: number;
   readonly expectedWorkDaysPerPeriod: number;
   readonly prorateFixedSalary: boolean;
+  /** Paid monthly rest/off days included in a fixed monthly salary (e.g. 4 days/month). */
+  readonly monthlyRestDaysQuota?: number;
+  /** Divisor used ONLY when deducting explicit unpaid absences from a fixed monthly salary. */
+  readonly monthlyAbsenceDivisorMode?: MonthlyAbsenceDivisorMode;
   readonly policy: OvertimeAndModifierPolicy;
   readonly allowances: readonly PayAllowanceRule[];
   readonly deductions: readonly PayDeductionRule[];
+}
+
+/**
+ * Resolves the exact day divisor used to compute unpaid-absence deductions on a fixed
+ * monthly salary (never alters base salary when there is zero unpaid absence).
+ */
+export function resolveMonthlyAbsenceDivisorDays(
+  rate: PayRateVersionSpec,
+  periodStartDate: string,
+): number {
+  const mode = rate.monthlyAbsenceDivisorMode ?? 'EXPECTED_WORK_DAYS';
+  if (mode === 'FIXED_30') return 30;
+  if (mode === 'CALENDAR_MONTH_DAYS') {
+    const { year, month } = parseLocalDate(periodStartDate);
+    return daysInMonth(year, month);
+  }
+  if (mode === 'REQUIRED_WORK_DAYS') {
+    const { year, month } = parseLocalDate(periodStartDate);
+    const totalDays = daysInMonth(year, month);
+    const restQuota = Math.max(0, Math.min(totalDays - 1, rate.monthlyRestDaysQuota ?? 4));
+    return Math.max(1, totalDays - restQuota);
+  }
+  return Math.max(1, rate.expectedWorkDaysPerPeriod);
 }
 
 export interface PayrollShiftInput {
@@ -480,12 +512,14 @@ function calculateBucket(params: {
         periodRate.expectedWorkDaysPerPeriod,
       );
     } else {
-      // Non-prorated fixed salary: subtract only explicit UNPAID leave if any
+      // Non-prorated fixed salary: subtract only explicit UNPAID leave if any.
+      // Paid monthly rest days and paid/excused leaves leave fixed salary 100% untouched.
       const unpaidLeaveMin = params.leaves
         .filter((l) => !l.isPaid || l.payFactorBps === 0)
         .reduce((sum, l) => sum + l.minutes, 0);
       if (unpaidLeaveMin > 0) {
-        const periodMin = periodRate.expectedWorkDaysPerPeriod * periodRate.dailyStandardMin;
+        const divisorDays = resolveMonthlyAbsenceDivisorDays(periodRate, params.periodAnchorDate);
+        const periodMin = divisorDays * periodRate.dailyStandardMin;
         const unpaidDeduction = mulDivRoundHalfUp(monthly, unpaidLeaveMin, periodMin);
         periodFixedBaseMinor = Math.max(0, monthly - unpaidDeduction);
       } else {

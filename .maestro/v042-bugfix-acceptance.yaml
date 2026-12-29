@@ -381,6 +381,13 @@ appId: com.shiftwallet.app
     start: 50%, 82%
     end: 50%, 20%
 - scrollUntilVisible:
+    element:
+      id: people-account-picker-trigger
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: people-account-picker-trigger
+- scrollUntilVisible:
     element: ".*Cash • نقدي.*"
     direction: DOWN
     timeout: 10000
@@ -574,7 +581,73 @@ appId: com.shiftwallet.app
     element: ".*Night16.*"
     direction: DOWN
     timeout: 15000
+# v0.4.3: Verify Paid vs Unpaid break 4-metric preview (15:00->07:00 + 60m Paid = 16.0h paid, 15.0h work)
+- scrollUntilVisible:
+    element:
+      id: work-tpl-break-paid-btn
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: work-tpl-break-paid-btn
+- scrollUntilVisible:
+    element:
+      id: work-tpl-preview
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*16\\.0.*"
+- assertVisible: ".*15\\.0.*"
 - takeScreenshot: v042-04-work-jobs-templates
+
+# v0.4.3: Verify Daytime 07:00->19:00 + 60m Paid break on Calendar (12.0h paid, 11.0h actual work) + Native TimePicker button
+- scrollUntilVisible:
+    element:
+      id: work-section-calendar
+    direction: UP
+    timeout: 15000
+- tapOn:
+    id: work-section-calendar
+- scrollUntilVisible:
+    element:
+      id: work-shift-start-input
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*ساعة.*"
+- tapOn:
+    id: work-shift-start-input
+- eraseText: 10
+- inputText: "07:00"
+- hideKeyboard
+- tapOn:
+    id: work-shift-end-input
+- eraseText: 10
+- inputText: "19:00"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-shift-break-paid-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-shift-break-paid-btn
+- scrollUntilVisible:
+    element:
+      id: work-shift-preview
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*12\\.0.*"
+- assertVisible: ".*11\\.0.*"
+- scrollUntilVisible:
+    element:
+      id: work-add-shift-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-add-shift-btn
+- scrollUntilVisible:
+    element: ".*720m.*"
+    direction: DOWN
+    timeout: 15000
+- takeScreenshot: v043-05-daytime-paid-break
 
 # 7. Cold Restart Persistence + Real SQLCipher Security & Balanced Ledger Verification
 - stopApp

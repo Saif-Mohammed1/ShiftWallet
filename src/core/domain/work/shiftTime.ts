@@ -478,3 +478,66 @@ export function computeNightOverlapMinutes(
   }
   return nightMin;
 }
+
+export interface ShiftBreakSummary {
+  readonly totalDurationMin: number;
+  readonly breakMin: number;
+  readonly breakIsPaid: boolean;
+  readonly unpaidBreakMin: number;
+  readonly paidBreakMin: number;
+  /** Actual working minutes = total shift duration minus ALL breaks (paid + unpaid). */
+  readonly actualWorkMin: number;
+  /** Paid minutes = total shift duration minus UNPAID breaks only (paid break stays paid). */
+  readonly paidMin: number;
+  readonly crossesMidnight: boolean;
+  readonly endLocalDate: string | null;
+  readonly isBreakValid: boolean;
+}
+
+/**
+ * Pure 4-metric shift & break calculator (v0.4.3):
+ * - Break is ALWAYS included inside total shift duration (never added on top).
+ * - Rejects breaks that equal or exceed total shift duration (`isBreakValid = false`).
+ * - Example: 07:00 -> 19:00 (12h total), 60m break:
+ *   - Paid break:   total=12h, break=1h, actualWork=11h, paid=12h
+ *   - Unpaid break: total=12h, break=1h, actualWork=11h, paid=11h
+ */
+export function computeShiftBreakSummary(params: {
+  readonly startLocalMin: number;
+  readonly endLocalMin: number;
+  readonly breakMin: number;
+  readonly breakIsPaid: boolean;
+  readonly localDate?: string | null;
+}): ShiftBreakSummary {
+  const crossesMidnight = params.endLocalMin <= params.startLocalMin;
+  const totalDurationMin = crossesMidnight
+    ? 1440 - params.startLocalMin + params.endLocalMin
+    : params.endLocalMin - params.startLocalMin;
+  const safeBreak = Number.isFinite(params.breakMin) ? Math.floor(params.breakMin) : 0;
+  const isBreakValid = safeBreak >= 0 && safeBreak < totalDurationMin;
+  const clampedBreak = Math.max(0, Math.min(safeBreak, totalDurationMin));
+  const unpaidBreakMin = params.breakIsPaid ? 0 : clampedBreak;
+  const paidBreakMin = params.breakIsPaid ? clampedBreak : 0;
+  const actualWorkMin = Math.max(0, totalDurationMin - clampedBreak);
+  const paidMin = Math.max(0, totalDurationMin - unpaidBreakMin);
+  const endLocalDate =
+    params.localDate && LOCAL_DATE_RE.test(params.localDate)
+      ? crossesMidnight
+        ? addDaysToLocalDate(params.localDate, 1)
+        : params.localDate
+      : null;
+
+  return {
+    totalDurationMin,
+    breakMin: clampedBreak,
+    breakIsPaid: params.breakIsPaid,
+    unpaidBreakMin,
+    paidBreakMin,
+    actualWorkMin,
+    paidMin,
+    crossesMidnight,
+    endLocalDate,
+    isBreakValid,
+  };
+}
+

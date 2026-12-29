@@ -1,6 +1,7 @@
 import type { Clock } from '../../core/domain/clock';
 import { DomainError } from '../../core/domain/errors';
 import type { IdGenerator } from '../../core/domain/ids';
+import { resolveMonthlyAbsenceDivisorDays } from '../../core/domain/work/payrollEngine';
 import {
   evaluateEffectiveNetHourlyRate,
   type EffectiveHourlyRateBasis,
@@ -200,7 +201,8 @@ export class WorkExpenseService {
         ) ?? rateVersions[rateVersions.length - 1];
       if (activeRate && activeRate.wageMode === 'MONTHLY' && !activeRate.prorateFixedSalary) {
         isFixedMonthly = true;
-        const stdPerPeriod = activeRate.expectedWorkDaysPerPeriod * activeRate.dailyStandardMin;
+        const divisorDays = resolveMonthlyAbsenceDivisorDays(activeRate, p.startDate);
+        const stdPerPeriod = divisorDays * activeRate.dailyStandardMin;
         standardExpectedMinutes += Math.max(stdPerPeriod, s.calculation.expected.totalPaidMinutes);
       }
     }
