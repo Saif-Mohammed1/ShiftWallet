@@ -386,7 +386,17 @@ appId: com.shiftwallet.app
     visible:
       id: finance-feedback-ok
     timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
 - assertVisible: ".*1,270\\.00 EGP.*"
+- scrollUntilVisible:
+    element:
+      id: finance-month-prev
+    direction: DOWN
+    timeout: 10000
 - assertVisible: ".*30\\.00 EGP.*"
 # Return to current month
 - tapOn:
@@ -399,6 +409,11 @@ appId: com.shiftwallet.app
     visible:
       id: screen-reports
     timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: reports-finance-summary
+    direction: DOWN
+    timeout: 10000
 - assertVisible: ".*500\\.00 EGP.*"
 - assertVisible: ".*200\\.00 EGP.*"
 - scrollUntilVisible:
