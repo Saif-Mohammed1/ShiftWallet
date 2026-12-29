@@ -67,4 +67,18 @@
   1. **App Lock PIN + Real Biometric Hardware (`S01`):** Verified locally (`tests/security/backupRestoreAndLock.test.ts`, `tests/ui/phase41UxUpgrade.test.tsx`); physical phone fingerprint/face unlock is `NOT RUN`.
   2. **Android SAF External Folder/File Picker (`.swbak` export & import):** Verified via unit mocks & typecheck; real OS DocumentsUI picker interaction is `NOT RUN`.
   3. **Real OS Notification Delivery (`W09 / T40` Granted-Permission Path):** Honest `PERMISSION_DENIED` path is verified on Android 36; real OS notification firing after granting permission requires native notification integration + physical device verification (`NOT RUN`).
-  4. **3-Button vs. Gesture Navigation & Third-Party Keyboards on Real Phone:** Gesture-navigation emulator SafeArea & Gboard behavior are verified in `52462494906`; physical-phone 3-button nav bar, smaller-DPI displays, and third-party IMEs (SwiftKey / Samsung Keyboard) remain `NOT RUN` until owner device testing.
+  4. **3-Button vs. Gesture Navigation & Third-Party Keyboards on Real Phone:** Gesture-navigation emulator SafeArea & Gboard behavior are verified in `52462494906`; physical-phone 3-button nav bar SafeArea was confirmed visually on the owner's Samsung device running `v0.4.2`; third-party IMEs (SwiftKey / Samsung Keyboard edge cases) remain tracked here.
+
+---
+
+## 5. v0.4.3 (Consolidated UX, Shift Time/Breaks & Monthly Payroll Rules) Android Verification
+
+- **ANDROID 36 + SQLCIPHER VERIFIED (`0` app ANRs across all runs):**
+  - **`v042` + `v0.4.3` Acceptance (run [52542813926](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52542813926), `6m 58s`):** Verified collapsible grouped `AccountPickerField`, Paid/Unpaid `BreakManagementFields` 4-metric preview (`15:00→07:00` `16.0h/15.0h` & `07:00→19:00` `12.0h/11.0h` + `720m` saved shift), Native 24h `TimePickerField` controls, monthly rest days & absence divisor UI, Account Groups, 3-decimal `KWD` isolation, cold restart, and `CIPHERTEXT` DB (`835,584 B`).
+  - **Real `v0.4.1 → v0.4.3` In-Place Upgrade (run [52557499051](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52557499051)):** Upgraded `versionCode 5 → 7` (`schema v4 → v6`) via `adb install -r` without `pm clear`; preserved `2,780.00 EGP`, `PreUpgradeMeal`, `SaraLegacy`, `OpsEng` payroll, dynamic `0.4.3` version display, cold restart, and `CIPHERTEXT` DB (`823,296 B`).
+  - **Phase 4.1 Regression (run [52560925050](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52560925050)):** `phase41-ux-acceptance rc=0`, `823,296 B` `CIPHERTEXT`, `0` ANRs.
+  - **Phase 4 Integrated + Cross-Keystore Fresh-Install Restore (run [52564756243](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52564756243)):** `phase4-integrated rc=0` (`SWAP ROLLBACK OK`) + `phase4-fresh-install-restore rc=0` (`831,488 B` `CIPHERTEXT`, distinct DB SHA-256 `575d5958...` → `ec83e0f4...`, `0` ANRs).
+  - **ARM64 Personal Release APK (run [52566919576](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52566919576), Artifact `18165161337`):** `versionCode=7`, `versionName=0.4.3`, `arm64-v8a`, `test_diagnostics_enabled=0`, `allowBackup=false`, V2 cert `fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c`, SHA-256 `1618cf01f4eb9a32bf8cd1d20370bedceccdb51658fc4762133059d4c1defa22`.
+- **EXPLICITLY `NOT RUN` ON PHYSICAL DEVICE (Never Claimed PASS):**
+  - Native Android 24-hour clock dialog ergonomics on physical Samsung OneUI (`TimePickerField` native trigger verified mounted/rendered on emulator; physical clock dialog interaction awaiting owner test).
+  - Physical-phone `v0.4.2 → v0.4.3` in-place sideload upgrade, App Lock real biometrics (`S01`), Android SAF external picker, and GRANTED OS notification delivery (`W09 / T40`).
