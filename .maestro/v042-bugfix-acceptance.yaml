@@ -586,15 +586,10 @@ appId: com.shiftwallet.app
 - hideKeyboard
 - scrollUntilVisible:
     element:
-      id: work-tpl-preview
-    direction: DOWN
-    timeout: 10000
-- assertVisible: ".*15\\.0.*"
-- scrollUntilVisible:
-    element:
       id: work-create-template-btn
     direction: DOWN
     timeout: 10000
+- assertVisible: ".*15\\.0.*"
 - tapOn:
     id: work-create-template-btn
 - scrollUntilVisible:
@@ -612,9 +607,10 @@ appId: com.shiftwallet.app
     timeout: 15000
 - tapOn:
     id: work-tpl-break-paid-btn
+- hideKeyboard
 - scrollUntilVisible:
     element:
-      id: work-tpl-preview
+      id: work-create-template-btn
     direction: DOWN
     timeout: 10000
 - assertVisible: ".*16\\.0.*"
