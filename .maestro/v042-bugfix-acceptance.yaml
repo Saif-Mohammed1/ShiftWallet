@@ -662,16 +662,16 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: work-shift-break-paid-btn
-- swipe:
-    start: 4%, 80%
-    end: 4%, 35%
+- scrollUntilVisible:
+    element: ".*12\\.0.*"
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*11\\.0.*"
 - scrollUntilVisible:
     element:
       id: work-add-shift-btn
     direction: DOWN
     timeout: 10000
-- assertVisible: ".*12\\.0.*"
-- assertVisible: ".*11\\.0.*"
 - tapOn:
     id: work-add-shift-btn
 - swipe:
@@ -706,10 +706,11 @@ appId: com.shiftwallet.app
     timeout: 15000
 - tapOn:
     id: diag-run-security-check
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: diag-verdict-pass
-    timeout: 20000
+    direction: DOWN
+    timeout: 25000
 - scrollUntilVisible:
     element:
       id: diag-ledger-balanced-pass
