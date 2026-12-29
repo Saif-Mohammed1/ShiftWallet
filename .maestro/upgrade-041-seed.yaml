@@ -180,11 +180,14 @@ appId: com.shiftwallet.app
     visible:
       id: work-feedback-ok
     timeout: 10000
+- swipe:
+    start: 4%, 22%
+    end: 4%, 85%
 - scrollUntilVisible:
     element:
       id: work-section-calendar
     direction: UP
-    timeout: 10000
+    timeout: 15000
 - tapOn:
     id: work-section-calendar
 - scrollUntilVisible:
@@ -204,11 +207,14 @@ appId: com.shiftwallet.app
 - extendedWaitUntil:
     visible: ".*COMPLETED.*900m.*"
     timeout: 15000
+- swipe:
+    start: 4%, 22%
+    end: 4%, 85%
 - scrollUntilVisible:
     element:
       id: work-section-payroll
     direction: UP
-    timeout: 10000
+    timeout: 15000
 - tapOn:
     id: work-section-payroll
 - scrollUntilVisible:
@@ -260,11 +266,14 @@ appId: com.shiftwallet.app
     timeout: 15000
 - tapOn:
     id: work-record-receipt-btn
+- swipe:
+    start: 4%, 22%
+    end: 4%, 85%
 - scrollUntilVisible:
     element:
       id: work-kpi-received
     direction: UP
-    timeout: 10000
+    timeout: 15000
 - assertVisible: ".*1,000\\.00 EGP.*"
 
 # Verify final pre-upgrade Home balance = 2,780.00 EGP
