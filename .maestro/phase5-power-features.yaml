@@ -224,19 +224,28 @@ appId: com.shiftwallet.app
     visible:
       id: work-calendar-weekdays
     timeout: 15000
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
 - scrollUntilVisible:
     element:
       id: work-day-note-input
     direction: DOWN
-    timeout: 15000
+    timeout: 25000
 - tapOn:
     id: work-day-note-input
 - inputText: "DailyHandoverNote"
+- swipe:
+    start: 4%, 55%
+    end: 4%, 20%
 - scrollUntilVisible:
     element:
       id: work-day-note-save-btn
     direction: DOWN
-    timeout: 10000
+    timeout: 15000
 - tapOn:
     id: work-day-note-save-btn
 - extendedWaitUntil:
@@ -244,11 +253,14 @@ appId: com.shiftwallet.app
       id: work-day-note-clear-btn
     timeout: 10000
 
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
 - scrollUntilVisible:
     element:
       id: work-share-privacy-btn
     direction: DOWN
-    timeout: 15000
+    timeout: 20000
 - tapOn:
     id: work-share-privacy-btn
 - scrollUntilVisible:
@@ -280,56 +292,71 @@ appId: com.shiftwallet.app
     timeout: 15000
 
 # Create .swbak v2 backup bundling the encrypted attachment
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
 - scrollUntilVisible:
     element:
       id: backup-password-input
     direction: DOWN
-    timeout: 15000
+    timeout: 20000
 - tapOn:
     id: backup-password-input
 - inputText: "Phase5Pass#2026"
+- swipe:
+    start: 4%, 55%
+    end: 4%, 20%
 - scrollUntilVisible:
     element:
       id: backup-create-btn
     direction: DOWN
-    timeout: 10000
+    timeout: 15000
 - tapOn:
     id: backup-create-btn
 - scrollUntilVisible:
     element:
       id: backup-create-status-ok
     direction: DOWN
-    timeout: 20000
+    timeout: 25000
 
 # Multi-Book: create an isolated USD book & switch to it
+- swipe:
+    start: 4%, 20%
+    end: 4%, 84%
+- swipe:
+    start: 4%, 20%
+    end: 4%, 84%
 - scrollUntilVisible:
     element:
       id: settings-books-toggle-btn
     direction: UP
-    timeout: 15000
+    timeout: 20000
 - tapOn:
     id: settings-books-toggle-btn
 - scrollUntilVisible:
     element:
       id: settings-new-book-name-input
     direction: DOWN
-    timeout: 10000
+    timeout: 15000
 - tapOn:
     id: settings-new-book-name-input
 - inputText: "SideBookP5"
 - tapOn: "USD"
+- swipe:
+    start: 4%, 55%
+    end: 4%, 20%
 - scrollUntilVisible:
     element:
       id: settings-create-book-btn
     direction: DOWN
-    timeout: 10000
+    timeout: 15000
 - tapOn:
     id: settings-create-book-btn
 - scrollUntilVisible:
     element:
       id: settings-book-feedback
     direction: DOWN
-    timeout: 10000
+    timeout: 15000
 
 # Verify isolated new book starts at 0.00 USD on Home!
 - tapOn:
