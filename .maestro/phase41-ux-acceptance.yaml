@@ -47,6 +47,12 @@ appId: com.shiftwallet.app
 - tapOn:
     id: finance-account-name-input
 - inputText: "Cash"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-opening-balance-input
+    direction: DOWN
+    timeout: 10000
 - tapOn:
     id: finance-opening-balance-input
 - inputText: "1000"
