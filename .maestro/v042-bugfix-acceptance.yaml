@@ -592,6 +592,9 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: work-tpl-break-paid-btn
+- swipe:
+    start: 4%, 80%
+    end: 4%, 30%
 - scrollUntilVisible:
     element:
       id: work-create-template-btn
@@ -605,6 +608,9 @@ appId: com.shiftwallet.app
 - assertVisible: ".*15\\.0.*"
 - tapOn:
     id: work-create-template-btn
+- swipe:
+    start: 4%, 80%
+    end: 4%, 25%
 - scrollUntilVisible:
     element: ".*Night16.*"
     direction: DOWN
@@ -653,6 +659,9 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: work-shift-break-paid-btn
+- swipe:
+    start: 4%, 80%
+    end: 4%, 35%
 - scrollUntilVisible:
     element:
       id: work-add-shift-btn
@@ -663,8 +672,8 @@ appId: com.shiftwallet.app
 - tapOn:
     id: work-add-shift-btn
 - swipe:
-    start: 50%, 82%
-    end: 50%, 20%
+    start: 4%, 82%
+    end: 4%, 20%
 - scrollUntilVisible:
     element: ".*720m.*"
     direction: DOWN
