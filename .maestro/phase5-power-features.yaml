@@ -109,9 +109,10 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: rule-create-btn
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: rules-feedback-ok
+    direction: UP
     timeout: 10000
 - scrollUntilVisible:
     element:
@@ -120,15 +121,22 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: rule-preview-btn
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: rule-preview-box
+    direction: DOWN
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: rule-apply-all-btn
+    direction: UP
     timeout: 10000
 - tapOn:
     id: rule-apply-all-btn
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: rules-feedback-ok
+    direction: UP
     timeout: 10000
 - tapOn:
     id: modal-close-btn
@@ -158,8 +166,9 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: txn-attach-receipt-btn
-- extendedWaitUntil:
-    visible: ".*receipt_.*"
+- scrollUntilVisible:
+    element: ".*receipt_.*"
+    direction: UP
     timeout: 10000
 - tapOn:
     id: modal-close-btn
@@ -232,7 +241,7 @@ appId: com.shiftwallet.app
     id: work-day-note-save-btn
 - extendedWaitUntil:
     visible:
-      id: work-feedback-ok
+      id: work-day-note-clear-btn
     timeout: 10000
 
 - scrollUntilVisible:
@@ -242,15 +251,22 @@ appId: com.shiftwallet.app
     timeout: 15000
 - tapOn:
     id: work-share-privacy-btn
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: work-ics-status
+    direction: DOWN
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: work-export-ics-btn
+    direction: UP
     timeout: 10000
 - tapOn:
     id: work-export-ics-btn
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: work-ics-status
+    direction: DOWN
     timeout: 10000
 
 # =========================================================
@@ -279,9 +295,10 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: backup-create-btn
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: backup-create-status-ok
+    direction: DOWN
     timeout: 20000
 
 # Multi-Book: create an isolated USD book & switch to it
@@ -308,9 +325,10 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: settings-create-book-btn
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: settings-book-feedback
+    direction: DOWN
     timeout: 10000
 
 # Verify isolated new book starts at 0.00 USD on Home!
