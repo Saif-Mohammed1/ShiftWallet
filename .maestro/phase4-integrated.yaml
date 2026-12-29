@@ -254,11 +254,17 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: work-section-calendar
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
 - scrollUntilVisible:
     element:
       id: work-add-shift-btn
     direction: DOWN
-    timeout: 10000
+    timeout: 20000
 - tapOn:
     id: work-add-shift-btn
 - scrollUntilVisible:

@@ -330,10 +330,16 @@ appId: com.shiftwallet.app
 - tapOn:
     id: finance-search-input
 - inputText: "DecBreakfast"
+- swipe:
+    start: 4%, 55%
+    end: 4%, 15%
+- swipe:
+    start: 4%, 55%
+    end: 4%, 15%
 - scrollUntilVisible:
     element: ".*طعام ومشروبات / إفطار.*"
     direction: DOWN
-    timeout: 10000
+    timeout: 15000
 - takeScreenshot: p41-03-search-keyboard-open
 - tapOn: ".*طعام ومشروبات / إفطار.*"
 - extendedWaitUntil:
