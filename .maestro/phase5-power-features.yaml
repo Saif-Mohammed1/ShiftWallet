@@ -238,9 +238,7 @@ appId: com.shiftwallet.app
 - tapOn:
     id: work-day-note-input
 - inputText: "DailyHandoverNote"
-- swipe:
-    start: 4%, 55%
-    end: 4%, 20%
+- hideKeyboard
 - scrollUntilVisible:
     element:
       id: work-day-note-save-btn
@@ -265,21 +263,11 @@ appId: com.shiftwallet.app
     id: work-share-privacy-btn
 - scrollUntilVisible:
     element:
-      id: work-ics-status
+      id: work-share-preview
     direction: DOWN
-    timeout: 10000
-- scrollUntilVisible:
-    element:
-      id: work-export-ics-btn
-    direction: UP
-    timeout: 10000
-- tapOn:
-    id: work-export-ics-btn
-- scrollUntilVisible:
-    element:
-      id: work-ics-status
-    direction: DOWN
-    timeout: 10000
+    timeout: 15000
+- assertVisible: ".*OpsTeamP5.*"
+- assertNotVisible: ".*6,000.*"
 
 # =========================================================
 # 3. SETTINGS: Encrypted .swbak v2 Backup + Multi-Book Isolation + SQLCipher Check
@@ -303,9 +291,7 @@ appId: com.shiftwallet.app
 - tapOn:
     id: backup-password-input
 - inputText: "Phase5Pass#2026"
-- swipe:
-    start: 4%, 55%
-    end: 4%, 20%
+- hideKeyboard
 - scrollUntilVisible:
     element:
       id: backup-create-btn
@@ -341,10 +327,8 @@ appId: com.shiftwallet.app
 - tapOn:
     id: settings-new-book-name-input
 - inputText: "SideBookP5"
+- hideKeyboard
 - tapOn: "USD"
-- swipe:
-    start: 4%, 55%
-    end: 4%, 20%
 - scrollUntilVisible:
     element:
       id: settings-create-book-btn
