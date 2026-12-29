@@ -122,7 +122,11 @@ appId: com.shiftwallet.app
     id: txn-category-search-input
 - inputText: "Salary Payment"
 - hideKeyboard
-- tapOn: ".*صرف راتب.*"
+- scrollUntilVisible:
+    element: "راتب / صرف راتب"
+    direction: DOWN
+    timeout: 10000
+- tapOn: "راتب / صرف راتب"
 - scrollUntilVisible:
     element:
       id: txn-note-input
@@ -165,7 +169,11 @@ appId: com.shiftwallet.app
     id: txn-category-search-input
 - inputText: "Breakfast"
 - hideKeyboard
-- tapOn: ".*إفطار.*"
+- scrollUntilVisible:
+    element: "طعام ومشروبات / إفطار"
+    direction: DOWN
+    timeout: 10000
+- tapOn: "طعام ومشروبات / إفطار"
 - scrollUntilVisible:
     element:
       id: txn-note-input
@@ -207,7 +215,11 @@ appId: com.shiftwallet.app
     id: txn-category-search-input
 - inputText: "Taxi"
 - hideKeyboard
-- tapOn: ".*تاكسي.*"
+- scrollUntilVisible:
+    element: "مواصلات وتنقل / تاكسي وتطبيقات توصيل"
+    direction: DOWN
+    timeout: 10000
+- tapOn: "مواصلات وتنقل / تاكسي وتطبيقات توصيل"
 - scrollUntilVisible:
     element:
       id: txn-note-input
@@ -349,7 +361,11 @@ appId: com.shiftwallet.app
     id: txn-category-search-input
 - inputText: "Dinner"
 - hideKeyboard
-- tapOn: ".*عشاء.*"
+- scrollUntilVisible:
+    element: "طعام ومشروبات / عشاء"
+    direction: DOWN
+    timeout: 10000
+- tapOn: "طعام ومشروبات / عشاء"
 - scrollUntilVisible:
     element:
       id: txn-note-input
@@ -386,19 +402,23 @@ appId: com.shiftwallet.app
 - assertVisible: ".*500\\.00 EGP.*"
 - assertVisible: ".*200\\.00 EGP.*"
 - scrollUntilVisible:
-    element: ".*طعام ومشروبات.*"
+    element: "طعام ومشروبات \\(1\\)"
     direction: DOWN
     timeout: 10000
-- assertVisible: ".*طعام ومشروبات.*"
+- assertVisible: "طعام ومشروبات \\(1\\)"
 - assertVisible: ".*60%.*"
 - scrollUntilVisible:
-    element: ".*مواصلات وتنقل.*"
+    element: "مواصلات وتنقل \\(1\\)"
     direction: DOWN
     timeout: 10000
 - assertVisible: ".*40%.*"
 - takeScreenshot: p41-04-reports-spending-bars
 # Expand Food & Drinks parent bar & drill down into Finance Ledger
-- tapOn: ".*طعام ومشروبات.*"
+- scrollUntilVisible:
+    element: "طعام ومشروبات \\(1\\)"
+    direction: UP
+    timeout: 10000
+- tapOn: "طعام ومشروبات \\(1\\)"
 - scrollUntilVisible:
     element: ".*عرض معاملات.*"
     direction: DOWN
