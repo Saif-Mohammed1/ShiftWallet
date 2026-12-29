@@ -296,13 +296,19 @@ appId: com.shiftwallet.app
 - assertVisible: ".*PERMISSION_DENIED.*"
 
 - swipe:
-    start: 4%, 22%
-    end: 4%, 85%
+    start: 4%, 20%
+    end: 4%, 84%
+- swipe:
+    start: 4%, 20%
+    end: 4%, 84%
+- swipe:
+    start: 4%, 20%
+    end: 4%, 84%
 - scrollUntilVisible:
     element:
       id: work-section-payroll
     direction: UP
-    timeout: 15000
+    timeout: 20000
 - tapOn:
     id: work-section-payroll
 - scrollUntilVisible:
