@@ -388,8 +388,12 @@ appId: com.shiftwallet.app
 - tapOn:
     id: people-account-picker-trigger
 - scrollUntilVisible:
-    element: ".*Cash • نقدي.*"
+    element: ".*مدخرات خاصة \\(1\\).*"
     direction: DOWN
+    timeout: 10000
+- tapOn: ".*مدخرات خاصة \\(1\\).*"
+- extendedWaitUntil:
+    visible: ".*Cash • نقدي.*"
     timeout: 10000
 - tapOn: ".*Cash • نقدي.*"
 - scrollUntilVisible:
