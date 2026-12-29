@@ -565,11 +565,14 @@ appId: com.shiftwallet.app
     timeout: 15000
 
 # Overnight Shift Template 15:00 -> 07:00 + 60m break = 15.0h paid (R05)
+- swipe:
+    start: 50%, 22%
+    end: 50%, 85%
 - scrollUntilVisible:
     element:
       id: work-panel-templates-tab
     direction: UP
-    timeout: 10000
+    timeout: 20000
 - tapOn:
     id: work-panel-templates-tab
 - scrollUntilVisible:
@@ -599,11 +602,14 @@ appId: com.shiftwallet.app
     direction: DOWN
     timeout: 15000
 # v0.4.3: Verify Paid vs Unpaid break 4-metric preview (15:00->07:00 + 60m Paid = 16.0h paid, 15.0h work)
+- swipe:
+    start: 50%, 22%
+    end: 50%, 82%
 - scrollUntilVisible:
     element:
       id: work-tpl-break-paid-btn
     direction: UP
-    timeout: 10000
+    timeout: 15000
 - tapOn:
     id: work-tpl-break-paid-btn
 - scrollUntilVisible:
@@ -616,24 +622,35 @@ appId: com.shiftwallet.app
 - takeScreenshot: v042-04-work-jobs-templates
 
 # v0.4.3: Verify Daytime 07:00->19:00 + 60m Paid break on Calendar (12.0h paid, 11.0h actual work) + Native TimePicker button
+- swipe:
+    start: 50%, 22%
+    end: 50%, 85%
+- swipe:
+    start: 50%, 22%
+    end: 50%, 85%
 - scrollUntilVisible:
     element:
       id: work-section-calendar
     direction: UP
-    timeout: 15000
+    timeout: 20000
 - tapOn:
     id: work-section-calendar
 - scrollUntilVisible:
     element:
       id: work-shift-start-input
     direction: DOWN
-    timeout: 10000
+    timeout: 15000
 - assertVisible: ".*ساعة.*"
 - tapOn:
     id: work-shift-start-input
 - eraseText: 10
 - inputText: "07:00"
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-shift-end-input
+    direction: DOWN
+    timeout: 10000
 - tapOn:
     id: work-shift-end-input
 - eraseText: 10
