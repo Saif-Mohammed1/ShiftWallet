@@ -2283,19 +2283,34 @@ export class LedgerService {
    * reactivates the parent in the same transaction so the subcategory is immediately reachable.
    */
   async unarchiveCategory(bookId: string, categoryId: string): Promise<void> {
-    const existing = await this.driver.get<{ id: string; parent_id: string | null; name_en: string }>(
-      'SELECT id, parent_id, name_en FROM categories WHERE id = ? AND book_id = ?',
+    const existing = await this.driver.get<{
+      id: string;
+      parent_id: string | null;
+      name_en: string;
+      archived_at_utc: string | null;
+    }>(
+      'SELECT id, parent_id, name_en, archived_at_utc FROM categories WHERE id = ? AND book_id = ?',
       [categoryId, bookId],
     );
     if (!existing) {
       throw new DomainError('CATEGORY_NOT_FOUND', `Category not found: ${categoryId}`);
     }
     await this.driver.transaction(async (tx) => {
+      let cascadedChildrenReactivated = 0;
       if (existing.parent_id !== null) {
         await tx.run(
           'UPDATE categories SET archived_at_utc = NULL WHERE id = ? AND book_id = ?',
           [existing.parent_id, bookId],
         );
+      } else if (existing.archived_at_utc !== null) {
+        // Reactivate children that were cascade-archived together with this parent (same timestamp),
+        // without overriding children the user archived separately earlier.
+        const res = await tx.run(
+          `UPDATE categories SET archived_at_utc = NULL
+           WHERE parent_id = ? AND book_id = ? AND archived_at_utc = ?`,
+          [categoryId, bookId, existing.archived_at_utc],
+        );
+        cascadedChildrenReactivated = res.rowsAffected;
       }
       await tx.run('UPDATE categories SET archived_at_utc = NULL WHERE id = ? AND book_id = ?', [
         categoryId,
@@ -2308,7 +2323,11 @@ export class LedgerService {
         categoryId,
         'UNARCHIVE',
         { archived: true },
-        { archived: false, parentReactivated: existing.parent_id !== null },
+        {
+          archived: false,
+          parentReactivated: existing.parent_id !== null,
+          cascadedChildrenReactivated,
+        },
       );
     });
   }

@@ -332,6 +332,12 @@ describe('v0.4.2 Consolidated Bugfix & UX Acceptance Suite (R02–R08, R12–R13
       expect(activeAfterUnarch.some((c) => c.id === childSub.id)).toBe(true);
       expect(activeAfterUnarch.some((c) => c.id === foodParent.id)).toBe(true);
 
+      // Archiving parent and then unarchiving parent MUST reactivate cascade-archived children together!
+      await ledger.archiveCategory(bookId, foodParent.id);
+      expect((await ledger.listCategories(bookId, 'EXPENSE')).some((c) => c.id === childSub.id)).toBe(false);
+      await ledger.unarchiveCategory(bookId, foodParent.id);
+      expect((await ledger.listCategories(bookId, 'EXPENSE')).some((c) => c.id === childSub.id)).toBe(true);
+
       // Tag archive & reactivate
       const tag = await ledger.createTag({ bookId, nameEn: 'WorkTrip', nameAr: 'رحلة عمل' });
       await ledger.archiveTag(bookId, tag.id);
