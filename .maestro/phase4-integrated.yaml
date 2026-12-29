@@ -116,18 +116,13 @@ appId: com.shiftwallet.app
 # Egyptian Gameya T11: 50,000 (10x5,000), pay 3 turns (15,000), record payout (50,000) -> Cash=54,000, Rec=0, Liab=35,000!
 - scrollUntilVisible:
     element:
-      id: gameya-name-input
+      id: gameya-create-btn
     direction: DOWN
     timeout: 15000
 - tapOn:
     id: gameya-name-input
 - inputText: "Family"
 - hideKeyboard
-- scrollUntilVisible:
-    element:
-      id: gameya-installment-input
-    direction: DOWN
-    timeout: 10000
 - tapOn:
     id: gameya-installment-input
 - inputText: "5000"
@@ -355,11 +350,14 @@ appId: com.shiftwallet.app
 - assertVisible: ".*55,000\\.00.*"
 - scrollUntilVisible:
     element:
+      id: home-work-profitability
+    direction: DOWN
+    timeout: 10000
+- scrollUntilVisible:
+    element:
       id: home-upcoming-obligations
     direction: DOWN
     timeout: 10000
-- assertVisible:
-    id: home-work-profitability
 
 # 5. Live Reports: Overview + Work Profit + Non-Posting Forecast Scenario (T38)
 - tapOn:
@@ -368,8 +366,16 @@ appId: com.shiftwallet.app
     visible:
       id: screen-reports
     timeout: 15000
-- assertVisible:
-    id: reports-savings-rate
+- scrollUntilVisible:
+    element:
+      id: reports-savings-rate
+    direction: DOWN
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: reports-section-work
+    direction: UP
+    timeout: 10000
 - tapOn:
     id: reports-section-work
 - extendedWaitUntil:
@@ -384,7 +390,7 @@ appId: com.shiftwallet.app
     timeout: 15000
 - scrollUntilVisible:
     element:
-      id: forecast-scenario-name-input
+      id: forecast-scenario-create-btn
     direction: DOWN
     timeout: 10000
 - tapOn:
@@ -449,12 +455,12 @@ appId: com.shiftwallet.app
       id: diag-swap-selftest-pass
     timeout: 20000
 
-# Create encrypted .swbak of FULL integrated DB (Finance + Work + Payroll + Gameya + Bills + Forecast + Reminders)
+# Create encrypted .swbak of FULL integrated DB (Backup card is ABOVE Security card in Phase 4.1!)
 - scrollUntilVisible:
     element:
       id: backup-password-input
-    direction: DOWN
-    timeout: 10000
+    direction: UP
+    timeout: 15000
 - tapOn:
     id: backup-password-input
 - inputText: "Phase4Pass2026!"
@@ -475,8 +481,17 @@ appId: com.shiftwallet.app
 # Mutate with decoy 500 expense in Finance -> Liquid drops to 54,500.00
 - tapOn:
     id: tab-finance
+- scrollUntilVisible:
+    element:
+      id: finance-section-ledger
+    direction: UP
+    timeout: 10000
 - tapOn:
     id: finance-section-ledger
+- extendedWaitUntil:
+    visible:
+      id: finance-add-txn-btn
+    timeout: 10000
 - tapOn:
     id: finance-add-txn-btn
 - extendedWaitUntil:
@@ -494,6 +509,15 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: txn-save-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
 - assertVisible: ".*54,500\\.00.*"
 
 # Atomic Restore integrated .swbak -> Wait for AppBootstrapProvider reload -> Cold restart -> Verify 55,000.00 & integrated DB survived!
@@ -527,8 +551,11 @@ appId: com.shiftwallet.app
 - assertVisible: ".*55,000\\.00.*"
 - scrollUntilVisible:
     element:
+      id: home-work-profitability
+    direction: DOWN
+    timeout: 10000
+- scrollUntilVisible:
+    element:
       id: home-upcoming-obligations
     direction: DOWN
     timeout: 10000
-- assertVisible:
-    id: home-work-profitability
