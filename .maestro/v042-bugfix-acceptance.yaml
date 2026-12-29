@@ -372,6 +372,11 @@ appId: com.shiftwallet.app
 - extendedWaitUntil:
     visible: ".*SaraP2 \\(3\\).*"
     timeout: 10000
+- hideKeyboard
+# Swipe starting from lower area (82% -> 20%) so touch-down does not focus people-name-input at y=50%
+- swipe:
+    start: 50%, 82%
+    end: 50%, 20%
 - scrollUntilVisible:
     element:
       id: people-amount-input
@@ -401,6 +406,10 @@ appId: com.shiftwallet.app
 - assertVisible: ".*200\\.00 EGP.*"
 - takeScreenshot: v042-03-people-selection
 # Switch to Person 1 (AhmedP1) -> MUST still be 0.00!
+- scrollUntilVisible:
+    element: "AhmedP1"
+    direction: UP
+    timeout: 10000
 - tapOn: "AhmedP1"
 - extendedWaitUntil:
     visible: ".*AhmedP1 \\(3\\).*"
@@ -509,11 +518,21 @@ appId: com.shiftwallet.app
     id: work-rate-new-amount-input
 - inputText: "7000"
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-add-rate-version-btn
+    direction: DOWN
+    timeout: 10000
 - tapOn:
     id: work-add-rate-version-btn
 - extendedWaitUntil:
     visible:
+      id: work-feedback-ok
+    timeout: 10000
+- scrollUntilVisible:
+    element:
       id: work-rate-history-list
+    direction: DOWN
     timeout: 10000
 - assertVisible: ".*7,000\\.00 EGP.*"
 
@@ -527,14 +546,19 @@ appId: com.shiftwallet.app
     id: work-panel-templates-tab
 - scrollUntilVisible:
     element:
-      id: work-tpl-preview
+      id: work-tpl-name-input
     direction: DOWN
     timeout: 10000
-- assertVisible: ".*15\\.0.*"
 - tapOn:
     id: work-tpl-name-input
 - inputText: "Night16"
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-tpl-preview
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*15\\.0.*"
 - scrollUntilVisible:
     element:
       id: work-create-template-btn
@@ -543,7 +567,12 @@ appId: com.shiftwallet.app
 - tapOn:
     id: work-create-template-btn
 - extendedWaitUntil:
-    visible: ".*Night16.*"
+    visible:
+      id: work-feedback-ok
+    timeout: 10000
+- scrollUntilVisible:
+    element: ".*Night16.*"
+    direction: DOWN
     timeout: 10000
 - takeScreenshot: v042-04-work-jobs-templates
 
