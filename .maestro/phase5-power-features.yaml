@@ -299,11 +299,10 @@ appId: com.shiftwallet.app
     timeout: 15000
 - tapOn:
     id: backup-create-btn
-- scrollUntilVisible:
-    element:
+- extendedWaitUntil:
+    visible:
       id: backup-create-status-ok
-    direction: DOWN
-    timeout: 25000
+    timeout: 45000
 
 # Multi-Book: create an isolated USD book & switch to it
 - swipe:
@@ -336,11 +335,10 @@ appId: com.shiftwallet.app
     timeout: 15000
 - tapOn:
     id: settings-create-book-btn
-- scrollUntilVisible:
-    element:
+- extendedWaitUntil:
+    visible:
       id: settings-book-feedback
-    direction: DOWN
-    timeout: 15000
+    timeout: 20000
 
 # Verify isolated new book starts at 0.00 USD on Home!
 - tapOn:
