@@ -114,7 +114,7 @@ appId: com.shiftwallet.app
     id: currency-search-input
 - inputText: "KWD"
 - hideKeyboard
-- tapOn: ".*KWD.*"
+- tapOn: "دينار كويتي"
 - scrollUntilVisible:
     element:
       id: finance-opening-balance-input
@@ -307,10 +307,10 @@ appId: com.shiftwallet.app
     id: finance-search-input
 - inputText: "V042Meal"
 - scrollUntilVisible:
-    element: ".*V042Meal.*"
+    element: ".*طعام ومشروبات / إفطار.*"
     direction: DOWN
     timeout: 10000
-- tapOn: ".*V042Meal.*"
+- tapOn: ".*طعام ومشروبات / إفطار.*"
 - extendedWaitUntil:
     visible:
       id: finance-txn-detail-modal
