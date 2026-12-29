@@ -143,8 +143,10 @@ appId: com.shiftwallet.app
 - tapOn:
     id: cat-mgr-search-input
 - inputText: "إفطار"
-- extendedWaitUntil:
-    visible: "أرشفة"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "أرشفة"
+    direction: DOWN
     timeout: 10000
 - tapOn: "أرشفة"
 - extendedWaitUntil:
@@ -183,6 +185,11 @@ appId: com.shiftwallet.app
 - extendedWaitUntil:
     visible:
       id: account-groups-modal
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: group-name-ar-input
+    direction: DOWN
     timeout: 10000
 - tapOn:
     id: group-name-ar-input
