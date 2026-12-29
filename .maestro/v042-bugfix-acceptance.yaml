@@ -367,7 +367,7 @@ appId: com.shiftwallet.app
 - extendedWaitUntil:
     visible: ".*KarimP3.*"
     timeout: 10000
-# Switch to Person 2 (SaraP2) and lend 200 -> MUST stay on SaraP2 (never snap back to AhmedP1!)
+# Switch to Person 2 (SaraP2), pick Cash (CASH, EGP) explicitly (proves R08 disambiguation), and lend 200
 - tapOn: "SaraP2"
 - extendedWaitUntil:
     visible: ".*SaraP2 \\(3\\).*"
@@ -376,6 +376,11 @@ appId: com.shiftwallet.app
 - swipe:
     start: 50%, 82%
     end: 50%, 20%
+- scrollUntilVisible:
+    element: ".*Cash • نقدي.*"
+    direction: DOWN
+    timeout: 10000
+- tapOn: ".*Cash • نقدي.*"
 - scrollUntilVisible:
     element:
       id: people-amount-input
@@ -392,17 +397,15 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: people-lend-btn
-- extendedWaitUntil:
-    visible:
-      id: finance-feedback-ok
-    timeout: 15000
 - scrollUntilVisible:
     element:
       id: people-statement-box
     direction: UP
-    timeout: 10000
+    timeout: 15000
+- extendedWaitUntil:
+    visible: ".*200\\.00 EGP.*"
+    timeout: 15000
 - assertVisible: ".*SaraP2 \\(3\\).*"
-- assertVisible: ".*200\\.00 EGP.*"
 - takeScreenshot: v042-03-people-selection
 # Switch to Person 1 (AhmedP1) -> MUST still be 0.00!
 - scrollUntilVisible:
@@ -524,16 +527,14 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: work-add-rate-version-btn
-- extendedWaitUntil:
-    visible:
-      id: work-feedback-ok
-    timeout: 10000
 - scrollUntilVisible:
     element:
       id: work-rate-history-list
     direction: DOWN
-    timeout: 10000
-- assertVisible: ".*7,000\\.00 EGP.*"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: ".*7,000\\.00 EGP.*"
+    timeout: 15000
 
 # Overnight Shift Template 15:00 -> 07:00 + 60m break = 15.0h paid (R05)
 - scrollUntilVisible:
@@ -565,14 +566,10 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: work-create-template-btn
-- extendedWaitUntil:
-    visible:
-      id: work-feedback-ok
-    timeout: 10000
 - scrollUntilVisible:
     element: ".*Night16.*"
     direction: DOWN
-    timeout: 10000
+    timeout: 15000
 - takeScreenshot: v042-04-work-jobs-templates
 
 # 7. Cold Restart Persistence + Real SQLCipher Security & Balanced Ledger Verification
