@@ -3,12 +3,14 @@ import { migration001FoundationLedger } from './001_foundation_ledger';
 import { migration002Phase2FinanceAndBudgets } from './002_phase2_finance_and_budgets';
 import { migration003Phase3WorkCore } from './003_phase3_work_core';
 import { migration004Phase4IntegratedProduct } from './004_phase4_integrated_product';
+import { migration005AccountGroups } from './005_v042_account_groups';
 
 export const MIGRATIONS: readonly Migration[] = Object.freeze([
   migration001FoundationLedger,
   migration002Phase2FinanceAndBudgets,
   migration003Phase3WorkCore,
   migration004Phase4IntegratedProduct,
+  migration005AccountGroups,
 ]);
 
-export const LATEST_SCHEMA_VERSION = 4;
+export const LATEST_SCHEMA_VERSION = 5;

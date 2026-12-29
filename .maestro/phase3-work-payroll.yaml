@@ -66,10 +66,15 @@ appId: com.shiftwallet.app
     timeout: 15000
 - tapOn:
     id: work-section-jobs
-- scrollUntilVisible:
-    element:
+- extendedWaitUntil:
+    visible:
+      id: work-open-create-job-btn
+    timeout: 10000
+- tapOn:
+    id: work-open-create-job-btn
+- extendedWaitUntil:
+    visible:
       id: work-job-title-input
-    direction: DOWN
     timeout: 10000
 - tapOn:
     id: work-job-title-input

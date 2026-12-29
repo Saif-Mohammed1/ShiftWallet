@@ -467,11 +467,59 @@ export class WorkCoreService {
     return rows.map(mapJob);
   }
 
+  async updateJob(
+    jobId: string,
+    patch: {
+      readonly titleEn?: string;
+      readonly titleAr?: string;
+      readonly employerName?: string;
+      readonly workplaceName?: string | null;
+      readonly colorHex?: string;
+      readonly cutoffDay?: number;
+      readonly note?: string | null;
+    },
+  ): Promise<JobRecord> {
+    const existing = await this.getJobOrThrow(jobId);
+    const nextEn = patch.titleEn !== undefined ? patch.titleEn.trim() : existing.titleEn;
+    const nextAr = patch.titleAr !== undefined ? patch.titleAr.trim() : existing.titleAr;
+    if (!nextEn && !nextAr) {
+      throw new DomainError('INVALID_INPUT', 'Job title cannot be empty');
+    }
+    const finalEn = nextEn || nextAr;
+    const finalAr = nextAr || nextEn;
+    const nextEmployer =
+      patch.employerName !== undefined ? patch.employerName.trim() || finalEn : existing.employerName;
+    const nextWorkplace =
+      patch.workplaceName !== undefined ? patch.workplaceName : existing.workplaceName;
+    const nextColor = patch.colorHex ?? existing.colorHex;
+    const nextCutoff = patch.cutoffDay ?? existing.cutoffDay;
+    const nextNote = patch.note !== undefined ? patch.note : existing.note;
+    const now = this.clock.nowIso();
+
+    await this.driver.run(
+      `UPDATE jobs
+       SET title_en = ?, title_ar = ?, employer_name = ?, workplace_name = ?,
+           color_hex = ?, cutoff_day = ?, note = ?, updated_at_utc = ?
+       WHERE id = ?`,
+      [finalEn, finalAr, nextEmployer, nextWorkplace, nextColor, nextCutoff, nextNote, now, jobId],
+    );
+    return this.getJobOrThrow(jobId);
+  }
+
   async archiveJob(jobId: string): Promise<void> {
     const job = await this.getJobOrThrow(jobId);
     const now = this.clock.nowIso();
     await this.driver.run('UPDATE jobs SET archived_at_utc = ?, updated_at_utc = ? WHERE id = ?', [
       now,
+      now,
+      job.id,
+    ]);
+  }
+
+  async unarchiveJob(jobId: string): Promise<void> {
+    const job = await this.getJobOrThrow(jobId);
+    const now = this.clock.nowIso();
+    await this.driver.run('UPDATE jobs SET archived_at_utc = NULL, updated_at_utc = ? WHERE id = ?', [
       now,
       job.id,
     ]);
@@ -678,12 +726,122 @@ export class WorkCoreService {
     return mapTemplate(row!);
   }
 
-  async listShiftTemplates(jobId: string): Promise<readonly ShiftTemplateRecord[]> {
+  async listShiftTemplates(
+    jobId: string,
+    includeArchived = false,
+  ): Promise<readonly ShiftTemplateRecord[]> {
     const rows = await this.driver.all<TemplateRow>(
-      'SELECT * FROM shift_templates WHERE job_id = ? AND archived_at_utc IS NULL ORDER BY created_at_utc ASC',
+      includeArchived
+        ? 'SELECT * FROM shift_templates WHERE job_id = ? ORDER BY created_at_utc ASC'
+        : 'SELECT * FROM shift_templates WHERE job_id = ? AND archived_at_utc IS NULL ORDER BY created_at_utc ASC',
       [jobId],
     );
     return rows.map(mapTemplate);
+  }
+
+  /**
+   * Edits a shift template's definition for FUTURE shifts only — strictly NEVER mutates
+   * already-created historical shifts (Section 3.4 / R05).
+   */
+  async updateShiftTemplate(
+    templateId: string,
+    patch: {
+      readonly nameEn?: string;
+      readonly nameAr?: string;
+      readonly abbreviation?: string;
+      readonly colorHex?: string;
+      readonly startLocalMin?: number;
+      readonly durationMin?: number;
+      readonly unpaidBreakMin?: number;
+      readonly paidBreakMin?: number;
+      readonly isOffDay?: boolean;
+      readonly defaultNote?: string | null;
+    },
+  ): Promise<ShiftTemplateRecord> {
+    const existing = await this.driver.get<TemplateRow>(
+      'SELECT * FROM shift_templates WHERE id = ?',
+      [templateId],
+    );
+    if (!existing) {
+      throw new DomainError('SHIFT_TEMPLATE_NOT_FOUND', `Shift template "${templateId}" not found`);
+    }
+    const nextEn = patch.nameEn !== undefined ? patch.nameEn.trim() : existing.name_en;
+    const nextAr = patch.nameAr !== undefined ? patch.nameAr.trim() : existing.name_ar;
+    if (!nextEn && !nextAr) {
+      throw new DomainError('INVALID_INPUT', 'Shift template name cannot be empty');
+    }
+    const finalEn = nextEn || nextAr;
+    const finalAr = nextAr || nextEn;
+    const nextAbbr =
+      patch.abbreviation !== undefined
+        ? patch.abbreviation.trim().slice(0, 8) || existing.abbreviation
+        : existing.abbreviation;
+    const nextStart = patch.startLocalMin ?? existing.start_local_min;
+    const nextDur = patch.durationMin ?? existing.duration_min;
+    const nextUnpaid = patch.unpaidBreakMin ?? existing.unpaid_break_min;
+    const nextPaid = patch.paidBreakMin ?? existing.paid_break_min;
+    if (nextStart < 0 || nextStart >= 1440) {
+      throw new DomainError('SHIFT_INVALID_TIME_RANGE', `startLocalMin out of range: ${nextStart}`);
+    }
+    if (nextDur <= 0 || nextDur > 1440) {
+      throw new DomainError('SHIFT_INVALID_TIME_RANGE', `durationMin out of range: ${nextDur}`);
+    }
+    if (nextUnpaid < 0 || nextPaid < 0 || nextUnpaid + nextPaid >= nextDur) {
+      throw new DomainError('SHIFT_BREAK_OUT_OF_RANGE', 'Breaks cannot equal or exceed shift duration');
+    }
+
+    await this.driver.run(
+      `UPDATE shift_templates
+       SET name_en = ?, name_ar = ?, abbreviation = ?, color_hex = ?,
+           start_local_min = ?, duration_min = ?, unpaid_break_min = ?, paid_break_min = ?,
+           is_off_day = ?, default_note = ?
+       WHERE id = ?`,
+      [
+        finalEn,
+        finalAr,
+        nextAbbr,
+        patch.colorHex ?? existing.color_hex,
+        nextStart,
+        nextDur,
+        nextUnpaid,
+        nextPaid,
+        patch.isOffDay !== undefined ? (patch.isOffDay ? 1 : 0) : existing.is_off_day,
+        patch.defaultNote !== undefined ? patch.defaultNote : existing.default_note,
+        templateId,
+      ],
+    );
+    const updated = await this.driver.get<TemplateRow>(
+      'SELECT * FROM shift_templates WHERE id = ?',
+      [templateId],
+    );
+    return mapTemplate(updated!);
+  }
+
+  async archiveShiftTemplate(templateId: string): Promise<void> {
+    const existing = await this.driver.get<{ id: string }>(
+      'SELECT id FROM shift_templates WHERE id = ?',
+      [templateId],
+    );
+    if (!existing) {
+      throw new DomainError('SHIFT_TEMPLATE_NOT_FOUND', `Shift template "${templateId}" not found`);
+    }
+    await this.driver.run('UPDATE shift_templates SET archived_at_utc = ? WHERE id = ?', [
+      this.clock.nowIso(),
+      templateId,
+    ]);
+  }
+
+  async unarchiveShiftTemplate(templateId: string): Promise<void> {
+    const existing = await this.driver.get<{ id: string }>(
+      'SELECT id FROM shift_templates WHERE id = ?',
+      [templateId],
+    );
+    if (!existing) {
+      throw new DomainError('SHIFT_TEMPLATE_NOT_FOUND', `Shift template "${templateId}" not found`);
+    }
+    await this.driver.run('UPDATE shift_templates SET archived_at_utc = NULL WHERE id = ?', [
+      templateId,
+    ]);
   }
 
   /**

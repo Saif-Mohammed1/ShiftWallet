@@ -24,15 +24,58 @@ export interface CurrencyDefinition {
 }
 
 export const DEFAULT_CURRENCIES: readonly CurrencyDefinition[] = Object.freeze([
+  // Egypt & MENA / Arab World
   { code: 'EGP', minorUnit: 2, symbol: 'EGP', nameEn: 'Egyptian Pound', nameAr: 'جنيه مصري' },
-  { code: 'USD', minorUnit: 2, symbol: '$', nameEn: 'US Dollar', nameAr: 'دولار أمريكي' },
-  { code: 'EUR', minorUnit: 2, symbol: '€', nameEn: 'Euro', nameAr: 'يورو' },
-  { code: 'GBP', minorUnit: 2, symbol: '£', nameEn: 'British Pound', nameAr: 'جنيه إسترليني' },
   { code: 'SAR', minorUnit: 2, symbol: 'SAR', nameEn: 'Saudi Riyal', nameAr: 'ريال سعودي' },
   { code: 'AED', minorUnit: 2, symbol: 'AED', nameEn: 'UAE Dirham', nameAr: 'درهم إماراتي' },
   { code: 'KWD', minorUnit: 3, symbol: 'KWD', nameEn: 'Kuwaiti Dinar', nameAr: 'دينار كويتي' },
+  { code: 'QAR', minorUnit: 2, symbol: 'QAR', nameEn: 'Qatari Riyal', nameAr: 'ريال قطري' },
+  { code: 'BHD', minorUnit: 3, symbol: 'BHD', nameEn: 'Bahraini Dinar', nameAr: 'دينار بحريني' },
+  { code: 'OMR', minorUnit: 3, symbol: 'OMR', nameEn: 'Omani Rial', nameAr: 'ريال عماني' },
+  { code: 'JOD', minorUnit: 3, symbol: 'JOD', nameEn: 'Jordanian Dinar', nameAr: 'دينار أردني' },
+  { code: 'MAD', minorUnit: 2, symbol: 'MAD', nameEn: 'Moroccan Dirham', nameAr: 'درهم مغربي' },
+  { code: 'TND', minorUnit: 3, symbol: 'TND', nameEn: 'Tunisian Dinar', nameAr: 'دينار تونسي' },
+  { code: 'DZD', minorUnit: 2, symbol: 'DZD', nameEn: 'Algerian Dinar', nameAr: 'دينار جزائري' },
+  { code: 'LYD', minorUnit: 3, symbol: 'LYD', nameEn: 'Libyan Dinar', nameAr: 'دينار ليبي' },
+  { code: 'IQD', minorUnit: 0, symbol: 'IQD', nameEn: 'Iraqi Dinar', nameAr: 'دينار عراقي' },
+  { code: 'LBP', minorUnit: 0, symbol: 'LBP', nameEn: 'Lebanese Pound', nameAr: 'ليرة لبنانية' },
+  { code: 'SDG', minorUnit: 2, symbol: 'SDG', nameEn: 'Sudanese Pound', nameAr: 'جنيه سوداني' },
+  { code: 'YER', minorUnit: 2, symbol: 'YER', nameEn: 'Yemeni Rial', nameAr: 'ريال يمني' },
+  // Global Major & Reserve Currencies
+  { code: 'USD', minorUnit: 2, symbol: '$', nameEn: 'US Dollar', nameAr: 'دولار أمريكي' },
+  { code: 'EUR', minorUnit: 2, symbol: '€', nameEn: 'Euro', nameAr: 'يورو' },
+  { code: 'GBP', minorUnit: 2, symbol: '£', nameEn: 'British Pound', nameAr: 'جنيه إسترليني' },
+  { code: 'CHF', minorUnit: 2, symbol: 'CHF', nameEn: 'Swiss Franc', nameAr: 'فرنك سويسري' },
+  { code: 'CAD', minorUnit: 2, symbol: 'CA$', nameEn: 'Canadian Dollar', nameAr: 'دولار كندي' },
+  { code: 'AUD', minorUnit: 2, symbol: 'A$', nameEn: 'Australian Dollar', nameAr: 'دولار أسترالي' },
+  { code: 'NZD', minorUnit: 2, symbol: 'NZ$', nameEn: 'New Zealand Dollar', nameAr: 'دولار نيوزيلندي' },
   { code: 'JPY', minorUnit: 0, symbol: '¥', nameEn: 'Japanese Yen', nameAr: 'ين ياباني' },
+  { code: 'CNY', minorUnit: 2, symbol: '¥', nameEn: 'Chinese Yuan', nameAr: 'يوان صيني' },
+  { code: 'KRW', minorUnit: 0, symbol: '₩', nameEn: 'South Korean Won', nameAr: 'وون كوري جنوبي' },
+  { code: 'SGD', minorUnit: 2, symbol: 'S$', nameEn: 'Singapore Dollar', nameAr: 'دولار سنغافوري' },
+  { code: 'HKD', minorUnit: 2, symbol: 'HK$', nameEn: 'Hong Kong Dollar', nameAr: 'دولار هونغ كونغ' },
+  { code: 'INR', minorUnit: 2, symbol: '₹', nameEn: 'Indian Rupee', nameAr: 'روبية هندية' },
+  { code: 'PKR', minorUnit: 2, symbol: 'PKR', nameEn: 'Pakistani Rupee', nameAr: 'روبية باكستانية' },
+  { code: 'MYR', minorUnit: 2, symbol: 'RM', nameEn: 'Malaysian Ringgit', nameAr: 'رينغيت ماليزي' },
+  { code: 'IDR', minorUnit: 2, symbol: 'Rp', nameEn: 'Indonesian Rupiah', nameAr: 'روبية إندونيسية' },
+  { code: 'TRY', minorUnit: 2, symbol: '₺', nameEn: 'Turkish Lira', nameAr: 'ليرة تركية' },
+  { code: 'SEK', minorUnit: 2, symbol: 'kr', nameEn: 'Swedish Krona', nameAr: 'كرونة سويدية' },
+  { code: 'NOK', minorUnit: 2, symbol: 'kr', nameEn: 'Norwegian Krone', nameAr: 'كرونة نرويجية' },
+  { code: 'DKK', minorUnit: 2, symbol: 'kr', nameEn: 'Danish Krone', nameAr: 'كرونة دنماركية' },
+  { code: 'PLN', minorUnit: 2, symbol: 'zł', nameEn: 'Polish Zloty', nameAr: 'زلوتي بولندي' },
+  { code: 'BRL', minorUnit: 2, symbol: 'R$', nameEn: 'Brazilian Real', nameAr: 'ريال برازيلي' },
+  { code: 'MXN', minorUnit: 2, symbol: 'MX$', nameEn: 'Mexican Peso', nameAr: 'بيزو مكسيكي' },
+  { code: 'ZAR', minorUnit: 2, symbol: 'R', nameEn: 'South African Rand', nameAr: 'راند جنوب أفريقي' },
 ]);
+
+const DEFAULT_CURRENCY_MAP: ReadonlyMap<string, CurrencyDefinition> = new Map(
+  DEFAULT_CURRENCIES.map((c) => [c.code, c]),
+);
+
+export function getDefaultCurrencyMinorUnit(code: string): number {
+  return DEFAULT_CURRENCY_MAP.get(code.toUpperCase())?.minorUnit ?? 2;
+}
+
 
 export function assertSafeMinor(value: number, label = 'amount'): MinorUnits {
   if (typeof value !== 'number' || !Number.isFinite(value)) {

@@ -1,0 +1,274 @@
+appId: com.shiftwallet.app
+---
+# Real In-Place Upgrade Seed Flow (runs on ACTUAL v0.4.1 APK built from tag phase-4.1-v0.4.1-baseline):
+# Populates Finance (Cash 2,000 - Expense 120 - Lend 100 + Payroll Advance 1,000 = 2,780.00 EGP),
+# People (Sara 100 receivable), and Work (OpsEng Monthly 6,000 + Overnight Shift + Finalized Period + 1,000 Advance).
+
+- launchApp:
+    clearState: true
+    stopApp: true
+- tapOn:
+    text: "Close app"
+    optional: true
+
+# 1. Finance: Create Cash 2,000.00 EGP
+- extendedWaitUntil:
+    visible:
+      id: tab-finance
+    timeout: 30000
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: screen-finance
+    timeout: 15000
+- tapOn:
+    id: finance-add-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-account-name-input
+    timeout: 10000
+- tapOn:
+    id: finance-account-name-input
+- inputText: "Cash"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-opening-balance-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-opening-balance-input
+- inputText: "2000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-create-account-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-create-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+- assertVisible: ".*2,000\\.00 EGP.*"
+
+# 2. Record Expense 120 EGP (DecBreakfast) -> 1,880.00 EGP (v0.4.1 inline category search)
+- tapOn:
+    id: finance-add-txn-btn
+- extendedWaitUntil:
+    visible:
+      id: txn-form-modal
+    timeout: 10000
+- tapOn:
+    id: txn-amount-input
+- inputText: "120"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-category-search-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-category-search-input
+- inputText: "Breakfast"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "طعام ومشروبات / إفطار"
+    direction: DOWN
+    timeout: 10000
+- tapOn: "طعام ومشروبات / إفطار"
+- scrollUntilVisible:
+    element:
+      id: txn-note-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-note-input
+- inputText: "PreUpgradeMeal"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-save-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-save-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+- assertVisible: ".*1,880\\.00 EGP.*"
+
+# 3. People: Add Sara & lend 100 EGP -> 1,780.00 EGP
+- tapOn:
+    id: finance-section-people
+- tapOn:
+    id: people-name-input
+- inputText: "SaraLegacy"
+- hideKeyboard
+- tapOn:
+    id: people-create-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: people-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: people-amount-input
+- inputText: "100"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: people-lend-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: people-lend-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+
+# 4. Work (v0.4.1 inline job form): Create OpsEng Monthly 6,000 + shift + finalize + 1,000 advance -> 2,780.00 EGP
+- tapOn:
+    id: tab-work
+- extendedWaitUntil:
+    visible:
+      id: screen-work
+    timeout: 15000
+- tapOn:
+    id: work-section-jobs
+- scrollUntilVisible:
+    element:
+      id: work-job-title-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-job-title-input
+- inputText: "OpsEng"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-wage-monthly
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-wage-monthly
+- scrollUntilVisible:
+    element:
+      id: work-job-rate-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-job-rate-input
+- inputText: "6000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-create-job-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-create-job-btn
+- extendedWaitUntil:
+    visible:
+      id: work-feedback-ok
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: work-section-calendar
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: work-section-calendar
+- scrollUntilVisible:
+    element:
+      id: work-add-shift-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-add-shift-btn
+- scrollUntilVisible:
+    element:
+      id: work-complete-shift-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: work-complete-shift-btn
+- extendedWaitUntil:
+    visible: ".*COMPLETED.*900m.*"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: work-section-payroll
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: work-section-payroll
+- scrollUntilVisible:
+    element:
+      id: work-create-period-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-create-period-btn
+- scrollUntilVisible:
+    element:
+      id: work-finalize-period-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: work-finalize-period-btn
+- scrollUntilVisible:
+    element:
+      id: work-receipt-advance
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-advance
+- scrollUntilVisible:
+    element:
+      id: work-receipt-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-amount-input
+- inputText: "1000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-receipt-key-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-receipt-key-input
+- inputText: "upg041-adv-1"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-record-receipt-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-record-receipt-btn
+- scrollUntilVisible:
+    element:
+      id: work-kpi-received
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*1,000\\.00 EGP.*"
+
+# Verify final pre-upgrade Home balance = 2,780.00 EGP
+- tapOn:
+    id: tab-home
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 15000
+- assertVisible: ".*2,780\\.00 EGP.*"

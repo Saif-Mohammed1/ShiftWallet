@@ -115,6 +115,13 @@ appId: com.shiftwallet.app
 - hideKeyboard
 - scrollUntilVisible:
     element:
+      id: txn-category-picker-trigger
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-category-picker-trigger
+- scrollUntilVisible:
+    element:
       id: txn-category-search-input
     direction: DOWN
     timeout: 10000
@@ -162,6 +169,13 @@ appId: com.shiftwallet.app
 - hideKeyboard
 - scrollUntilVisible:
     element:
+      id: txn-category-picker-trigger
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-category-picker-trigger
+- scrollUntilVisible:
+    element:
       id: txn-category-search-input
     direction: DOWN
     timeout: 10000
@@ -206,6 +220,13 @@ appId: com.shiftwallet.app
     id: txn-amount-input
 - inputText: "80"
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-category-picker-trigger
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-category-picker-trigger
 - scrollUntilVisible:
     element:
       id: txn-category-search-input
@@ -352,6 +373,13 @@ appId: com.shiftwallet.app
     id: txn-amount-input
 - inputText: "30"
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-category-picker-trigger
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-category-picker-trigger
 - scrollUntilVisible:
     element:
       id: txn-category-search-input

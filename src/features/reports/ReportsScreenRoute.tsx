@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { parseMajorToMinor, subtractMinor } from '../../domain/money/money';
@@ -12,7 +12,7 @@ import {
 } from '../../i18n/formatDate';
 import { formatMoneyDisplay } from '../../i18n/formatMoney';
 import type { BudgetService, BudgetStatus } from '../../services/budgetService';
-import type { AccountRecord, LedgerService } from '../../services/ledgerService';
+import type { AccountGroupRecord, AccountRecord, LedgerService } from '../../services/ledgerService';
 import type {
   CashflowProjectionResult,
   ForecastScenarioRecord,
@@ -56,13 +56,12 @@ const BAR_COLORS = [
 ] as const;
 
 /**
- * Phase 4.1 Integrated Reports, Monthly Spending Analytics & Forecast (§8 / UX-14 / U19 / U21 / U22):
- * - Real Month / Year period switcher + optional Account filter
+ * Phase 4.2 Integrated Reports, Monthly Spending Analytics & Forecast:
+ * - Real Month / Year period switcher + Account Group & disambiguated Account filters (F02)
+ * - Race-free scenario selection via ref + monotonic sequence token
  * - Income / Expense / Net / Daily Avg / Savings Rate (localized empty labels — zero `N/A` in Arabic)
- * - Previous-period expense comparison
  * - Visual horizontal bar chart of Expenses by Parent Category with expandable Subcategories
  *   and direct drill-down into Finance Ledger filtered to that exact month + category
- * - Income by Source, Daily Spending Flow bars, Budgets vs Spent, Work vs Off-Days
  * - Work Profit & Non-posting Cashflow Forecast with What-If scenarios
  */
 export function ReportsScreenRoute({
@@ -83,15 +82,19 @@ export function ReportsScreenRoute({
   const [viewYear, setViewYear] = useState(initY || 2026);
   const [viewMonth, setViewMonth] = useState(initM || 12);
   const [filterAccountId, setFilterAccountId] = useState<string | null>(null);
+  const [filterGroupId, setFilterGroupId] = useState<string | null>(null);
   const [expandedParentKey, setExpandedParentKey] = useState<string | null>(null);
 
   const [accounts, setAccounts] = useState<readonly AccountRecord[]>([]);
+  const [accountGroups, setAccountGroups] = useState<readonly AccountGroupRecord[]>([]);
   const [budgetList, setBudgetList] = useState<readonly BudgetStatus[]>([]);
   const [analytics, setAnalytics] = useState<MonthlySpendingAnalytics | null>(null);
   const [report, setReport] = useState<IntegratedReport | null>(null);
   const [projection, setProjection] = useState<CashflowProjectionResult | null>(null);
   const [scenarios, setScenarios] = useState<readonly ForecastScenarioRecord[]>([]);
   const [selectedScenarioId, setSelectedScenarioId] = useState<string | null>(null);
+  const selectedScenarioIdRef = useRef<string | null>(null);
+  const reqSeqRef = useRef(0);
 
   // What-if scenario creator
   const [scenarioNameInput, setScenarioNameInput] = useState('');
@@ -113,30 +116,46 @@ export function ReportsScreenRoute({
 
   const loadAll = useCallback(
     async (overrideScenarioId?: string | null) => {
+      const reqId = ++reqSeqRef.current;
+      if (overrideScenarioId !== undefined) {
+        selectedScenarioIdRef.current = overrideScenarioId;
+        setSelectedScenarioId(overrideScenarioId);
+      }
       const [rep, mAnalytics, scList] = await Promise.all([
         reports.getIntegratedReport(bookId, dateRange.startDate, dateRange.endDate),
         reports.getMonthlySpendingAnalytics(bookId, dateRange.startDate, dateRange.endDate, {
           accountId: filterAccountId,
+          accountGroupId: filterGroupId,
         }),
         forecast.listScenarios(bookId),
       ]);
+      if (reqId !== reqSeqRef.current) return;
       setReport(rep);
       setAnalytics(mAnalytics);
       setScenarios(scList);
 
       if (ledger) {
-        setAccounts(await ledger.listActiveAccounts(bookId));
+        const [accts, grps] = await Promise.all([
+          ledger.listActiveAccounts(bookId),
+          ledger.listAccountGroups(bookId),
+        ]);
+        if (reqId !== reqSeqRef.current) return;
+        setAccounts(accts);
+        setAccountGroups(grps);
       }
       if (budgets) {
-        setBudgetList(await budgets.listBudgetStatuses(bookId));
+        const bList = await budgets.listBudgetStatuses(bookId);
+        if (reqId !== reqSeqRef.current) return;
+        setBudgetList(bList);
       }
 
       const preferredId =
-        overrideScenarioId !== undefined ? overrideScenarioId : selectedScenarioId;
+        overrideScenarioId !== undefined ? overrideScenarioId : selectedScenarioIdRef.current;
       const activeScId =
         preferredId && scList.some((s) => s.id === preferredId)
           ? preferredId
           : (scList[0]?.id ?? null);
+      selectedScenarioIdRef.current = activeScId;
       setSelectedScenarioId(activeScId);
 
       const proj = await forecast.projectCashflow({
@@ -145,9 +164,10 @@ export function ReportsScreenRoute({
         horizonDays: 31,
         scenarioId: activeScId,
       });
+      if (reqId !== reqSeqRef.current) return;
       setProjection(proj);
     },
-    [bookId, budgets, dateRange.endDate, dateRange.startDate, filterAccountId, forecast, ledger, reports, selectedScenarioId],
+    [bookId, budgets, dateRange.endDate, dateRange.startDate, filterAccountId, filterGroupId, forecast, ledger, reports],
   );
 
   useEffect(() => {
@@ -212,12 +232,13 @@ export function ReportsScreenRoute({
   const handleAddScenarioOutflow = useCallback(
     () =>
       runExclusive(async () => {
-        if (!selectedScenarioId) return;
+        const scId = selectedScenarioIdRef.current;
+        if (!scId) return;
         setFeedback(null);
         try {
           const amt = parseMajorToMinor(eventAmountInput, 2);
           await forecast.addScenarioEvent({
-            scenarioId: selectedScenarioId,
+            scenarioId: scId,
             eventDate: `${viewYear}-${String(viewMonth).padStart(2, '0')}-15`,
             direction: 'OUTFLOW',
             amountMinor: amt,
@@ -238,7 +259,7 @@ export function ReportsScreenRoute({
           });
         }
       }),
-    [eventAmountInput, eventLabelInput, forecast, loadAll, locale, runExclusive, selectedScenarioId, viewMonth, viewYear],
+    [eventAmountInput, eventLabelInput, forecast, loadAll, locale, runExclusive, viewMonth, viewYear],
   );
 
   const handleDeleteScenario = useCallback(
@@ -333,27 +354,64 @@ export function ReportsScreenRoute({
           </Pressable>
         </View>
 
-        {accounts.length > 1 && section === 'overview' && (
+        {(accounts.length > 1 || accountGroups.length > 0) && section === 'overview' && (
           <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
             <Pressable
-              onPress={() => setFilterAccountId(null)}
-              style={[styles.chip, filterAccountId === null && styles.chipActive]}
+              testID="reports-filter-all"
+              onPress={() => {
+                setFilterAccountId(null);
+                setFilterGroupId(null);
+              }}
+              style={[
+                styles.chip,
+                filterAccountId === null && filterGroupId === null && styles.chipActive,
+              ]}
             >
-              <Text style={[styles.chipText, filterAccountId === null && styles.chipTextActive]}>
-                {locale === 'ar' ? 'كل الحسابات' : 'All Accounts'}
+              <Text
+                style={[
+                  styles.chipText,
+                  filterAccountId === null && filterGroupId === null && styles.chipTextActive,
+                ]}
+              >
+                {locale === 'ar' ? 'الكل' : 'All'}
               </Text>
             </Pressable>
-            {accounts.map((acc) => (
-              <Pressable
-                key={acc.id}
-                onPress={() => setFilterAccountId(filterAccountId === acc.id ? null : acc.id)}
-                style={[styles.chip, filterAccountId === acc.id && styles.chipActive]}
-              >
-                <Text style={[styles.chipText, filterAccountId === acc.id && styles.chipTextActive]}>
-                  {locale === 'ar' ? acc.nameAr : acc.nameEn}
-                </Text>
-              </Pressable>
-            ))}
+            {accountGroups.map((grp) => {
+              const active = filterGroupId === grp.id;
+              return (
+                <Pressable
+                  key={grp.id}
+                  testID={`reports-filter-group-${grp.id}`}
+                  onPress={() => {
+                    setFilterGroupId(active ? null : grp.id);
+                    if (!active) setFilterAccountId(null);
+                  }}
+                  style={[styles.chip, active && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                    {locale === 'ar' ? `مجموعة: ${grp.nameAr}` : `Group: ${grp.nameEn}`}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            {accounts.map((acc) => {
+              const active = filterAccountId === acc.id;
+              return (
+                <Pressable
+                  key={acc.id}
+                  testID={`reports-filter-account-${acc.id}`}
+                  onPress={() => {
+                    setFilterAccountId(active ? null : acc.id);
+                    if (!active) setFilterGroupId(null);
+                  }}
+                  style={[styles.chip, active && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                    {`${locale === 'ar' ? acc.nameAr : acc.nameEn} • ${acc.subType} (${acc.currencyCode})`}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         )}
 

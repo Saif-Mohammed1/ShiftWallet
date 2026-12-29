@@ -1,0 +1,586 @@
+appId: com.shiftwallet.app
+---
+# v0.4.2 Consolidated Bugfix & UX Acceptance E2E Flow on Android 36 + SQLCipher (R01–R10)
+# Proves:
+# 1. R01: SafeArea bottom clearance + sticky Save/Reseed footers reachable above Android nav bar & keyboard
+# 2. R08: Duplicate account names ("Cash" Cash vs "Cash" Bank) + 40-currency searchable picker (KWD 3 decimals)
+# 3. R06: Subcategory archive + Show Archived + Reactivate + idempotent official pack reseed (zero duplicates)
+# 4. R07: Custom Account Groups CRUD + move account between groups with ZERO balance/liquid change
+# 5. R09 & R10: Compact 2-step Category Picker + draft preservation + Cancel zero-write + keyboard-open search
+# 6. R02: 3 People selection stability (Person 3 stays selected, Person 2 lend writes to Person 2 only, Person 1 = 0)
+# 7. R03, R04, R05: 3 Jobs selection stability + Salary revision 6,000 -> 7,000 + Overnight template 15:00-07:00 = 15.0h
+# 8. Cold restart persistence + real SQLCipher encryption, wrong-key refusal & balanced ledger verification
+
+- launchApp:
+    clearState: true
+    stopApp: true
+- tapOn:
+    text: "Close app"
+    optional: true
+
+# 1. Navigate to Finance and create Duplicate-Named Accounts ("Cash" CASH 1000 & "Cash" BANK 500) + KWD (3 decimals)
+- extendedWaitUntil:
+    visible:
+      id: tab-finance
+    timeout: 30000
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: screen-finance
+    timeout: 15000
+
+# 1a. "Cash" (CASH, EGP, 1000) — sticky finance-create-account-btn reachable directly above nav bar (R01)
+- tapOn:
+    id: finance-add-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-account-modal
+    timeout: 10000
+- tapOn:
+    id: finance-account-name-input
+- inputText: "Cash"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-opening-balance-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-opening-balance-input
+- inputText: "1000"
+- hideKeyboard
+- tapOn:
+    id: finance-create-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+- assertVisible: ".*1,000\\.00 EGP.*"
+
+# 1b. Second account ALSO named "Cash" but BANK type (EGP, 500) -> proves account_id disambiguation (R08)
+- tapOn:
+    id: finance-add-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-account-modal
+    timeout: 10000
+- tapOn:
+    id: finance-account-name-input
+- inputText: "Cash"
+- hideKeyboard
+- tapOn: "بنك"
+- scrollUntilVisible:
+    element:
+      id: finance-opening-balance-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-opening-balance-input
+- inputText: "500"
+- hideKeyboard
+- tapOn:
+    id: finance-create-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+- assertVisible: ".*1,500\\.00 EGP.*"
+
+# 1c. Multi-currency account: KWD (3 decimal places!) via searchable CurrencyPickerModal (R08)
+- tapOn:
+    id: finance-add-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-account-modal
+    timeout: 10000
+- tapOn:
+    id: finance-account-name-input
+- inputText: "KWDVault"
+- hideKeyboard
+- tapOn: "ادخار"
+- scrollUntilVisible:
+    element:
+      id: finance-account-currency-picker-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-account-currency-picker-btn
+- extendedWaitUntil:
+    visible:
+      id: currency-picker-modal
+    timeout: 10000
+- tapOn:
+    id: currency-search-input
+- inputText: "KWD"
+- hideKeyboard
+- tapOn: ".*KWD.*"
+- scrollUntilVisible:
+    element:
+      id: finance-opening-balance-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-opening-balance-input
+- inputText: "10.500"
+- hideKeyboard
+- tapOn:
+    id: finance-create-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+
+# 2. R01 & R06: Categories Manager sticky bottom button reachability + Subcategory Archive -> Reactivate -> Idempotent Reseed
+- tapOn:
+    id: finance-manage-categories-btn
+- extendedWaitUntil:
+    visible:
+      id: category-manager-modal
+    timeout: 10000
+- assertVisible:
+    id: cat-mgr-reseed-btn
+- tapOn:
+    id: cat-mgr-search-input
+- inputText: "إفطار"
+- hideKeyboard
+- tapOn: "أرشفة"
+- extendedWaitUntil:
+    visible:
+      id: cat-mgr-feedback-ok
+    timeout: 10000
+- tapOn:
+    id: cat-mgr-toggle-archived-btn
+- extendedWaitUntil:
+    visible: "إعادة تفعيل"
+    timeout: 10000
+- tapOn: "إعادة تفعيل"
+- extendedWaitUntil:
+    visible:
+      id: cat-mgr-feedback-ok
+    timeout: 10000
+- tapOn:
+    id: cat-mgr-reseed-btn
+- extendedWaitUntil:
+    visible:
+      id: cat-mgr-feedback-ok
+    timeout: 10000
+- takeScreenshot: v042-01-categories-footer
+- tapOn:
+    id: modal-close-btn
+
+# 3. R07: Custom Account Groups (F02) + Move Account with ZERO balance/liquid impact
+- tapOn:
+    id: finance-section-accounts
+- extendedWaitUntil:
+    visible:
+      id: finance-manage-groups-btn
+    timeout: 10000
+- tapOn:
+    id: finance-manage-groups-btn
+- extendedWaitUntil:
+    visible:
+      id: account-groups-modal
+    timeout: 10000
+- tapOn:
+    id: group-name-ar-input
+- inputText: "مدخرات خاصة"
+- hideKeyboard
+- tapOn:
+    id: group-create-btn
+- extendedWaitUntil:
+    visible:
+      id: group-mgr-feedback-ok
+    timeout: 10000
+- tapOn:
+    id: modal-close-btn
+- extendedWaitUntil:
+    visible: ".*مدخرات خاصة.*"
+    timeout: 10000
+# Move KWDVault into "مدخرات خاصة" -> verify 1,500.00 EGP liquid stays 100% unchanged!
+- scrollUntilVisible:
+    element: "تعديل / نقل"
+    direction: DOWN
+    timeout: 10000
+- tapOn: "تعديل / نقل"
+- extendedWaitUntil:
+    visible:
+      id: finance-edit-account-modal
+    timeout: 10000
+- tapOn: "مدخرات خاصة"
+- tapOn:
+    id: finance-edit-account-save-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*1,500\\.00 EGP.*"
+- takeScreenshot: v042-02-account-groups
+
+# 4. R09 & R10: Compact Transaction Modal + Draft Preservation + Cancel Zero-Write + Save + Keyboard-Open Search
+- tapOn:
+    id: finance-section-ledger
+- tapOn:
+    id: finance-add-txn-btn
+- extendedWaitUntil:
+    visible:
+      id: txn-form-modal
+    timeout: 10000
+- tapOn:
+    id: txn-amount-input
+- inputText: "125"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-category-picker-trigger
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-category-picker-trigger
+- scrollUntilVisible:
+    element:
+      id: txn-category-search-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-category-search-input
+- inputText: "Breakfast"
+- hideKeyboard
+- tapOn: "طعام ومشروبات / إفطار"
+# Cancel MUST write zero entries!
+- tapOn:
+    id: txn-cancel-btn
+- assertVisible: ".*1,500\\.00 EGP.*"
+
+# Now save real Expense 125 EGP (V042Meal) -> Liquid = 1,375.00 EGP
+- tapOn:
+    id: finance-add-txn-btn
+- extendedWaitUntil:
+    visible:
+      id: txn-form-modal
+    timeout: 10000
+- tapOn:
+    id: txn-amount-input
+- inputText: "125"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: txn-category-picker-trigger
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-category-picker-trigger
+- tapOn:
+    id: txn-category-search-input
+- inputText: "Breakfast"
+- hideKeyboard
+- tapOn: "طعام ومشروبات / إفطار"
+- scrollUntilVisible:
+    element:
+      id: txn-note-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-note-input
+- inputText: "V042Meal"
+- hideKeyboard
+- tapOn:
+    id: txn-save-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+- assertVisible: ".*1,375\\.00 EGP.*"
+
+# R10: Keyboard-open search WITHOUT hideKeyboard!
+- scrollUntilVisible:
+    element:
+      id: finance-search-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-search-input
+- inputText: "V042Meal"
+- scrollUntilVisible:
+    element: ".*V042Meal.*"
+    direction: DOWN
+    timeout: 10000
+- tapOn: ".*V042Meal.*"
+- extendedWaitUntil:
+    visible:
+      id: finance-txn-detail-modal
+    timeout: 10000
+- tapOn:
+    id: modal-close-btn
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: finance-clear-filters-btn
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: finance-clear-filters-btn
+
+# 5. R02 (P0): 3 People Selection Stability — Person 3 stays selected, Person 2 Lend stays on Person 2 (Person 1 = 0)
+- scrollUntilVisible:
+    element:
+      id: finance-section-people
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: finance-section-people
+- extendedWaitUntil:
+    visible:
+      id: people-name-input
+    timeout: 10000
+- tapOn:
+    id: people-name-input
+- inputText: "AhmedP1"
+- hideKeyboard
+- tapOn:
+    id: people-create-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 10000
+- tapOn:
+    id: people-name-input
+- inputText: "SaraP2"
+- hideKeyboard
+- tapOn:
+    id: people-create-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 10000
+- tapOn:
+    id: people-name-input
+- inputText: "KarimP3"
+- hideKeyboard
+- tapOn:
+    id: people-create-btn
+- extendedWaitUntil:
+    visible: ".*KarimP3.*"
+    timeout: 10000
+# Switch to Person 2 (SaraP2) and lend 200 -> MUST stay on SaraP2 (never snap back to AhmedP1!)
+- tapOn: "SaraP2"
+- extendedWaitUntil:
+    visible: ".*SaraP2 \\(3\\).*"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: people-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: people-amount-input
+- inputText: "200"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: people-lend-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: people-lend-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: people-statement-box
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*SaraP2 \\(3\\).*"
+- assertVisible: ".*200\\.00 EGP.*"
+- takeScreenshot: v042-03-people-selection
+# Switch to Person 1 (AhmedP1) -> MUST still be 0.00!
+- tapOn: "AhmedP1"
+- extendedWaitUntil:
+    visible: ".*AhmedP1 \\(3\\).*"
+    timeout: 10000
+- assertVisible: ".*0\\.00 EGP.*"
+
+# 6. R03, R04, R05 (P0/P1): Work 3 Jobs Selection Stability + Salary Revision 6000->7000 + Overnight Template 15:00-07:00 = 15.0h
+- tapOn:
+    id: tab-work
+- extendedWaitUntil:
+    visible:
+      id: screen-work
+    timeout: 15000
+- tapOn:
+    id: work-section-jobs
+# Create Job 1 (JobAlpha 4000)
+- tapOn:
+    id: work-open-create-job-btn
+- extendedWaitUntil:
+    visible:
+      id: work-create-job-modal
+    timeout: 10000
+- tapOn:
+    id: work-job-title-input
+- inputText: "JobAlpha"
+- hideKeyboard
+- tapOn:
+    id: work-wage-monthly
+- tapOn:
+    id: work-job-rate-input
+- inputText: "4000"
+- hideKeyboard
+- tapOn:
+    id: work-create-job-btn
+- extendedWaitUntil:
+    visible:
+      id: work-feedback-ok
+    timeout: 10000
+
+# Create Job 2 (JobBeta 6000)
+- tapOn:
+    id: work-open-create-job-btn
+- extendedWaitUntil:
+    visible:
+      id: work-create-job-modal
+    timeout: 10000
+- tapOn:
+    id: work-job-title-input
+- inputText: "JobBeta"
+- hideKeyboard
+- tapOn:
+    id: work-wage-monthly
+- tapOn:
+    id: work-job-rate-input
+- inputText: "6000"
+- hideKeyboard
+- tapOn:
+    id: work-create-job-btn
+- extendedWaitUntil:
+    visible:
+      id: work-feedback-ok
+    timeout: 10000
+
+# Create Job 3 (JobGamma 8000) -> MUST stay selected (never snap back to JobAlpha!)
+- tapOn:
+    id: work-open-create-job-btn
+- extendedWaitUntil:
+    visible:
+      id: work-create-job-modal
+    timeout: 10000
+- tapOn:
+    id: work-job-title-input
+- inputText: "JobGamma"
+- hideKeyboard
+- tapOn:
+    id: work-wage-monthly
+- tapOn:
+    id: work-job-rate-input
+- inputText: "8000"
+- hideKeyboard
+- tapOn:
+    id: work-create-job-btn
+- extendedWaitUntil:
+    visible:
+      id: work-feedback-ok
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: work-selected-job-title
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*JobGamma.*"
+
+# Switch to Job 2 (JobBeta) -> Salary Revision 6,000 -> 7,000 (R04)
+- scrollUntilVisible:
+    element: ".*JobBeta.*"
+    direction: UP
+    timeout: 10000
+- tapOn: ".*JobBeta.*"
+- scrollUntilVisible:
+    element:
+      id: work-rate-new-amount-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-rate-new-amount-input
+- inputText: "7000"
+- hideKeyboard
+- tapOn:
+    id: work-add-rate-version-btn
+- extendedWaitUntil:
+    visible:
+      id: work-rate-history-list
+    timeout: 10000
+- assertVisible: ".*7,000\\.00 EGP.*"
+
+# Overnight Shift Template 15:00 -> 07:00 + 60m break = 15.0h paid (R05)
+- scrollUntilVisible:
+    element:
+      id: work-panel-templates-tab
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: work-panel-templates-tab
+- scrollUntilVisible:
+    element:
+      id: work-tpl-preview
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*15\\.0.*"
+- tapOn:
+    id: work-tpl-name-input
+- inputText: "Night16"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-create-template-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-create-template-btn
+- extendedWaitUntil:
+    visible: ".*Night16.*"
+    timeout: 10000
+- takeScreenshot: v042-04-work-jobs-templates
+
+# 7. Cold Restart Persistence + Real SQLCipher Security & Balanced Ledger Verification
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 30000
+# 1500 - 125 (V042Meal) - 200 (SaraP2 lend) = 1,175.00 EGP!
+- assertVisible: ".*1,175\\.00 EGP.*"
+
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: diag-run-security-check
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: diag-run-security-check
+- extendedWaitUntil:
+    visible:
+      id: diag-verdict-pass
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: diag-ledger-balanced-pass
+    direction: DOWN
+    timeout: 10000
+- assertVisible:
+    id: diag-header-encrypted
+- assertVisible:
+    id: diag-wrong-key-pass
+- assertVisible:
+    id: diag-isolation-pass
+- assertVisible:
+    id: diag-ledger-balanced-pass

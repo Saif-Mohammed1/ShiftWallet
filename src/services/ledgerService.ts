@@ -49,6 +49,27 @@ export interface BookRecord {
   readonly periodStartDay: number;
 }
 
+export interface CurrencyRecord {
+  readonly code: string;
+  readonly minorUnit: number;
+  readonly symbol: string;
+  readonly nameEn: string;
+  readonly nameAr: string;
+}
+
+export interface AccountGroupRecord {
+  readonly id: string;
+  readonly bookId: string;
+  readonly nameEn: string;
+  readonly nameAr: string;
+  readonly sortOrder: number;
+  readonly isCollapsed: boolean;
+  readonly color: string | null;
+  readonly icon: string | null;
+  readonly legacyAlias: string | null;
+  readonly archivedAtUtc: string | null;
+}
+
 export interface AccountRecord {
   readonly id: string;
   readonly bookId: string;
@@ -61,6 +82,10 @@ export interface AccountRecord {
   readonly nameAr: string;
   readonly includeInNetWorth: boolean;
   readonly isHidden: boolean;
+  readonly groupId?: string | null;
+  readonly color?: string | null;
+  readonly icon?: string | null;
+  readonly sortOrder?: number;
   readonly archivedAtUtc: string | null;
 }
 
@@ -302,6 +327,310 @@ export class LedgerService {
     });
   }
 
+  async listCurrencies(): Promise<readonly CurrencyRecord[]> {
+    const rows = await this.driver.all<{
+      code: string;
+      minor_unit: number;
+      symbol: string;
+      name_en: string;
+      name_ar: string;
+    }>('SELECT code, minor_unit, symbol, name_en, name_ar FROM currencies ORDER BY code ASC');
+    return rows.map((r) => ({
+      code: r.code,
+      minorUnit: r.minor_unit,
+      symbol: r.symbol,
+      nameEn: r.name_en,
+      nameAr: r.name_ar,
+    }));
+  }
+
+  async getCurrencyMinorUnit(code: string): Promise<number> {
+    const row = await this.driver.get<{ minor_unit: number }>(
+      'SELECT minor_unit FROM currencies WHERE code = ?',
+      [code],
+    );
+    return row?.minor_unit ?? 2;
+  }
+
+  // ==================== Account Groups (F02 — strictly organizational) ====================
+
+  async createAccountGroup(params: {
+    readonly id?: string;
+    readonly bookId: string;
+    readonly nameEn: string;
+    readonly nameAr: string;
+    readonly sortOrder?: number;
+    readonly color?: string | null;
+    readonly icon?: string | null;
+    readonly legacyAlias?: string | null;
+  }): Promise<AccountGroupRecord> {
+    const cleanEn = params.nameEn.trim() || params.nameAr.trim();
+    const cleanAr = params.nameAr.trim() || params.nameEn.trim();
+    if (!cleanEn && !cleanAr) {
+      throw new DomainError('INVALID_INPUT', 'Account group name cannot be empty');
+    }
+    const id = params.id ?? this.ids.next('grp');
+    const now = this.clock.nowIso();
+
+    return this.driver.transaction(async (tx) => {
+      await this.assertBookExists(tx, params.bookId);
+      let sortOrder = params.sortOrder;
+      if (sortOrder === undefined) {
+        const maxRow = await tx.get<{ max_ord: number | null }>(
+          'SELECT MAX(sort_order) AS max_ord FROM account_groups WHERE book_id = ?',
+          [params.bookId],
+        );
+        sortOrder = (maxRow?.max_ord ?? -1) + 1;
+      }
+      await tx.run(
+        `INSERT INTO account_groups (
+          id, book_id, name_en, name_ar, sort_order, is_collapsed, color, icon, legacy_alias, created_at_utc
+        ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+        [
+          id,
+          params.bookId,
+          cleanEn,
+          cleanAr,
+          sortOrder,
+          params.color ?? null,
+          params.icon ?? null,
+          params.legacyAlias ?? null,
+          now,
+        ],
+      );
+      await this.recordAudit(tx, params.bookId, 'account_group', id, 'CREATE', null, {
+        nameEn: cleanEn,
+        nameAr: cleanAr,
+        sortOrder,
+      });
+      return {
+        id,
+        bookId: params.bookId,
+        nameEn: cleanEn,
+        nameAr: cleanAr,
+        sortOrder,
+        isCollapsed: false,
+        color: params.color ?? null,
+        icon: params.icon ?? null,
+        legacyAlias: params.legacyAlias ?? null,
+        archivedAtUtc: null,
+      };
+    });
+  }
+
+  async listAccountGroups(
+    bookId: string,
+    options?: { readonly includeArchived?: boolean },
+  ): Promise<readonly AccountGroupRecord[]> {
+    const where = options?.includeArchived
+      ? 'book_id = ?'
+      : 'book_id = ? AND archived_at_utc IS NULL';
+    const rows = await this.driver.all<{
+      id: string;
+      book_id: string;
+      name_en: string;
+      name_ar: string;
+      sort_order: number;
+      is_collapsed: number;
+      color: string | null;
+      icon: string | null;
+      legacy_alias: string | null;
+      archived_at_utc: string | null;
+    }>(
+      `SELECT id, book_id, name_en, name_ar, sort_order, is_collapsed, color, icon, legacy_alias, archived_at_utc
+       FROM account_groups
+       WHERE ${where}
+       ORDER BY sort_order ASC, name_en ASC`,
+      [bookId],
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      bookId: r.book_id,
+      nameEn: r.name_en,
+      nameAr: r.name_ar,
+      sortOrder: r.sort_order,
+      isCollapsed: r.is_collapsed === 1,
+      color: r.color,
+      icon: r.icon,
+      legacyAlias: r.legacy_alias,
+      archivedAtUtc: r.archived_at_utc,
+    }));
+  }
+
+  async updateAccountGroup(
+    bookId: string,
+    groupId: string,
+    patch: {
+      readonly nameEn?: string;
+      readonly nameAr?: string;
+      readonly sortOrder?: number;
+      readonly isCollapsed?: boolean;
+      readonly color?: string | null;
+      readonly icon?: string | null;
+    },
+  ): Promise<AccountGroupRecord> {
+    return this.driver.transaction(async (tx) => {
+      const existing = await tx.get<{
+        id: string;
+        book_id: string;
+        name_en: string;
+        name_ar: string;
+        sort_order: number;
+        is_collapsed: number;
+        color: string | null;
+        icon: string | null;
+        legacy_alias: string | null;
+        archived_at_utc: string | null;
+      }>('SELECT * FROM account_groups WHERE id = ? AND book_id = ?', [groupId, bookId]);
+      if (!existing) {
+        throw new DomainError('ACCOUNT_GROUP_NOT_FOUND', `Account group not found: ${groupId}`);
+      }
+      const nextEn = patch.nameEn !== undefined ? patch.nameEn.trim() : existing.name_en;
+      const nextAr = patch.nameAr !== undefined ? patch.nameAr.trim() : existing.name_ar;
+      if (!nextEn && !nextAr) {
+        throw new DomainError('INVALID_INPUT', 'Account group name cannot be empty');
+      }
+      const finalEn = nextEn || nextAr;
+      const finalAr = nextAr || nextEn;
+      const nextSort = patch.sortOrder ?? existing.sort_order;
+      const nextCollapsed =
+        patch.isCollapsed !== undefined ? (patch.isCollapsed ? 1 : 0) : existing.is_collapsed;
+      const nextColor = patch.color !== undefined ? patch.color : existing.color;
+      const nextIcon = patch.icon !== undefined ? patch.icon : existing.icon;
+
+      await tx.run(
+        `UPDATE account_groups
+         SET name_en = ?, name_ar = ?, sort_order = ?, is_collapsed = ?, color = ?, icon = ?
+         WHERE id = ? AND book_id = ?`,
+        [finalEn, finalAr, nextSort, nextCollapsed, nextColor, nextIcon, groupId, bookId],
+      );
+      await this.recordAudit(
+        tx,
+        bookId,
+        'account_group',
+        groupId,
+        'UPDATE',
+        { nameEn: existing.name_en, nameAr: existing.name_ar, sortOrder: existing.sort_order },
+        { nameEn: finalEn, nameAr: finalAr, sortOrder: nextSort, isCollapsed: nextCollapsed === 1 },
+      );
+      return {
+        id: existing.id,
+        bookId: existing.book_id,
+        nameEn: finalEn,
+        nameAr: finalAr,
+        sortOrder: nextSort,
+        isCollapsed: nextCollapsed === 1,
+        color: nextColor,
+        icon: nextIcon,
+        legacyAlias: existing.legacy_alias,
+        archivedAtUtc: existing.archived_at_utc,
+      };
+    });
+  }
+
+  async reorderAccountGroups(bookId: string, orderedGroupIds: readonly string[]): Promise<void> {
+    await this.driver.transaction(async (tx) => {
+      for (let i = 0; i < orderedGroupIds.length; i += 1) {
+        await tx.run(
+          'UPDATE account_groups SET sort_order = ? WHERE id = ? AND book_id = ?',
+          [i, orderedGroupIds[i]!, bookId],
+        );
+      }
+    });
+  }
+
+  /**
+   * Archives an account group safely without deleting any accounts or financial history (F02).
+   * If active accounts remain in the group, requires explicit `moveAccountsToGroupId` (`null`
+   * for ungrouped, or another active group ID) and refuses silent deletion (`GROUP_NOT_EMPTY`).
+   */
+  async archiveAccountGroup(
+    bookId: string,
+    groupId: string,
+    options?: { readonly moveAccountsToGroupId?: string | null },
+  ): Promise<void> {
+    const now = this.clock.nowIso();
+    await this.driver.transaction(async (tx) => {
+      const existing = await tx.get<{ id: string; name_en: string; archived_at_utc: string | null }>(
+        'SELECT id, name_en, archived_at_utc FROM account_groups WHERE id = ? AND book_id = ?',
+        [groupId, bookId],
+      );
+      if (!existing) {
+        throw new DomainError('ACCOUNT_GROUP_NOT_FOUND', `Account group not found: ${groupId}`);
+      }
+      const memberCountRow = await tx.get<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM accounts
+         WHERE book_id = ? AND group_id = ? AND system_role IS NULL AND archived_at_utc IS NULL`,
+        [bookId, groupId],
+      );
+      const activeMembers = memberCountRow?.cnt ?? 0;
+      if (activeMembers > 0) {
+        if (options?.moveAccountsToGroupId === undefined) {
+          throw new DomainError(
+            'GROUP_NOT_EMPTY',
+            `Cannot archive group with ${activeMembers} active account(s) without specifying a target group or ungrouped`,
+          );
+        }
+        const targetGroupId = options.moveAccountsToGroupId;
+        if (targetGroupId === groupId) {
+          throw new DomainError('INVALID_INPUT', 'Cannot move accounts into the same group being archived');
+        }
+        if (targetGroupId !== null) {
+          const target = await tx.get<{ id: string }>(
+            'SELECT id FROM account_groups WHERE id = ? AND book_id = ? AND archived_at_utc IS NULL',
+            [targetGroupId, bookId],
+          );
+          if (!target) {
+            throw new DomainError('ACCOUNT_GROUP_NOT_FOUND', `Target account group not found: ${targetGroupId}`);
+          }
+        }
+        await tx.run(
+          `UPDATE accounts SET group_id = ?
+           WHERE book_id = ? AND group_id = ? AND system_role IS NULL AND archived_at_utc IS NULL`,
+          [targetGroupId, bookId, groupId],
+        );
+      }
+      await tx.run(
+        'UPDATE account_groups SET archived_at_utc = ? WHERE id = ? AND book_id = ?',
+        [now, groupId, bookId],
+      );
+      await this.recordAudit(
+        tx,
+        bookId,
+        'account_group',
+        groupId,
+        'ARCHIVE',
+        { nameEn: existing.name_en, activeMembers },
+        { archivedAtUtc: now, movedAccountsTo: options?.moveAccountsToGroupId ?? null },
+      );
+    });
+  }
+
+  async unarchiveAccountGroup(bookId: string, groupId: string): Promise<void> {
+    await this.driver.transaction(async (tx) => {
+      const existing = await tx.get<{ id: string; name_en: string }>(
+        'SELECT id, name_en FROM account_groups WHERE id = ? AND book_id = ?',
+        [groupId, bookId],
+      );
+      if (!existing) {
+        throw new DomainError('ACCOUNT_GROUP_NOT_FOUND', `Account group not found: ${groupId}`);
+      }
+      await tx.run(
+        'UPDATE account_groups SET archived_at_utc = NULL WHERE id = ? AND book_id = ?',
+        [groupId, bookId],
+      );
+      await this.recordAudit(
+        tx,
+        bookId,
+        'account_group',
+        groupId,
+        'UNARCHIVE',
+        { archived: true },
+        { archived: false, nameEn: existing.name_en },
+      );
+    });
+  }
+
   async createAccount(params: {
     readonly id?: string;
     readonly bookId: string;
@@ -312,6 +641,10 @@ export class LedgerService {
     readonly nameEn: string;
     readonly nameAr: string;
     readonly includeInNetWorth?: boolean;
+    readonly groupId?: string | null;
+    readonly color?: string | null;
+    readonly icon?: string | null;
+    readonly sortOrder?: number;
   }): Promise<AccountRecord> {
     const id = params.id ?? this.ids.next('acct');
     const now = this.clock.nowIso();
@@ -322,30 +655,70 @@ export class LedgerService {
       await this.assertCurrencyExists(tx, params.currencyCode);
       await this.ensureSystemAccounts(tx, params.bookId, params.currencyCode, now);
 
-      await tx.run(
-        `INSERT INTO accounts (
-          id, book_id, parent_id, system_role, account_class, sub_type, liquidity_class,
-          currency_code, name_en, name_ar, include_in_net_worth, is_hidden, sort_order, created_at_utc
-        ) VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`,
-        [
-          id,
-          params.bookId,
-          params.accountClass,
-          params.subType,
-          params.liquidityClass,
-          params.currencyCode,
-          params.nameEn.trim(),
-          params.nameAr.trim(),
-          includeInNetWorth ? 1 : 0,
-          now,
-        ],
-      );
+      const groupId = params.groupId ?? null;
+      if (groupId !== null) {
+        const grp = await tx.get<{ id: string }>(
+          'SELECT id FROM account_groups WHERE id = ? AND book_id = ? AND archived_at_utc IS NULL',
+          [groupId, params.bookId],
+        );
+        if (!grp) {
+          throw new DomainError('ACCOUNT_GROUP_NOT_FOUND', `Account group not found: ${groupId}`);
+        }
+      }
+      const sortOrder = params.sortOrder ?? 0;
+
+      if (groupId !== null || params.color != null || params.icon != null) {
+        await tx.run(
+          `INSERT INTO accounts (
+            id, book_id, parent_id, system_role, account_class, sub_type, liquidity_class,
+            currency_code, name_en, name_ar, include_in_net_worth, is_hidden, sort_order,
+            group_id, color, icon, created_at_utc
+          ) VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            params.bookId,
+            params.accountClass,
+            params.subType,
+            params.liquidityClass,
+            params.currencyCode,
+            params.nameEn.trim(),
+            params.nameAr.trim(),
+            includeInNetWorth ? 1 : 0,
+            sortOrder,
+            groupId,
+            params.color ?? null,
+            params.icon ?? null,
+            now,
+          ],
+        );
+      } else {
+        await tx.run(
+          `INSERT INTO accounts (
+            id, book_id, parent_id, system_role, account_class, sub_type, liquidity_class,
+            currency_code, name_en, name_ar, include_in_net_worth, is_hidden, sort_order, created_at_utc
+          ) VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+          [
+            id,
+            params.bookId,
+            params.accountClass,
+            params.subType,
+            params.liquidityClass,
+            params.currencyCode,
+            params.nameEn.trim(),
+            params.nameAr.trim(),
+            includeInNetWorth ? 1 : 0,
+            sortOrder,
+            now,
+          ],
+        );
+      }
 
       await this.recordAudit(tx, params.bookId, 'account', id, 'CREATE', null, {
         accountClass: params.accountClass,
         subType: params.subType,
         currencyCode: params.currencyCode,
         nameEn: params.nameEn.trim(),
+        groupId,
       });
 
       return {
@@ -360,9 +733,108 @@ export class LedgerService {
         nameAr: params.nameAr.trim(),
         includeInNetWorth,
         isHidden: false,
+        groupId,
+        color: params.color ?? null,
+        icon: params.icon ?? null,
+        sortOrder,
         archivedAtUtc: null,
       };
     });
+  }
+
+  /**
+   * Purely organizational update of a user account (name, group, sortOrder, color, icon, visibility).
+   * Strictly NEVER mutates currencyCode, accountClass, subType, liquidityClass, account_id, or any journal entries.
+   */
+  async updateAccount(
+    bookId: string,
+    accountId: string,
+    patch: {
+      readonly nameEn?: string;
+      readonly nameAr?: string;
+      readonly groupId?: string | null;
+      readonly sortOrder?: number;
+      readonly color?: string | null;
+      readonly icon?: string | null;
+      readonly isHidden?: boolean;
+    },
+  ): Promise<AccountRecord> {
+    return this.driver.transaction(async (tx) => {
+      const account = await this.getAccountOrThrow(tx, bookId, accountId);
+      if (account.systemRole !== null) {
+        throw new DomainError('INVALID_INPUT', 'System control accounts cannot be edited');
+      }
+      const nextEn = patch.nameEn !== undefined ? patch.nameEn.trim() : account.nameEn;
+      const nextAr = patch.nameAr !== undefined ? patch.nameAr.trim() : account.nameAr;
+      if (!nextEn && !nextAr) {
+        throw new DomainError('INVALID_INPUT', 'Account name cannot be empty');
+      }
+      const finalEn = nextEn || nextAr;
+      const finalAr = nextAr || nextEn;
+      const nextGroupId = patch.groupId !== undefined ? patch.groupId : (account.groupId ?? null);
+      if (nextGroupId !== null) {
+        const grp = await tx.get<{ id: string }>(
+          'SELECT id FROM account_groups WHERE id = ? AND book_id = ? AND archived_at_utc IS NULL',
+          [nextGroupId, bookId],
+        );
+        if (!grp) {
+          throw new DomainError('ACCOUNT_GROUP_NOT_FOUND', `Account group not found: ${nextGroupId}`);
+        }
+      }
+      const nextSortOrder = patch.sortOrder ?? (account.sortOrder ?? 0);
+      const nextColor = patch.color !== undefined ? patch.color : (account.color ?? null);
+      const nextIcon = patch.icon !== undefined ? patch.icon : (account.icon ?? null);
+      const nextHidden = patch.isHidden !== undefined ? patch.isHidden : account.isHidden;
+
+      await tx.run(
+        `UPDATE accounts
+         SET name_en = ?, name_ar = ?, group_id = ?, sort_order = ?, color = ?, icon = ?, is_hidden = ?
+         WHERE id = ? AND book_id = ?`,
+        [
+          finalEn,
+          finalAr,
+          nextGroupId,
+          nextSortOrder,
+          nextColor,
+          nextIcon,
+          nextHidden ? 1 : 0,
+          accountId,
+          bookId,
+        ],
+      );
+      await this.recordAudit(
+        tx,
+        bookId,
+        'account',
+        accountId,
+        'UPDATE',
+        { nameEn: account.nameEn, nameAr: account.nameAr, groupId: account.groupId ?? null },
+        { nameEn: finalEn, nameAr: finalAr, groupId: nextGroupId, sortOrder: nextSortOrder },
+      );
+
+      return {
+        ...account,
+        nameEn: finalEn,
+        nameAr: finalAr,
+        groupId: nextGroupId,
+        sortOrder: nextSortOrder,
+        color: nextColor,
+        icon: nextIcon,
+        isHidden: nextHidden,
+      };
+    });
+  }
+
+  /**
+   * Moves an account between organizational Account Groups (or to ungrouped `null`).
+   * Strictly writes ZERO journal entries and preserves account_id, balances, currency, liquidity & net worth.
+   */
+  async moveAccountToGroup(
+    bookId: string,
+    accountId: string,
+    targetGroupId: string | null,
+  ): Promise<AccountRecord> {
+    return this.updateAccount(bookId, accountId, { groupId: targetGroupId });
   }
 
   async archiveAccount(bookId: string, accountId: string, reason = 'archived by user'): Promise<void> {
@@ -379,6 +851,21 @@ export class LedgerService {
         bookId,
       ]);
       await this.recordAudit(tx, bookId, 'account', accountId, 'ARCHIVE', { archived: false }, { archived: true }, reason);
+    });
+  }
+
+  async unarchiveAccount(bookId: string, accountId: string): Promise<void> {
+    await this.driver.transaction(async (tx) => {
+      const account = await this.getAccountOrThrow(tx, bookId, accountId);
+      if (account.systemRole !== null) {
+        throw new DomainError('INVALID_INPUT', 'System control accounts cannot be unarchived');
+      }
+      if (account.archivedAtUtc === null) return;
+      await tx.run('UPDATE accounts SET archived_at_utc = NULL WHERE id = ? AND book_id = ?', [
+        accountId,
+        bookId,
+      ]);
+      await this.recordAudit(tx, bookId, 'account', accountId, 'UNARCHIVE', { archived: true }, { archived: false });
     });
   }
 
@@ -403,7 +890,11 @@ export class LedgerService {
     });
   }
 
-  async listActiveAccounts(bookId: string): Promise<readonly AccountRecord[]> {
+  async listActiveAccounts(
+    bookId: string,
+    options?: { readonly includeArchived?: boolean },
+  ): Promise<readonly AccountRecord[]> {
+    const archiveClause = options?.includeArchived ? '' : ' AND archived_at_utc IS NULL';
     const rows = await this.driver.all<{
       id: string;
       book_id: string;
@@ -416,12 +907,15 @@ export class LedgerService {
       name_ar: string;
       include_in_net_worth: number;
       is_hidden: number;
+      group_id?: string | null;
+      color?: string | null;
+      icon?: string | null;
+      sort_order: number;
       archived_at_utc: string | null;
     }>(
-      `SELECT id, book_id, system_role, account_class, sub_type, liquidity_class, currency_code,
-              name_en, name_ar, include_in_net_worth, is_hidden, archived_at_utc
+      `SELECT *
        FROM accounts
-       WHERE book_id = ? AND system_role IS NULL AND archived_at_utc IS NULL
+       WHERE book_id = ? AND system_role IS NULL${archiveClause}
        ORDER BY sort_order ASC, name_en ASC`,
       [bookId],
     );
@@ -437,6 +931,10 @@ export class LedgerService {
       nameAr: r.name_ar,
       includeInNetWorth: r.include_in_net_worth === 1,
       isHidden: r.is_hidden === 1,
+      groupId: r.group_id ?? null,
+      color: r.color ?? null,
+      icon: r.icon ?? null,
+      sortOrder: r.sort_order,
       archivedAtUtc: r.archived_at_utc,
     }));
   }
@@ -1286,6 +1784,7 @@ export class LedgerService {
     toDate: string,
     filters?: {
       readonly accountId?: string | null;
+      readonly accountGroupId?: string | null;
       readonly categoryId?: string | null;
       readonly tagId?: string | null;
       readonly kind?: TransactionKind | null;
@@ -1314,6 +1813,16 @@ export class LedgerService {
         )`,
       );
       params.push(filters.accountId);
+    }
+    if (filters?.accountGroupId) {
+      clauses.push(
+        `EXISTS (
+          SELECT 1 FROM journal_postings jp_grp
+          JOIN accounts acc_grp ON acc_grp.id = jp_grp.account_id
+          WHERE jp_grp.entry_id = je.id AND acc_grp.group_id = ?
+        )`,
+      );
+      params.push(filters.accountGroupId);
     }
     if (filters?.categoryId) {
       clauses.push(
@@ -1586,6 +2095,7 @@ export class LedgerService {
   async listCategories(
     bookId: string,
     kind?: 'EXPENSE' | 'INCOME',
+    options?: { readonly includeArchived?: boolean },
   ): Promise<
     readonly {
       readonly id: string;
@@ -1593,8 +2103,10 @@ export class LedgerService {
       readonly kind: 'EXPENSE' | 'INCOME';
       readonly nameEn: string;
       readonly nameAr: string;
+      readonly archivedAtUtc?: string | null;
     }[]
   > {
+    const archiveClause = options?.includeArchived ? '' : ' AND archived_at_utc IS NULL';
     const rows = kind
       ? await this.driver.all<{
           id: string;
@@ -1602,10 +2114,11 @@ export class LedgerService {
           kind: 'EXPENSE' | 'INCOME';
           name_en: string;
           name_ar: string;
+          archived_at_utc: string | null;
         }>(
-          `SELECT id, parent_id, kind, name_en, name_ar
+          `SELECT id, parent_id, kind, name_en, name_ar, archived_at_utc
            FROM categories
-           WHERE book_id = ? AND kind = ? AND archived_at_utc IS NULL
+           WHERE book_id = ? AND kind = ?${archiveClause}
            ORDER BY sort_order ASC, name_en ASC`,
           [bookId, kind],
         )
@@ -1615,10 +2128,11 @@ export class LedgerService {
           kind: 'EXPENSE' | 'INCOME';
           name_en: string;
           name_ar: string;
+          archived_at_utc: string | null;
         }>(
-          `SELECT id, parent_id, kind, name_en, name_ar
+          `SELECT id, parent_id, kind, name_en, name_ar, archived_at_utc
            FROM categories
-           WHERE book_id = ? AND archived_at_utc IS NULL
+           WHERE book_id = ?${archiveClause}
            ORDER BY kind ASC, sort_order ASC, name_en ASC`,
           [bookId],
         );
@@ -1629,40 +2143,108 @@ export class LedgerService {
       kind: r.kind,
       nameEn: r.name_en,
       nameAr: r.name_ar,
+      archivedAtUtc: r.archived_at_utc,
     }));
   }
 
-  async listTags(bookId: string): Promise<
-    readonly { readonly id: string; readonly nameEn: string; readonly nameAr: string }[]
+  async listTags(
+    bookId: string,
+    options?: { readonly includeArchived?: boolean },
+  ): Promise<
+    readonly {
+      readonly id: string;
+      readonly nameEn: string;
+      readonly nameAr: string;
+      readonly archivedAtUtc?: string | null;
+    }[]
   > {
-    const rows = await this.driver.all<{ id: string; name_en: string; name_ar: string }>(
-      `SELECT id, name_en, name_ar FROM tags WHERE book_id = ? AND archived_at_utc IS NULL ORDER BY name_en ASC`,
+    const archiveClause = options?.includeArchived ? '' : ' AND archived_at_utc IS NULL';
+    const rows = await this.driver.all<{
+      id: string;
+      name_en: string;
+      name_ar: string;
+      archived_at_utc: string | null;
+    }>(
+      `SELECT id, name_en, name_ar, archived_at_utc
+       FROM tags
+       WHERE book_id = ?${archiveClause}
+       ORDER BY name_en ASC`,
       [bookId],
     );
-    return rows.map((r) => ({ id: r.id, nameEn: r.name_en, nameAr: r.name_ar }));
+    return rows.map((r) => ({
+      id: r.id,
+      nameEn: r.name_en,
+      nameAr: r.name_ar,
+      archivedAtUtc: r.archived_at_utc,
+    }));
+  }
+
+  async archiveTag(bookId: string, tagId: string): Promise<void> {
+    const existing = await this.driver.get<{ id: string; name_en: string }>(
+      'SELECT id, name_en FROM tags WHERE id = ? AND book_id = ?',
+      [tagId, bookId],
+    );
+    if (!existing) {
+      throw new DomainError('TAG_NOT_FOUND', `Tag not found: ${tagId}`);
+    }
+    const now = this.clock.nowIso();
+    await this.driver.transaction(async (tx) => {
+      await tx.run('UPDATE tags SET archived_at_utc = ? WHERE id = ? AND book_id = ?', [
+        now,
+        tagId,
+        bookId,
+      ]);
+      await this.recordAudit(tx, bookId, 'tag', tagId, 'ARCHIVE', { nameEn: existing.name_en }, { archivedAtUtc: now });
+    });
+  }
+
+  async unarchiveTag(bookId: string, tagId: string): Promise<void> {
+    const existing = await this.driver.get<{ id: string; name_en: string }>(
+      'SELECT id, name_en FROM tags WHERE id = ? AND book_id = ?',
+      [tagId, bookId],
+    );
+    if (!existing) {
+      throw new DomainError('TAG_NOT_FOUND', `Tag not found: ${tagId}`);
+    }
+    await this.driver.transaction(async (tx) => {
+      await tx.run('UPDATE tags SET archived_at_utc = NULL WHERE id = ? AND book_id = ?', [
+        tagId,
+        bookId,
+      ]);
+      await this.recordAudit(tx, bookId, 'tag', tagId, 'UNARCHIVE', { archived: true }, { archived: false });
+    });
   }
 
   /**
-   * Lists all active non-system user accounts with their exact ledger-derived native balances.
+   * Lists non-system user accounts with their exact ledger-derived native balances and currency minorUnit.
    */
-  async listAccountsWithBalances(bookId: string): Promise<
-    readonly (AccountRecord & { readonly nativeBalanceMinor: MinorUnits })[]
+  async listAccountsWithBalances(
+    bookId: string,
+    options?: { readonly includeArchived?: boolean },
+  ): Promise<
+    readonly (AccountRecord & { readonly nativeBalanceMinor: MinorUnits; readonly minorUnit?: number })[]
   > {
-    const active = await this.listActiveAccounts(bookId);
-    const out: (AccountRecord & { readonly nativeBalanceMinor: MinorUnits })[] = [];
+    const [active, currencies] = await Promise.all([
+      this.listActiveAccounts(bookId, options),
+      this.listCurrencies(),
+    ]);
+    const minorMap = new Map(currencies.map((c) => [c.code, c.minorUnit]));
+    const out: (AccountRecord & { readonly nativeBalanceMinor: MinorUnits; readonly minorUnit?: number })[] = [];
     for (const acc of active) {
       const nativeBalanceMinor = await this.getAccountNativeBalanceMinor(bookId, acc.id);
-      out.push({ ...acc, nativeBalanceMinor });
+      out.push({ ...acc, nativeBalanceMinor, minorUnit: minorMap.get(acc.currencyCode) ?? 2 });
     }
     return out;
   }
 
   /**
    * Archives a category without deleting it so all historical transactions remain intact (F03 / T16).
+   * Explicit parent policy: archiving a parent category also archives its active child subcategories
+   * in the same transaction so no orphaned unreachable active subcategories remain.
    */
   async archiveCategory(bookId: string, categoryId: string): Promise<void> {
-    const existing = await this.driver.get<{ id: string; name_en: string }>(
-      'SELECT id, name_en FROM categories WHERE id = ? AND book_id = ?',
+    const existing = await this.driver.get<{ id: string; parent_id: string | null; name_en: string }>(
+      'SELECT id, parent_id, name_en FROM categories WHERE id = ? AND book_id = ?',
       [categoryId, bookId],
     );
     if (!existing) {
@@ -1675,7 +2257,59 @@ export class LedgerService {
         categoryId,
         bookId,
       ]);
-      await this.recordAudit(tx, bookId, 'category', categoryId, 'ARCHIVE', { nameEn: existing.name_en }, { archivedAtUtc: now });
+      let cascadedChildren = 0;
+      if (existing.parent_id === null) {
+        const res = await tx.run(
+          `UPDATE categories SET archived_at_utc = ?
+           WHERE parent_id = ? AND book_id = ? AND archived_at_utc IS NULL`,
+          [now, categoryId, bookId],
+        );
+        cascadedChildren = res.rowsAffected;
+      }
+      await this.recordAudit(
+        tx,
+        bookId,
+        'category',
+        categoryId,
+        'ARCHIVE',
+        { nameEn: existing.name_en },
+        { archivedAtUtc: now, cascadedChildren },
+      );
+    });
+  }
+
+  /**
+   * Reactivates an archived category (or subcategory). If a subcategory's parent was also archived,
+   * reactivates the parent in the same transaction so the subcategory is immediately reachable.
+   */
+  async unarchiveCategory(bookId: string, categoryId: string): Promise<void> {
+    const existing = await this.driver.get<{ id: string; parent_id: string | null; name_en: string }>(
+      'SELECT id, parent_id, name_en FROM categories WHERE id = ? AND book_id = ?',
+      [categoryId, bookId],
+    );
+    if (!existing) {
+      throw new DomainError('CATEGORY_NOT_FOUND', `Category not found: ${categoryId}`);
+    }
+    await this.driver.transaction(async (tx) => {
+      if (existing.parent_id !== null) {
+        await tx.run(
+          'UPDATE categories SET archived_at_utc = NULL WHERE id = ? AND book_id = ?',
+          [existing.parent_id, bookId],
+        );
+      }
+      await tx.run('UPDATE categories SET archived_at_utc = NULL WHERE id = ? AND book_id = ?', [
+        categoryId,
+        bookId,
+      ]);
+      await this.recordAudit(
+        tx,
+        bookId,
+        'category',
+        categoryId,
+        'UNARCHIVE',
+        { archived: true },
+        { archived: false, parentReactivated: existing.parent_id !== null },
+      );
     });
   }
 
@@ -1691,6 +2325,7 @@ export class LedgerService {
       readonly fromDate?: string;
       readonly toDate?: string;
       readonly accountId?: string;
+      readonly accountGroupId?: string;
       readonly kind?: TransactionKind;
       readonly categoryId?: string;
       readonly tagId?: string;
@@ -1758,6 +2393,17 @@ export class LedgerService {
         )`,
       );
       params.push(options.accountId);
+    }
+    if (options?.accountGroupId) {
+      clauses.push(
+        `EXISTS (
+          SELECT 1 FROM journal_entries je
+          JOIN journal_postings jp ON jp.entry_id = je.id
+          JOIN accounts acc_grp ON acc_grp.id = jp.account_id
+          WHERE je.transaction_id = ft.id AND acc_grp.group_id = ?
+        )`,
+      );
+      params.push(options.accountGroupId);
     }
     if (options?.categoryId) {
       clauses.push(
@@ -2025,10 +2671,13 @@ export class LedgerService {
       name_ar: string;
       include_in_net_worth: number;
       is_hidden: number;
+      group_id?: string | null;
+      color?: string | null;
+      icon?: string | null;
+      sort_order: number;
       archived_at_utc: string | null;
     }>(
-      `SELECT id, book_id, system_role, account_class, sub_type, liquidity_class, currency_code,
-              name_en, name_ar, include_in_net_worth, is_hidden, archived_at_utc
+      `SELECT *
        FROM accounts WHERE id = ? AND book_id = ?`,
       [accountId, bookId],
     );
@@ -2047,6 +2696,10 @@ export class LedgerService {
       nameAr: row.name_ar,
       includeInNetWorth: row.include_in_net_worth === 1,
       isHidden: row.is_hidden === 1,
+      groupId: row.group_id ?? null,
+      color: row.color ?? null,
+      icon: row.icon ?? null,
+      sortOrder: row.sort_order,
       archivedAtUtc: row.archived_at_utc,
     };
   }

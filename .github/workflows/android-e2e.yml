@@ -28,6 +28,8 @@ on:
         default: 'phase41'
         type: choice
         options:
+          - v042
+          - upgrade-041-to-042
           - phase41
           - phase4
           - phase3
@@ -61,10 +63,10 @@ env:
   APP_ID: com.shiftwallet.app
   APK_PATH: android/app/build/outputs/apk/release/app-release.apk
   GRADLE_USER_HOME: /home/runner/.gradle
-  DEFAULT_FLOW: phase41
+  DEFAULT_FLOW: v042
   TARGET_ABI: ${{ inputs.abi || 'x86_64' }}
   INPUT_MODE: ${{ inputs.mode || 'full-e2e' }}
-  INPUT_FLOW: ${{ inputs.flow || 'phase41' }}
+  INPUT_FLOW: ${{ inputs.flow || 'v042' }}
 
 concurrency:
   group: android-e2e-${{ github.ref }}
@@ -96,7 +98,7 @@ jobs:
             *) echo "FAIL: unsupported INPUT_MODE=${INPUT_MODE}"; exit 1 ;;
           esac
           case "${INPUT_FLOW}" in
-            phase41|phase4|phase3|all|upgrade-040-to-041|phase2-sqlcipher-smoke|phase2-finance-people-budgets|phase2-backup-restore) ;;
+            v042|upgrade-041-to-042|phase41|phase4|phase3|all|upgrade-040-to-041|phase2-sqlcipher-smoke|phase2-finance-people-budgets|phase2-backup-restore) ;;
             *) echo "FAIL: unsupported INPUT_FLOW=${INPUT_FLOW}"; exit 1 ;;
           esac
 
@@ -105,7 +107,7 @@ jobs:
         run: |
           mkdir -p artifacts
           date -u +%Y-%m-%dT%H:%M:%SZ | tee artifacts/run-start.txt
-          chmod +x .ci/publish.sh .ci/verify-artifacts.sh .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh .ci/run-upgrade-040-to-041.sh
+          chmod +x .ci/publish.sh .ci/verify-artifacts.sh .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh .ci/run-upgrade-040-to-041.sh .ci/run-upgrade-041-to-042.sh
 
       - name: Reclaim disk space
         shell: bash
@@ -329,6 +331,36 @@ jobs:
             "$AAPT" dump badging baseline-apk/v040-release.apk | head -3
           } 2>&1 | tee artifacts/v040-baseline-verify.txt
 
+      - name: Build v0.4.1 (phase-4.1-v0.4.1-baseline) baseline x86_64 APK for real v0.4.1 -> v0.4.2 upgrade test
+        if: env.INPUT_FLOW == 'upgrade-041-to-042' && env.TARGET_ABI == 'x86_64'
+        timeout-minutes: 25
+        env:
+          EXPO_PUBLIC_ENABLE_TEST_DIAGNOSTICS: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin tag phase-4.1-v0.4.1-baseline
+          v041_dir="$(mktemp -d /tmp/sw-v041-XXXXXX)"
+          git archive phase-4.1-v0.4.1-baseline | tar -x -C "$v041_dir"
+          (
+            cd "$v041_dir"
+            npm ci
+            npx expo prebuild --platform android --no-install --clean
+            cd android && ./gradlew assembleRelease --build-cache --parallel \
+              -PreactNativeArchitectures="x86_64" -g "$GRADLE_USER_HOME" --stacktrace
+          ) > artifacts/v041-baseline-build.log 2>&1
+          mkdir -p baseline-apk
+          cp "$v041_dir/android/app/build/outputs/apk/release/app-release.apk" baseline-apk/v041-release.apk
+          rm -rf "$v041_dir"
+          SIGNER="$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner 2>/dev/null | tail -1)"
+          AAPT="$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/aapt2 2>/dev/null | tail -1)"
+          {
+            echo "baseline_tag=phase-4.1-v0.4.1-baseline"
+            echo "baseline_sha256=$(sha256sum baseline-apk/v041-release.apk | cut -d' ' -f1)"
+            "$SIGNER" verify --print-certs baseline-apk/v041-release.apk | head -8
+            "$AAPT" dump badging baseline-apk/v041-release.apk | head -3
+          } 2>&1 | tee artifacts/v041-baseline-verify.txt
+
       - name: Upload APK artifact
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -344,6 +376,15 @@ jobs:
         with:
           name: apk-v040-baseline-x86_64-${{ github.sha }}
           path: baseline-apk/v040-release.apk
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload v0.4.1 baseline APK for upgrade test
+        if: env.INPUT_FLOW == 'upgrade-041-to-042' && env.TARGET_ABI == 'x86_64'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apk-v041-baseline-x86_64-${{ github.sha }}
+          path: baseline-apk/v041-release.apk
           if-no-files-found: error
           retention-days: 3
 
@@ -387,7 +428,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p artifacts
-          chmod +x .ci/publish.sh .ci/verify-artifacts.sh .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh .ci/run-upgrade-040-to-041.sh
+          chmod +x .ci/publish.sh .ci/verify-artifacts.sh .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh .ci/run-upgrade-040-to-041.sh .ci/run-upgrade-041-to-042.sh
 
       - name: Download APK from build job
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -400,6 +441,13 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: apk-v040-baseline-x86_64-${{ github.sha }}
+          path: baseline-apk
+
+      - name: Download v0.4.1 baseline APK if running upgrade test
+        if: env.INPUT_FLOW == 'upgrade-041-to-042'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: apk-v041-baseline-x86_64-${{ github.sha }}
           path: baseline-apk
 
       - name: Re-verify APK before installation
@@ -542,10 +590,10 @@ jobs:
           adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
           adb shell input keyevent 82 || true
 
-          # Install release APK (unless upgrade flow manages v0.4.0 -> v0.4.1 installation itself)
-          chmod +x .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh .ci/run-upgrade-040-to-041.sh
+          # Install release APK (unless upgrade flow manages baseline -> upgraded installation itself)
+          chmod +x .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh .ci/run-upgrade-040-to-041.sh .ci/run-upgrade-041-to-042.sh
           target_flow="${INPUT_FLOW:-${DEFAULT_FLOW}}"
-          if [ "$target_flow" != "upgrade-040-to-041" ]; then
+          if [ "$target_flow" != "upgrade-040-to-041" ] && [ "$target_flow" != "upgrade-041-to-042" ]; then
             adb install -r "$APK_PATH" 2>&1 | tee artifacts/install-verdict.txt
           fi
 
@@ -566,6 +614,16 @@ jobs:
           }
 
           case "$target_flow" in
+            v042)
+              run_isolated ".maestro/v042-bugfix-acceptance.yaml"
+              ;;
+            upgrade-041-to-042)
+              upg_rc=0
+              ARTIFACTS_DIR="artifacts/flows/upgrade-041-to-042" APP_ID="$APP_ID" \
+                bash .ci/run-upgrade-041-to-042.sh "baseline-apk/v041-release.apk" "$APK_PATH" || upg_rc=$?
+              echo "upgrade-041-to-042 rc=$upg_rc" | tee -a artifacts/suite-summary.txt
+              if [ "$upg_rc" -ne 0 ]; then flow_rc=1; fi
+              ;;
             all)
               run_isolated ".maestro/phase2-sqlcipher-smoke.yaml"
               run_isolated ".maestro/phase2-finance-people-budgets.yaml"

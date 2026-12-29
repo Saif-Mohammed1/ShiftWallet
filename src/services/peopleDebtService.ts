@@ -92,7 +92,13 @@ export class PeopleDebtService {
     };
   }
 
-  async listPeople(bookId: string): Promise<readonly PersonRecord[]> {
+  async listPeople(
+    bookId: string,
+    options?: { readonly includeArchived?: boolean },
+  ): Promise<readonly PersonRecord[]> {
+    const where = options?.includeArchived
+      ? 'book_id = ?'
+      : 'book_id = ? AND archived_at_utc IS NULL';
     const rows = await this.driver.all<{
       id: string;
       book_id: string;
@@ -102,7 +108,7 @@ export class PeopleDebtService {
     }>(
       `SELECT id, book_id, name, role_hint, archived_at_utc
        FROM people
-       WHERE book_id = ? AND archived_at_utc IS NULL
+       WHERE ${where}
        ORDER BY name ASC`,
       [bookId],
     );
@@ -113,6 +119,45 @@ export class PeopleDebtService {
       roleHint: r.role_hint,
       archivedAtUtc: r.archived_at_utc,
     }));
+  }
+
+  async updatePerson(
+    bookId: string,
+    personId: string,
+    patch: { readonly name?: string; readonly roleHint?: string | null },
+  ): Promise<PersonRecord> {
+    const existing = await this.getPersonOrThrow(bookId, personId);
+    const nextName = patch.name !== undefined ? patch.name.trim() : existing.name;
+    if (!nextName) {
+      throw new DomainError('INVALID_INPUT', 'Person name cannot be empty');
+    }
+    const nextRole = patch.roleHint !== undefined ? patch.roleHint : existing.roleHint;
+    await this.driver.run(
+      `UPDATE people SET name = ?, normalized_name = ?, role_hint = ? WHERE id = ? AND book_id = ?`,
+      [nextName, normalizeSearchText(nextName), nextRole, personId, bookId],
+    );
+    return {
+      ...existing,
+      name: nextName,
+      roleHint: nextRole,
+    };
+  }
+
+  async archivePerson(bookId: string, personId: string): Promise<void> {
+    const existing = await this.getPersonOrThrow(bookId, personId);
+    if (existing.archivedAtUtc !== null) return;
+    await this.driver.run(
+      'UPDATE people SET archived_at_utc = ? WHERE id = ? AND book_id = ?',
+      [this.clock.nowIso(), personId, bookId],
+    );
+  }
+
+  async unarchivePerson(bookId: string, personId: string): Promise<void> {
+    await this.getPersonOrThrow(bookId, personId);
+    await this.driver.run(
+      'UPDATE people SET archived_at_utc = NULL WHERE id = ? AND book_id = ?',
+      [personId, bookId],
+    );
   }
 
   private async getPersonOrThrow(bookId: string, personId: string): Promise<PersonRecord> {

@@ -1,0 +1,139 @@
+appId: com.shiftwallet.app
+---
+# Real In-Place Upgrade Verification (v0.4.1 -> v0.4.2 WITHOUT pm clear, R12):
+# Proves ZERO data loss, schema v4 -> v5 migration on live SQLCipher DB with identical Android Keystore key,
+# exact 2,780.00 EGP balance, preserved PreUpgradeMeal + SaraLegacy + OpsEng payroll,
+# brand-new v5 Account Group creation & account move with zero accounting change,
+# SQLCipher + balanced ledger diagnostics, and cold restart persistence!
+
+- launchApp:
+    clearState: false
+    stopApp: true
+- tapOn:
+    text: "Close app"
+    optional: true
+
+# 1. Unified Home immediately shows preserved 2,780.00 EGP
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 30000
+- assertVisible: ".*2,780\\.00 EGP.*"
+
+# 2. Finance preserves PreUpgradeMeal & creates a new v5 Account Group + moves Cash into it with ZERO balance impact
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: finance-available-liquid
+    timeout: 15000
+- assertVisible: ".*2,780\\.00 EGP.*"
+- scrollUntilVisible:
+    element: ".*PreUpgradeMeal.*"
+    direction: DOWN
+    timeout: 10000
+- assertVisible: ".*PreUpgradeMeal.*"
+
+- scrollUntilVisible:
+    element:
+      id: finance-section-accounts
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: finance-section-accounts
+- tapOn:
+    id: finance-manage-groups-btn
+- extendedWaitUntil:
+    visible:
+      id: account-groups-modal
+    timeout: 10000
+- tapOn:
+    id: group-name-ar-input
+- inputText: "أموال متاحة"
+- hideKeyboard
+- tapOn:
+    id: group-create-btn
+- extendedWaitUntil:
+    visible:
+      id: group-mgr-feedback-ok
+    timeout: 10000
+- tapOn:
+    id: modal-close-btn
+- scrollUntilVisible:
+    element: "تعديل / نقل"
+    direction: DOWN
+    timeout: 10000
+- tapOn: "تعديل / نقل"
+- extendedWaitUntil:
+    visible:
+      id: finance-edit-account-modal
+    timeout: 10000
+- tapOn: "أموال متاحة"
+- tapOn:
+    id: finance-edit-account-save-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: finance-available-liquid
+    direction: UP
+    timeout: 10000
+- assertVisible: ".*2,780\\.00 EGP.*"
+
+# 3. People preserves SaraLegacy (100.00 EGP receivable)
+- tapOn:
+    id: finance-section-people
+- extendedWaitUntil:
+    visible: ".*SaraLegacy.*"
+    timeout: 10000
+- assertVisible: ".*100\\.00 EGP.*"
+
+# 4. Work preserves OpsEng, 1,000.00 received & 5,000.00 outstanding
+- tapOn:
+    id: tab-work
+- extendedWaitUntil:
+    visible:
+      id: work-calendar-weekdays
+    timeout: 15000
+- assertVisible: ".*1,000\\.00 EGP.*"
+- assertVisible: ".*5,000\\.00 EGP.*"
+
+# 5. Settings SQLCipher security & balanced ledger check after upgrade (v0.4.2)
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: diag-run-security-check
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: diag-run-security-check
+- extendedWaitUntil:
+    visible:
+      id: diag-verdict-pass
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: diag-ledger-balanced-pass
+    direction: DOWN
+    timeout: 10000
+- assertVisible:
+    id: diag-header-encrypted
+- assertVisible:
+    id: diag-wrong-key-pass
+- assertVisible:
+    id: diag-isolation-pass
+- assertVisible:
+    id: diag-ledger-balanced-pass
+
+# 6. Cold restart after upgrade -> 2,780.00 EGP persists cleanly
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 30000
+- assertVisible: ".*2,780\\.00 EGP.*"

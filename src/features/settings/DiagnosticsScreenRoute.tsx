@@ -706,7 +706,7 @@ export function DiagnosticsScreenRoute({
 
         <View testID="diag-status-ready" style={[styles.kvRow, { flexDirection: rowDir }]}>
           <Text style={styles.label}>{locale === 'ar' ? 'الإصدار' : 'Version'}</Text>
-          <Text style={styles.value}>0.4.1</Text>
+          <Text style={styles.value}>0.4.2</Text>
         </View>
 
         <View style={[styles.kvRow, { flexDirection: rowDir }]}>

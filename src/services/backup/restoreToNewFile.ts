@@ -387,9 +387,27 @@ export async function restoreSnapshotToNewDatabase(
     await ensureDatabaseIdentity(driver, targetKind, deps.now, 'restored from encrypted .swbak');
 
     // 6. Verify exact row counts and SHA-256 checksum
+    // Project the exact columns present in each backup table so older schema snapshots
+    // (e.g. v4 backups restored into v5 with newly added nullable columns) still pass
+    // bit-for-bit SHA-256 verification on every backed-up column.
+    const readTableMatchingSnapshotCols = async (
+      conn: SqlDriver,
+      t: SnapshotTable,
+    ): Promise<Record<string, SqlValue>[]> => {
+      if (t.rows.length === 0) {
+        return conn.all<Record<string, SqlValue>>(`SELECT * FROM "${t.name}"`);
+      }
+      const cols = Object.keys(t.rows[0]!);
+      if (cols.length === 0) {
+        return conn.all<Record<string, SqlValue>>(`SELECT * FROM "${t.name}"`);
+      }
+      const colList = cols.map((c) => `"${c}"`).join(', ');
+      return conn.all<Record<string, SqlValue>>(`SELECT ${colList} FROM "${t.name}"`);
+    };
+
     const tablesAfter: SnapshotTable[] = [];
     for (const t of dataTables) {
-      const rows = await driver.all<Record<string, SqlValue>>(`SELECT * FROM "${t.name}"`);
+      const rows = await readTableMatchingSnapshotCols(driver, t);
       if (rows.length !== t.rows.length) {
         throw new RestoreToNewFileError(
           'ROW_COUNT_MISMATCH',
@@ -448,7 +466,7 @@ export async function restoreSnapshotToNewDatabase(
       placed = await deps.openDatabaseAt(activePath);
       const placedTables: SnapshotTable[] = [];
       for (const t of dataTables) {
-        const rows = await placed.all<Record<string, SqlValue>>(`SELECT * FROM "${t.name}"`);
+        const rows = await readTableMatchingSnapshotCols(placed, t);
         placedTables.push({ name: t.name, rows });
       }
       if (computeTablesChecksumSha256(placedTables) !== computeTablesChecksumSha256(dataTables)) {

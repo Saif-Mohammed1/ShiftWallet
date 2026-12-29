@@ -16,12 +16,14 @@ export interface CategoryItem {
   readonly kind: 'EXPENSE' | 'INCOME';
   readonly nameEn: string;
   readonly nameAr: string;
+  readonly archivedAtUtc?: string | null;
 }
 
 export interface TagItem {
   readonly id: string;
   readonly nameEn: string;
   readonly nameAr: string;
+  readonly archivedAtUtc?: string | null;
 }
 
 export interface CategoryTagManagerModalProps {
@@ -35,6 +37,15 @@ export interface CategoryTagManagerModalProps {
 
 type ManagerTab = 'EXPENSE' | 'INCOME' | 'TAGS';
 
+/**
+ * Full Categories, Subcategories & Tags Manager (F03 / F04 / Section 4 / R06):
+ * - Accessible `>= 40dp` labeled Rename + Archive buttons on EVERY parent, subcategory, and tag
+ *   (replacing the tiny unresponsive `×` glyph).
+ * - Explicit Show Archived toggle + Reactivate (`unarchiveCategory` / `unarchiveTag`).
+ * - Archiving a parent explicitly cascades to active children (no orphaned unreachable children).
+ * - Official seed refresh is strictly idempotent (never duplicates, never silently reactivates).
+ * - Sticky footer keeps "Refresh Official Pack" cleanly above Android 3-button / gesture nav bar (R01).
+ */
 export function CategoryTagManagerModal({
   visible,
   onClose,
@@ -44,6 +55,7 @@ export function CategoryTagManagerModal({
   onChanged,
 }: CategoryTagManagerModalProps): React.JSX.Element {
   const [tab, setTab] = useState<ManagerTab>('EXPENSE');
+  const [showArchived, setShowArchived] = useState(false);
   const [categories, setCategories] = useState<readonly CategoryItem[]>([]);
   const [tags, setTags] = useState<readonly TagItem[]>([]);
   const [search, setSearch] = useState('');
@@ -53,6 +65,9 @@ export function CategoryTagManagerModal({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameAr, setRenameAr] = useState('');
   const [renameEn, setRenameEn] = useState('');
+  const [renamingTagId, setRenamingTagId] = useState<string | null>(null);
+  const [tagRenameAr, setTagRenameAr] = useState('');
+  const [tagRenameEn, setTagRenameEn] = useState('');
   const [feedback, setFeedback] = useState<{ readonly ok: boolean; readonly text: string } | null>(null);
   const { busy, runExclusive } = useActionLock();
 
@@ -62,8 +77,8 @@ export function CategoryTagManagerModal({
 
   const loadData = useCallback(async () => {
     const [cats, tagList] = await Promise.all([
-      ledger.listCategories(bookId),
-      ledger.listTags(bookId),
+      ledger.listCategories(bookId, undefined, { includeArchived: true }),
+      ledger.listTags(bookId, { includeArchived: true }),
     ]);
     setCategories(cats);
     setTags(tagList);
@@ -73,18 +88,22 @@ export function CategoryTagManagerModal({
     if (visible) {
       setFeedback(null);
       setRenamingId(null);
+      setRenamingTagId(null);
       void loadData();
     }
   }, [visible, loadData]);
 
   const activeKind: 'EXPENSE' | 'INCOME' = tab === 'INCOME' ? 'INCOME' : 'EXPENSE';
 
-  const { parents, childrenByParent } = useMemo(() => {
+  const { parents, childrenByParent, archivedCount } = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const ofKind = categories.filter((c) => c.kind === activeKind);
-    const parentList = ofKind.filter((c) => c.parentId === null);
+    const ofKindAll = categories.filter((c) => c.kind === activeKind);
+    const archivedCnt = ofKindAll.filter((c) => Boolean(c.archivedAtUtc)).length;
+    const visibleCats = showArchived ? ofKindAll : ofKindAll.filter((c) => !c.archivedAtUtc);
+
+    const parentList = visibleCats.filter((c) => c.parentId === null);
     const childMap = new Map<string, CategoryItem[]>();
-    for (const c of ofKind) {
+    for (const c of visibleCats) {
       if (c.parentId !== null) {
         const arr = childMap.get(c.parentId) ?? [];
         arr.push(c);
@@ -92,7 +111,7 @@ export function CategoryTagManagerModal({
       }
     }
     if (!q) {
-      return { parents: parentList, childrenByParent: childMap };
+      return { parents: parentList, childrenByParent: childMap, archivedCount: archivedCnt };
     }
     const filteredParents: CategoryItem[] = [];
     const filteredChildren = new Map<string, CategoryItem[]>();
@@ -107,16 +126,19 @@ export function CategoryTagManagerModal({
         filteredChildren.set(p.id, pMatch ? kids : matchingKids);
       }
     }
-    return { parents: filteredParents, childrenByParent: filteredChildren };
-  }, [activeKind, categories, search]);
+    return { parents: filteredParents, childrenByParent: filteredChildren, archivedCount: archivedCnt };
+  }, [activeKind, categories, search, showArchived]);
+
+  const archivedTagCount = useMemo(() => tags.filter((t) => Boolean(t.archivedAtUtc)).length, [tags]);
 
   const filteredTags = useMemo(() => {
+    const base = showArchived ? tags : tags.filter((t) => !t.archivedAtUtc);
     const q = search.trim().toLowerCase();
-    if (!q) return tags;
-    return tags.filter(
+    if (!q) return base;
+    return base.filter(
       (t) => t.nameAr.toLowerCase().includes(q) || t.nameEn.toLowerCase().includes(q),
     );
-  }, [search, tags]);
+  }, [search, showArchived, tags]);
 
   const handleCreateCategory = () =>
     runExclusive(async () => {
@@ -144,14 +166,13 @@ export function CategoryTagManagerModal({
         onChanged?.();
         setFeedback({
           ok: true,
-          text:
-            selectedParentId
-              ? locale === 'ar'
-                ? 'تمت إضافة التصنيف الفرعي.'
-                : 'Subcategory added.'
-              : locale === 'ar'
-                ? 'تمت إضافة التصنيف الرئيسي.'
-                : 'Category added.',
+          text: selectedParentId
+            ? locale === 'ar'
+              ? 'تمت إضافة التصنيف الفرعي.'
+              : 'Subcategory added.'
+            : locale === 'ar'
+              ? 'تمت إضافة التصنيف الرئيسي.'
+              : 'Category added.',
         });
       } catch (err) {
         setFeedback({
@@ -176,8 +197,8 @@ export function CategoryTagManagerModal({
           ok: true,
           text:
             locale === 'ar'
-              ? 'تم تعديل اسم التصنيف مع الحفاظ على تاريخ المعاملات.'
-              : 'Category renamed with history preserved.',
+              ? 'تم تعديل اسم التصنيف مع الحفاظ على المعرّف وتاريخ المعاملات.'
+              : 'Category renamed with stable ID and history preserved.',
         });
       } catch (err) {
         setFeedback({
@@ -187,17 +208,47 @@ export function CategoryTagManagerModal({
       }
     });
 
-  const handleArchiveCategory = (categoryId: string) =>
+  const handleArchiveCategory = (cat: CategoryItem) =>
     runExclusive(async () => {
       setFeedback(null);
       try {
-        await ledger.archiveCategory(bookId, categoryId);
-        if (selectedParentId === categoryId) setSelectedParentId(null);
+        await ledger.archiveCategory(bookId, cat.id);
+        if (selectedParentId === cat.id) setSelectedParentId(null);
+        if (renamingId === cat.id) setRenamingId(null);
         await loadData();
         onChanged?.();
         setFeedback({
           ok: true,
-          text: locale === 'ar' ? 'تمت أرشفة التصنيف دون حذف معاملاته السابقة.' : 'Category archived safely.',
+          text:
+            cat.parentId === null
+              ? locale === 'ar'
+                ? `تمت أرشفة التصنيف الرئيسي «${cat.nameAr}» وفروعه مع حفظ التاريخ المالي.`
+                : `Parent "${cat.nameEn}" and its subcategories archived safely.`
+              : locale === 'ar'
+                ? `تمت أرشفة التصنيف الفرعي «${cat.nameAr}» دون حذف معاملاته السابقة.`
+                : `Subcategory "${cat.nameEn}" archived safely.`,
+        });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: `${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`,
+        });
+      }
+    });
+
+  const handleUnarchiveCategory = (cat: CategoryItem) =>
+    runExclusive(async () => {
+      setFeedback(null);
+      try {
+        await ledger.unarchiveCategory(bookId, cat.id);
+        await loadData();
+        onChanged?.();
+        setFeedback({
+          ok: true,
+          text:
+            locale === 'ar'
+              ? `تمت إعادة تفعيل «${cat.nameAr}» بنجاح.`
+              : `"${cat.nameEn}" reactivated.`,
         });
       } catch (err) {
         setFeedback({
@@ -237,10 +288,6 @@ export function CategoryTagManagerModal({
       }
     });
 
-  const [renamingTagId, setRenamingTagId] = useState<string | null>(null);
-  const [tagRenameAr, setTagRenameAr] = useState('');
-  const [tagRenameEn, setTagRenameEn] = useState('');
-
   const handleSaveTagRename = (tagId: string) =>
     runExclusive(async () => {
       setFeedback(null);
@@ -267,6 +314,44 @@ export function CategoryTagManagerModal({
       }
     });
 
+  const handleArchiveTag = (tag: TagItem) =>
+    runExclusive(async () => {
+      setFeedback(null);
+      try {
+        await ledger.archiveTag(bookId, tag.id);
+        await loadData();
+        onChanged?.();
+        setFeedback({
+          ok: true,
+          text: locale === 'ar' ? `تمت أرشفة الوسم #${tag.nameAr}.` : `Tag #${tag.nameEn} archived.`,
+        });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: `${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`,
+        });
+      }
+    });
+
+  const handleUnarchiveTag = (tag: TagItem) =>
+    runExclusive(async () => {
+      setFeedback(null);
+      try {
+        await ledger.unarchiveTag(bookId, tag.id);
+        await loadData();
+        onChanged?.();
+        setFeedback({
+          ok: true,
+          text: locale === 'ar' ? `تمت إعادة تفعيل الوسم #${tag.nameAr}.` : `Tag #${tag.nameEn} reactivated.`,
+        });
+      } catch (err) {
+        setFeedback({
+          ok: false,
+          text: `${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`,
+        });
+      }
+    });
+
   const handleEnsureOfficialPack = () =>
     runExclusive(async () => {
       setFeedback(null);
@@ -280,8 +365,8 @@ export function CategoryTagManagerModal({
           ok: true,
           text:
             locale === 'ar'
-              ? `التصنيفات الرسمية جاهزة (${res.categoriesAdded} مضاف جديد، ${res.tagsAdded} وسوم جديدة).`
-              : `Official pack ready (${res.categoriesAdded} new categories, ${res.tagsAdded} new tags).`,
+              ? `التصنيفات الرسمية جاهزة (${res.categoriesAdded} مضاف جديد، ${res.tagsAdded} وسوم جديدة) دون تكرار أو إلغاء أرشفة.`
+              : `Official pack ready (${res.categoriesAdded} new categories, ${res.tagsAdded} new tags) without duplicating or unarchiving.`,
         });
       } catch (err) {
         setFeedback({
@@ -291,17 +376,46 @@ export function CategoryTagManagerModal({
       }
     });
 
+  const footerNode = (
+    <View style={styles.footerWrap}>
+      {feedback && (
+        <View
+          testID={feedback.ok ? 'cat-mgr-feedback-ok' : 'cat-mgr-feedback-err'}
+          style={[styles.feedback, feedback.ok ? styles.feedbackOk : styles.feedbackErr]}
+        >
+          <Text style={[styles.feedbackText, { textAlign: align, writingDirection: writingDir }]}>
+            {feedback.text}
+          </Text>
+        </View>
+      )}
+      <Pressable
+        testID="cat-mgr-reseed-btn"
+        accessibilityRole="button"
+        disabled={busy}
+        onPress={() => void handleEnsureOfficialPack()}
+        style={styles.secondaryBtn}
+      >
+        <Text style={styles.secondaryBtnText}>
+          {locale === 'ar'
+            ? 'تحديث حزمة التصنيفات الرسمية (آمن بدون تكرار)'
+            : 'Refresh Official Category Pack (Idempotent)'}
+        </Text>
+      </Pressable>
+    </View>
+  );
+
   return (
     <ActionSheetModal
       visible={visible}
       title={locale === 'ar' ? 'إدارة التصنيفات والوسوم' : 'Categories & Tags Manager'}
       subtitle={
         locale === 'ar'
-          ? 'تصنيفات رسمية جاهزة بدون أي معاملات وهمية — التعديل أو الأرشفة لا يحذف التاريخ المالي.'
-          : 'Official non-financial categories ready out of the box — renaming/archiving preserves history.'
+          ? 'الأرشفة تحفظ التاريخ المالي دون حذف. أرشفة التصنيف الأب تؤرشف فروعه مع إمكانية إعادة التفعيل.'
+          : 'Archiving preserves history without deletion. Archiving a parent archives its subcategories; both can be reactivated.'
       }
       locale={locale}
       testID="category-manager-modal"
+      footer={footerNode}
       onClose={onClose}
     >
       <View style={[styles.tabRow, { flexDirection: rowDir }]}>
@@ -327,16 +441,24 @@ export function CategoryTagManagerModal({
         ))}
       </View>
 
-      {feedback && (
-        <View
-          testID={feedback.ok ? 'cat-mgr-feedback-ok' : 'cat-mgr-feedback-err'}
-          style={[styles.feedback, feedback.ok ? styles.feedbackOk : styles.feedbackErr]}
+      <View style={[styles.filterBar, { flexDirection: rowDir }]}>
+        <Pressable
+          testID="cat-mgr-toggle-archived-btn"
+          accessibilityRole="button"
+          onPress={() => setShowArchived((v) => !v)}
+          style={[styles.archiveToggleChip, showArchived && styles.archiveToggleChipActive]}
         >
-          <Text style={[styles.feedbackText, { textAlign: align, writingDirection: writingDir }]}>
-            {feedback.text}
+          <Text style={[styles.archiveToggleText, showArchived && styles.archiveToggleTextActive]}>
+            {showArchived
+              ? locale === 'ar'
+                ? `إخفاء المؤرشف (${tab === 'TAGS' ? archivedTagCount : archivedCount})`
+                : `Hide Archived (${tab === 'TAGS' ? archivedTagCount : archivedCount})`
+              : locale === 'ar'
+                ? `عرض المؤرشف (${tab === 'TAGS' ? archivedTagCount : archivedCount})`
+                : `Show Archived (${tab === 'TAGS' ? archivedTagCount : archivedCount})`}
           </Text>
-        </View>
-      )}
+        </Pressable>
+      </View>
 
       <LabeledField
         label={locale === 'ar' ? 'بحث سريع' : 'Quick Search'}
@@ -362,7 +484,7 @@ export function CategoryTagManagerModal({
             {selectedParentId && (
               <Pressable onPress={() => setSelectedParentId(null)} style={styles.clearParentBtn}>
                 <Text style={[styles.clearParentText, { textAlign: align }]}>
-                  {locale === 'ar' ? '× إلغاء تحديد التصنيف الأب (إضافة رئيسي)' : '× Clear parent (add root)'}
+                  {locale === 'ar' ? 'إلغاء تحديد التصنيف الأب (إضافة رئيسي)' : 'Clear parent (add root)'}
                 </Text>
               </Pressable>
             )}
@@ -406,29 +528,35 @@ export function CategoryTagManagerModal({
 
           <Text style={[styles.countText, { textAlign: align }]}>
             {locale === 'ar'
-              ? `عدد التصنيفات الرئيسية: ${parents.length}`
-              : `Parent categories: ${parents.length}`}
+              ? `عدد التصنيفات الرئيسية المعروضة: ${parents.length}`
+              : `Visible parent categories: ${parents.length}`}
           </Text>
 
           {parents.map((p) => {
             const kids = childrenByParent.get(p.id) ?? [];
             const isRenaming = renamingId === p.id;
+            const isArchived = Boolean(p.archivedAtUtc);
             return (
-              <View key={p.id} style={styles.catGroup}>
+              <View key={p.id} style={[styles.catGroup, isArchived && styles.catGroupArchived]}>
                 <View style={[styles.catHeaderRow, { flexDirection: rowDir }]}>
                   <Text style={[styles.parentTitle, { textAlign: align, writingDirection: writingDir }]}>
                     {locale === 'ar' ? p.nameAr : p.nameEn}
+                    {isArchived ? (locale === 'ar' ? ' (مؤرشف)' : ' (Archived)') : ''}
                   </Text>
                   <View style={[styles.miniActions, { flexDirection: rowDir }]}>
-                    <Pressable
-                      testID={`cat-add-sub-${p.id}`}
-                      onPress={() => setSelectedParentId(p.id)}
-                      style={styles.miniChip}
-                    >
-                      <Text style={styles.miniChipText}>{locale === 'ar' ? '+ فرعي' : '+ Sub'}</Text>
-                    </Pressable>
+                    {!isArchived && (
+                      <Pressable
+                        testID={`cat-add-sub-${p.id}`}
+                        accessibilityRole="button"
+                        onPress={() => setSelectedParentId(p.id)}
+                        style={styles.miniChip}
+                      >
+                        <Text style={styles.miniChipText}>{locale === 'ar' ? '+ فرعي' : '+ Sub'}</Text>
+                      </Pressable>
+                    )}
                     <Pressable
                       testID={`cat-rename-${p.id}`}
+                      accessibilityRole="button"
                       onPress={() => {
                         setRenamingId(p.id);
                         setRenameAr(p.nameAr);
@@ -438,13 +566,32 @@ export function CategoryTagManagerModal({
                     >
                       <Text style={styles.miniChipText}>{locale === 'ar' ? 'تعديل' : 'Rename'}</Text>
                     </Pressable>
-                    <Pressable
-                      testID={`cat-archive-${p.id}`}
-                      onPress={() => void handleArchiveCategory(p.id)}
-                      style={styles.miniChipDanger}
-                    >
-                      <Text style={styles.miniChipDangerText}>{locale === 'ar' ? 'أرشفة' : 'Archive'}</Text>
-                    </Pressable>
+                    {isArchived ? (
+                      <Pressable
+                        testID={`cat-unarchive-${p.id}`}
+                        accessibilityRole="button"
+                        onPress={() => void handleUnarchiveCategory(p)}
+                        style={styles.miniChipRestore}
+                      >
+                        <Text style={styles.miniChipRestoreText}>
+                          {locale === 'ar' ? 'إعادة تفعيل' : 'Reactivate'}
+                        </Text>
+                      </Pressable>
+                    ) : (
+                      <Pressable
+                        testID={`cat-archive-${p.id}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          locale === 'ar' ? `أرشفة التصنيف ${p.nameAr}` : `Archive category ${p.nameEn}`
+                        }
+                        onPress={() => void handleArchiveCategory(p)}
+                        style={styles.miniChipDanger}
+                      >
+                        <Text style={styles.miniChipDangerText}>
+                          {locale === 'ar' ? 'أرشفة' : 'Archive'}
+                        </Text>
+                      </Pressable>
+                    )}
                   </View>
                 </View>
 
@@ -467,6 +614,7 @@ export function CategoryTagManagerModal({
                     <View style={[styles.miniActions, { flexDirection: rowDir }]}>
                       <Pressable
                         testID="cat-mgr-rename-save-btn"
+                        accessibilityRole="button"
                         onPress={() => void handleSaveRename(p.id)}
                         style={styles.saveSmallBtn}
                       >
@@ -480,17 +628,108 @@ export function CategoryTagManagerModal({
                 )}
 
                 {kids.length > 0 && (
-                  <View style={[styles.subWrap, { flexDirection: rowDir }]}>
-                    {kids.map((k) => (
-                      <View key={k.id} style={[styles.subPill, { flexDirection: rowDir }]}>
-                        <Text style={styles.subPillText}>
-                          {locale === 'ar' ? k.nameAr : k.nameEn}
-                        </Text>
-                        <Pressable onPress={() => void handleArchiveCategory(k.id)} hitSlop={6}>
-                          <Text style={styles.subDeleteText}>×</Text>
-                        </Pressable>
-                      </View>
-                    ))}
+                  <View style={styles.subList}>
+                    {kids.map((k) => {
+                      const kidArchived = Boolean(k.archivedAtUtc);
+                      const isRenamingKid = renamingId === k.id;
+                      return (
+                        <View key={k.id} style={[styles.subRowCard, kidArchived && styles.catGroupArchived]}>
+                          <View style={[styles.subRow, { flexDirection: rowDir }]}>
+                            <Text style={[styles.subRowText, { textAlign: align, writingDirection: writingDir }]}>
+                              • {locale === 'ar' ? k.nameAr : k.nameEn}
+                              {kidArchived ? (locale === 'ar' ? ' (مؤرشف)' : ' (Archived)') : ''}
+                            </Text>
+                            <View style={[styles.miniActions, { flexDirection: rowDir }]}>
+                              <Pressable
+                                testID={`cat-rename-${k.id}`}
+                                accessibilityRole="button"
+                                accessibilityLabel={
+                                  locale === 'ar' ? `تعديل التصنيف الفرعي ${k.nameAr}` : `Rename subcategory ${k.nameEn}`
+                                }
+                                onPress={() => {
+                                  setRenamingId(k.id);
+                                  setRenameAr(k.nameAr);
+                                  setRenameEn(k.nameEn);
+                                }}
+                                style={styles.miniChip}
+                              >
+                                <Text style={styles.miniChipText}>
+                                  {locale === 'ar' ? 'تعديل' : 'Rename'}
+                                </Text>
+                              </Pressable>
+                              {kidArchived ? (
+                                <Pressable
+                                  testID={`cat-unarchive-${k.id}`}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={
+                                    locale === 'ar'
+                                      ? `إعادة تفعيل التصنيف الفرعي ${k.nameAr}`
+                                      : `Reactivate subcategory ${k.nameEn}`
+                                  }
+                                  onPress={() => void handleUnarchiveCategory(k)}
+                                  style={styles.miniChipRestore}
+                                >
+                                  <Text style={styles.miniChipRestoreText}>
+                                    {locale === 'ar' ? 'إعادة تفعيل' : 'Reactivate'}
+                                  </Text>
+                                </Pressable>
+                              ) : (
+                                <Pressable
+                                  testID={`cat-archive-${k.id}`}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={
+                                    locale === 'ar'
+                                      ? `أرشفة التصنيف الفرعي ${k.nameAr}`
+                                      : `Archive subcategory ${k.nameEn}`
+                                  }
+                                  onPress={() => void handleArchiveCategory(k)}
+                                  style={styles.miniChipDanger}
+                                >
+                                  <Text style={styles.miniChipDangerText}>
+                                    {locale === 'ar' ? 'أرشفة' : 'Archive'}
+                                  </Text>
+                                </Pressable>
+                              )}
+                            </View>
+                          </View>
+                          {isRenamingKid && (
+                            <View style={styles.renameBox}>
+                              <LabeledField
+                                label={locale === 'ar' ? 'الاسم العربي الجديد' : 'New Arabic Name'}
+                                value={renameAr}
+                                onChangeText={setRenameAr}
+                                locale={locale}
+                                testID="cat-mgr-rename-ar-input"
+                              />
+                              <LabeledField
+                                label={locale === 'ar' ? 'الاسم الإنجليزي الجديد' : 'New English Name'}
+                                value={renameEn}
+                                onChangeText={setRenameEn}
+                                locale={locale}
+                                testID="cat-mgr-rename-en-input"
+                              />
+                              <View style={[styles.miniActions, { flexDirection: rowDir }]}>
+                                <Pressable
+                                  testID="cat-mgr-rename-save-btn"
+                                  accessibilityRole="button"
+                                  onPress={() => void handleSaveRename(k.id)}
+                                  style={styles.saveSmallBtn}
+                                >
+                                  <Text style={styles.primaryBtnText}>
+                                    {locale === 'ar' ? 'حفظ' : 'Save'}
+                                  </Text>
+                                </Pressable>
+                                <Pressable onPress={() => setRenamingId(null)} style={styles.miniChip}>
+                                  <Text style={styles.miniChipText}>
+                                    {locale === 'ar' ? 'إلغاء' : 'Cancel'}
+                                  </Text>
+                                </Pressable>
+                              </View>
+                            </View>
+                          )}
+                        </View>
+                      );
+                    })}
                   </View>
                 )}
               </View>
@@ -538,23 +777,51 @@ export function CategoryTagManagerModal({
           <View style={styles.catGroup}>
             {filteredTags.map((t) => {
               const isRenamingTag = renamingTagId === t.id;
+              const isArchivedTag = Boolean(t.archivedAtUtc);
               return (
-                <View key={t.id} style={styles.renameBox}>
+                <View key={t.id} style={[styles.renameBox, isArchivedTag && styles.catGroupArchived]}>
                   <View style={[styles.catHeaderRow, { flexDirection: rowDir }]}>
                     <Text style={styles.tagBadgeText}>
                       #{locale === 'ar' ? t.nameAr : t.nameEn}
+                      {isArchivedTag ? (locale === 'ar' ? ' (مؤرشف)' : ' (Archived)') : ''}
                     </Text>
-                    <Pressable
-                      testID={`tag-rename-${t.id}`}
-                      onPress={() => {
-                        setRenamingTagId(t.id);
-                        setTagRenameAr(t.nameAr);
-                        setTagRenameEn(t.nameEn);
-                      }}
-                      style={styles.miniChip}
-                    >
-                      <Text style={styles.miniChipText}>{locale === 'ar' ? 'تعديل' : 'Rename'}</Text>
-                    </Pressable>
+                    <View style={[styles.miniActions, { flexDirection: rowDir }]}>
+                      <Pressable
+                        testID={`tag-rename-${t.id}`}
+                        accessibilityRole="button"
+                        onPress={() => {
+                          setRenamingTagId(t.id);
+                          setTagRenameAr(t.nameAr);
+                          setTagRenameEn(t.nameEn);
+                        }}
+                        style={styles.miniChip}
+                      >
+                        <Text style={styles.miniChipText}>{locale === 'ar' ? 'تعديل' : 'Rename'}</Text>
+                      </Pressable>
+                      {isArchivedTag ? (
+                        <Pressable
+                          testID={`tag-unarchive-${t.id}`}
+                          accessibilityRole="button"
+                          onPress={() => void handleUnarchiveTag(t)}
+                          style={styles.miniChipRestore}
+                        >
+                          <Text style={styles.miniChipRestoreText}>
+                            {locale === 'ar' ? 'إعادة تفعيل' : 'Reactivate'}
+                          </Text>
+                        </Pressable>
+                      ) : (
+                        <Pressable
+                          testID={`tag-archive-${t.id}`}
+                          accessibilityRole="button"
+                          onPress={() => void handleArchiveTag(t)}
+                          style={styles.miniChipDanger}
+                        >
+                          <Text style={styles.miniChipDangerText}>
+                            {locale === 'ar' ? 'أرشفة' : 'Archive'}
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
                   </View>
                   {isRenamingTag && (
                     <View style={styles.renameBox}>
@@ -575,6 +842,7 @@ export function CategoryTagManagerModal({
                       <View style={[styles.miniActions, { flexDirection: rowDir }]}>
                         <Pressable
                           testID="tag-mgr-rename-save-btn"
+                          accessibilityRole="button"
                           onPress={() => void handleSaveTagRename(t.id)}
                           style={styles.saveSmallBtn}
                         >
@@ -592,20 +860,6 @@ export function CategoryTagManagerModal({
           </View>
         </>
       )}
-
-      <Pressable
-        testID="cat-mgr-reseed-btn"
-        accessibilityRole="button"
-        disabled={busy}
-        onPress={() => void handleEnsureOfficialPack()}
-        style={styles.secondaryBtn}
-      >
-        <Text style={styles.secondaryBtnText}>
-          {locale === 'ar'
-            ? 'تحديث حزمة التصنيفات الرسمية (آمن بدون تكرار)'
-            : 'Refresh Official Category Pack (Idempotent)'}
-        </Text>
-      </Pressable>
     </ActionSheetModal>
   );
 }
@@ -628,6 +882,24 @@ const styles = StyleSheet.create({
   },
   tabText: { fontSize: TYPOGRAPHY.captionSize, fontWeight: '600', color: LIGHT_PALETTE.textSecondary },
   tabTextActive: { color: LIGHT_PALETTE.onAccent },
+  filterBar: { justifyContent: 'flex-start' },
+  archiveToggleChip: {
+    minHeight: 36,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: LIGHT_PALETTE.border,
+    backgroundColor: LIGHT_PALETTE.surfaceElevated,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  archiveToggleChipActive: {
+    borderColor: LIGHT_PALETTE.financePrimary,
+    backgroundColor: LIGHT_PALETTE.financeSoft,
+  },
+  archiveToggleText: { fontSize: 12, fontWeight: '600', color: LIGHT_PALETTE.textSecondary },
+  archiveToggleTextActive: { color: LIGHT_PALETTE.financePrimary },
+  footerWrap: { gap: SPACING.xs },
   feedback: { padding: SPACING.sm, borderRadius: RADIUS.sm, borderWidth: 1 },
   feedbackOk: { backgroundColor: LIGHT_PALETTE.financeSoft, borderColor: LIGHT_PALETTE.financePrimary },
   feedbackErr: { backgroundColor: '#FDF2F2', borderColor: LIGHT_PALETTE.negative },
@@ -673,27 +945,45 @@ const styles = StyleSheet.create({
     gap: SPACING.xs,
     backgroundColor: LIGHT_PALETTE.surface,
   },
+  catGroupArchived: { opacity: 0.78, backgroundColor: '#F8FAFC' },
   catHeaderRow: { justifyContent: 'space-between', alignItems: 'center', gap: SPACING.xs },
   parentTitle: { flex: 1, fontSize: TYPOGRAPHY.bodySize, fontWeight: '700', color: LIGHT_PALETTE.textPrimary },
-  miniActions: { gap: 4, alignItems: 'center' },
+  miniActions: { gap: 6, alignItems: 'center' },
   miniChip: {
-    paddingHorizontal: SPACING.xs + 2,
-    paddingVertical: 4,
+    minHeight: 38,
+    minWidth: 48,
+    paddingHorizontal: SPACING.xs + 4,
+    justifyContent: 'center',
+    alignItems: 'center',
     borderRadius: RADIUS.sm,
     borderWidth: 1,
     borderColor: LIGHT_PALETTE.border,
     backgroundColor: LIGHT_PALETTE.background,
   },
-  miniChipText: { fontSize: 11, fontWeight: '600', color: LIGHT_PALETTE.textSecondary },
+  miniChipText: { fontSize: 12, fontWeight: '600', color: LIGHT_PALETTE.textSecondary },
   miniChipDanger: {
-    paddingHorizontal: SPACING.xs + 2,
-    paddingVertical: 4,
+    minHeight: 38,
+    minWidth: 52,
+    paddingHorizontal: SPACING.xs + 4,
+    justifyContent: 'center',
+    alignItems: 'center',
     borderRadius: RADIUS.sm,
     borderWidth: 1,
     borderColor: '#F3C5C5',
     backgroundColor: '#FDF2F2',
   },
-  miniChipDangerText: { fontSize: 11, fontWeight: '600', color: LIGHT_PALETTE.negative },
+  miniChipDangerText: { fontSize: 12, fontWeight: '600', color: LIGHT_PALETTE.negative },
+  miniChipRestore: {
+    minHeight: 38,
+    paddingHorizontal: SPACING.sm,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: LIGHT_PALETTE.financePrimary,
+    backgroundColor: LIGHT_PALETTE.financeSoft,
+  },
+  miniChipRestoreText: { fontSize: 12, fontWeight: '700', color: LIGHT_PALETTE.financePrimary },
   renameBox: {
     padding: SPACING.sm,
     backgroundColor: LIGHT_PALETTE.background,
@@ -701,29 +991,22 @@ const styles = StyleSheet.create({
     gap: SPACING.xs,
   },
   saveSmallBtn: {
+    minHeight: 38,
     paddingHorizontal: SPACING.md,
-    paddingVertical: 6,
+    justifyContent: 'center',
+    alignItems: 'center',
     borderRadius: RADIUS.sm,
     backgroundColor: LIGHT_PALETTE.financePrimary,
   },
-  subWrap: { flexWrap: 'wrap', gap: 6 },
-  subPill: {
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 4,
+  subList: { gap: 6, paddingTop: 4 },
+  subRowCard: {
     borderRadius: RADIUS.sm,
     backgroundColor: LIGHT_PALETTE.financeSoft,
-  },
-  subPillText: { fontSize: TYPOGRAPHY.captionSize, color: LIGHT_PALETTE.textPrimary },
-  subDeleteText: { fontSize: 14, color: LIGHT_PALETTE.negative, fontWeight: '700' },
-  tagBadge: {
     paddingHorizontal: SPACING.sm,
     paddingVertical: 6,
-    borderRadius: RADIUS.md,
-    backgroundColor: LIGHT_PALETTE.surfaceElevated,
-    borderWidth: 1,
-    borderColor: LIGHT_PALETTE.border,
+    gap: 6,
   },
-  tagBadgeText: { fontSize: TYPOGRAPHY.captionSize, color: LIGHT_PALETTE.financePrimary, fontWeight: '600' },
+  subRow: { alignItems: 'center', justifyContent: 'space-between', gap: SPACING.xs },
+  subRowText: { flex: 1, fontSize: TYPOGRAPHY.captionSize, fontWeight: '600', color: LIGHT_PALETTE.textPrimary },
+  tagBadgeText: { flex: 1, fontSize: TYPOGRAPHY.captionSize, color: LIGHT_PALETTE.financePrimary, fontWeight: '600' },
 });

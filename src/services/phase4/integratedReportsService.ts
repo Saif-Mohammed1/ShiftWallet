@@ -272,7 +272,11 @@ export class IntegratedReportsService {
     bookId: string,
     startDate: string,
     endDate: string,
-    options?: { readonly accountId?: string | null; readonly tagId?: string | null },
+    options?: {
+      readonly accountId?: string | null;
+      readonly accountGroupId?: string | null;
+      readonly tagId?: string | null;
+    },
   ): Promise<MonthlySpendingAnalytics> {
     parseLocalDate(startDate);
     parseLocalDate(endDate);
@@ -290,6 +294,12 @@ export class IntegratedReportsService {
         `EXISTS (SELECT 1 FROM journal_postings jp_acc WHERE jp_acc.entry_id = je.id AND jp_acc.account_id = ?)`,
       );
       extraParams.push(options.accountId);
+    }
+    if (options?.accountGroupId) {
+      extraFilters.push(
+        `EXISTS (SELECT 1 FROM journal_postings jp_grp JOIN accounts acc_grp ON acc_grp.id = jp_grp.account_id WHERE jp_grp.entry_id = je.id AND acc_grp.group_id = ?)`,
+      );
+      extraParams.push(options.accountGroupId);
     }
     if (options?.tagId) {
       extraFilters.push(
@@ -491,6 +501,7 @@ export class IntegratedReportsService {
     const { prevStart, prevEnd } = computePreviousPeriodBounds(startDate, endDate, startMs, daysDenominator);
     const prevFlow = await this.ledger.getPeriodIncomeExpenseSummary(bookId, prevStart, prevEnd, {
       accountId: options?.accountId ?? null,
+      accountGroupId: options?.accountGroupId ?? null,
       tagId: options?.tagId ?? null,
     });
 

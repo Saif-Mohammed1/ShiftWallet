@@ -109,8 +109,9 @@ describe('WorkScreenRoute real-SQLite UI workflow (Phase 3)', () => {
     });
     const root = tree.root;
 
-    // 1. Switch to Jobs section and create a Monthly 6000 job
+    // 1. Switch to Jobs section, open dedicated Create Job modal, and create a Monthly 6000 job
     await pressControl(root, 'work-section-jobs');
+    await pressControl(root, 'work-open-create-job-btn');
     await setInput(root, 'work-job-title-input', 'مهندس عمليات');
     await setInput(root, 'work-job-employer-input', 'شركة النيل');
     await pressControl(root, 'work-wage-monthly');

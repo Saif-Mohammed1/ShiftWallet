@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -11,8 +11,8 @@ import {
   formatMinuteOfDay,
   parseTimeToMinuteOfDay,
 } from '../../core/domain/work/shiftTime';
-import type { WageMode } from '../../core/domain/work/payrollEngine';
-import { parseMajorToMinor } from '../../domain/money/money';
+import type { PayRateVersionSpec, WageMode } from '../../core/domain/work/payrollEngine';
+import { getDefaultCurrencyMinorUnit, parseMajorToMinor } from '../../domain/money/money';
 import { rowDirectionForLocale, textAlignForLocale, writingDirectionForLocale } from '../../i18n/direction';
 import {
   formatMonthYearLabel,
@@ -23,10 +23,8 @@ import {
   type WeekStartDay,
 } from '../../i18n/formatDate';
 import { formatMoneyDisplay } from '../../i18n/formatMoney';
-import { LabeledField } from '../../ui/components/LabeledField';
-import { ScreenShell } from '../../ui/components/ScreenShell';
-import { toUserErrorSentence } from '../../ui/errors/errorSentence';
 import type { AccountRecord, LedgerService } from '../../services/ledgerService';
+import type { ReminderRecord, ReminderService } from '../../services/phase4/reminderService';
 import type {
   PayAdjustmentKind,
   PayPeriodRecord,
@@ -34,7 +32,6 @@ import type {
   PayReceiptKind,
   PayrollService,
 } from '../../services/work/payrollService';
-import type { ReminderRecord, ReminderService } from '../../services/phase4/reminderService';
 import type {
   CalendarDayCell,
   JobRecord,
@@ -43,8 +40,13 @@ import type {
   ShiftTemplateRecord,
   WorkCoreService,
 } from '../../services/work/workCoreService';
+import { ActionSheetModal } from '../../ui/components/ActionSheetModal';
+import { DatePickerField } from '../../ui/components/DatePickerField';
+import { LabeledField } from '../../ui/components/LabeledField';
+import { ScreenShell } from '../../ui/components/ScreenShell';
+import { toUserErrorSentence } from '../../ui/errors/errorSentence';
 import { useActionLock } from '../../ui/hooks/useActionLock';
-import { LIGHT_PALETTE, RADIUS, SPACING, TYPOGRAPHY } from '../../ui/theme/tokens';
+import { LIGHT_PALETTE, RADIUS, SPACING, TOUCH_TARGET_MIN_DP, TYPOGRAPHY } from '../../ui/theme/tokens';
 
 export interface WorkScreenRouteProps {
   readonly workCore: WorkCoreService;
@@ -59,16 +61,83 @@ export interface WorkScreenRouteProps {
 }
 
 type WorkSection = 'calendar' | 'jobs' | 'payroll';
+type JobDetailPanel = 'salary' | 'templates' | null;
 
 const COLOR_SWATCHES = ['#6D28D9', '#0F766E', '#B45309', '#BE123C', '#1D4ED8'] as const;
 
+function wageModeLabel(mode: WageMode, locale: AppLocale): string {
+  const map: Record<WageMode, { ar: string; en: string }> = {
+    HOURLY: { ar: 'بالساعة', en: 'Hourly' },
+    DAILY: { ar: 'باليوم', en: 'Daily' },
+    MONTHLY: { ar: 'شهري', en: 'Monthly' },
+    MIXED: { ar: 'مختلط', en: 'Mixed' },
+  };
+  return locale === 'ar' ? map[mode].ar : map[mode].en;
+}
+
+function computeTimeSpanPreview(
+  startStr: string,
+  endStr: string,
+  breakStr: string,
+  locale: AppLocale,
+): { readonly valid: boolean; readonly durationMin: number; readonly paidMin: number; readonly text: string } {
+  try {
+    const startMin = parseTimeToMinuteOfDay(startStr);
+    const endMin = parseTimeToMinuteOfDay(endStr);
+    const breakMin = Number.parseInt(breakStr.trim() || '0', 10);
+    if (Number.isNaN(breakMin) || breakMin < 0) {
+      return {
+        valid: false,
+        durationMin: 0,
+        paidMin: 0,
+        text: locale === 'ar' ? 'قيمة الاستراحة غير صالحة.' : 'Invalid break minutes.',
+      };
+    }
+    const crossesMidnight = endMin <= startMin;
+    const totalMin = crossesMidnight ? 1440 - startMin + endMin : endMin - startMin;
+    const paidMin = totalMin - breakMin;
+    if (paidMin <= 0) {
+      return {
+        valid: false,
+        durationMin: totalMin,
+        paidMin: 0,
+        text:
+          locale === 'ar'
+            ? 'الاستراحة أكبر من أو تساوي مدة الوردية.'
+            : 'Unpaid break exceeds shift duration.',
+      };
+    }
+    const totalHrs = (totalMin / 60).toFixed(1);
+    const paidHrs = (paidMin / 60).toFixed(1);
+    const spanAr = crossesMidnight
+      ? `\u2066${startStr.trim()}\u2069 ← \u2066${endStr.trim()}\u2069 (تمتد لليوم التالي) • إجمالي ${totalHrs} س • الصافي المدفوع: ${paidHrs} ساعة`
+      : `\u2066${startStr.trim()}\u2069 ← \u2066${endStr.trim()}\u2069 • إجمالي ${totalHrs} س • الصافي المدفوع: ${paidHrs} ساعة`;
+    const spanEn = crossesMidnight
+      ? `${startStr.trim()} → ${endStr.trim()} (next day) • Total ${totalHrs}h • Paid: ${paidHrs}h`
+      : `${startStr.trim()} → ${endStr.trim()} • Total ${totalHrs}h • Paid: ${paidHrs}h`;
+    return {
+      valid: true,
+      durationMin: totalMin,
+      paidMin,
+      text: locale === 'ar' ? spanAr : spanEn,
+    };
+  } catch {
+    return {
+      valid: false,
+      durationMin: 0,
+      paidMin: 0,
+      text: locale === 'ar' ? 'أدخل الوقت بصيغة HH:MM (مثال 15:00)' : 'Use HH:MM format (e.g. 15:00)',
+    };
+  }
+}
+
 /**
- * Phase 3+4 Work Core Screen:
+ * Phase 4.2 Work Core Screen:
+ * - P0 Race-Free Stable-ID Selection across Jobs, Pay Periods, Templates & Accounts (R03 / Section 3.1)
+ * - Clean Jobs Workspace: separated Create Job & Edit Job modals + collapsible Salary Revision & Templates cards (Section 3.2)
+ * - Salary Revision with chronological history & explicit historical period protection (R04 / Section 3.3)
+ * - Unified Shift Templates & Rotations using Start/End time (HH:MM auto-overnight!) + live paid-hours preview (R05 / Section 3.4)
  * - Strict KPI separation: Expected vs Earned/Finalized vs Received Cash vs Outstanding
- * - Interactive Month Shift Calendar with color + abbreviation badges & quick overnight shift entry
- * - Multi-job & employer management, effective-dated rate versions, shift templates & repeating rotations
- * - Leave / absence balances & honest shift reminders (W09 / T40)
- * - Payroll period breakdown, adjustments, immutable finalization, and idempotent cash-basis pay receipts
  */
 export function WorkScreenRoute({
   workCore,
@@ -87,6 +156,7 @@ export function WorkScreenRoute({
   const { busy, runExclusive } = useActionLock();
 
   const [section, setSection] = useState<WorkSection>('calendar');
+  const [openJobPanel, setOpenJobPanel] = useState<JobDetailPanel>('salary');
   const [feedback, setFeedback] = useState<{ readonly ok: boolean; readonly text: string } | null>(
     null,
   );
@@ -101,9 +171,17 @@ export function WorkScreenRoute({
 
   // Loaded data
   const [jobs, setJobs] = useState<readonly JobRecord[]>([]);
+  const [archivedJobs, setArchivedJobs] = useState<readonly JobRecord[]>([]);
+  const [showArchivedJobs, setShowArchivedJobs] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [jobSelectionLost, setJobSelectionLost] = useState(false);
+
+  const [rateVersions, setRateVersions] = useState<readonly PayRateVersionSpec[]>([]);
   const [templates, setTemplates] = useState<readonly ShiftTemplateRecord[]>([]);
+  const [archivedTemplates, setArchivedTemplates] = useState<readonly ShiftTemplateRecord[]>([]);
+  const [showArchivedTemplates, setShowArchivedTemplates] = useState(false);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
+
   const [calendarCells, setCalendarCells] = useState<readonly CalendarDayCell[]>([]);
   const [leaveBalances, setLeaveBalances] = useState<readonly LeaveBalanceSummary[]>([]);
   const [periods, setPeriods] = useState<readonly PayPeriodRecord[]>([]);
@@ -112,23 +190,85 @@ export function WorkScreenRoute({
   const [accounts, setAccounts] = useState<readonly AccountRecord[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
 
-  // Job creation form
+  // Stable refs & monotonic request tokens preventing stale async overwrites (P0 R03 / Section 3.1)
+  const selectedJobIdRef = useRef<string | null>(null);
+  const selectedPeriodIdRef = useRef<string | null>(null);
+  const selectedAccountIdRef = useRef<string | null>(null);
+  const selectedTemplateIdRef = useRef<string | null>(null);
+  const jobSelectionLostRef = useRef(false);
+  const jobsReqSeqRef = useRef(0);
+  const jobDetailReqSeqRef = useRef(0);
+
+  const markJobSelectionLost = useCallback((lost: boolean) => {
+    jobSelectionLostRef.current = lost;
+    setJobSelectionLost(lost);
+  }, []);
+
+  const selectJobStable = useCallback((id: string | null) => {
+    const changed = selectedJobIdRef.current !== id;
+    selectedJobIdRef.current = id;
+    setSelectedJobId(id);
+    if (id !== null) {
+      jobSelectionLostRef.current = false;
+      setJobSelectionLost(false);
+    }
+    if (changed) {
+      selectedPeriodIdRef.current = null;
+      setSelectedPeriodId(null);
+      setPeriodSummary(null);
+      selectedTemplateIdRef.current = null;
+      setSelectedTemplateId(null);
+    }
+  }, []);
+
+  const selectPeriodStable = useCallback((id: string | null) => {
+    selectedPeriodIdRef.current = id;
+    setSelectedPeriodId(id);
+  }, []);
+
+  const selectAccountStable = useCallback((id: string | null) => {
+    selectedAccountIdRef.current = id;
+    setSelectedAccountId(id);
+  }, []);
+
+  const selectTemplateStable = useCallback((id: string | null) => {
+    selectedTemplateIdRef.current = id;
+    setSelectedTemplateId(id);
+  }, []);
+
+  // Create Job Modal state (STRICTLY separate from Edit Job!)
+  const [createJobModalVisible, setCreateJobModalVisible] = useState(false);
   const [jobTitleInput, setJobTitleInput] = useState('');
   const [employerInput, setEmployerInput] = useState('');
   const [wageMode, setWageMode] = useState<WageMode>('HOURLY');
   const [baseRateInput, setBaseRateInput] = useState('');
   const [jobColorHex, setJobColorHex] = useState<string>(COLOR_SWATCHES[0]);
 
-  // New rate version form
+  // Edit Job Modal state
+  const [editingJob, setEditingJob] = useState<JobRecord | null>(null);
+  const [editJobTitle, setEditJobTitle] = useState('');
+  const [editJobEmployer, setEditJobEmployer] = useState('');
+  const [editJobColor, setEditJobColor] = useState<string>(COLOR_SWATCHES[0]);
+
+  // Salary Revision form (Section 3.3 / R04)
   const [rateEffectiveFromInput, setRateEffectiveFromInput] = useState('2027-01-01');
+  const [rateRevisionWageMode, setRateRevisionWageMode] = useState<WageMode>('MONTHLY');
   const [newRateInput, setNewRateInput] = useState('');
 
-  // Shift template form
+  // Shift Template create form (Start/End HH:MM auto-overnight! Section 3.4 / R05)
   const [tplNameInput, setTplNameInput] = useState('');
   const [tplAbbrInput, setTplAbbrInput] = useState('');
   const [tplStartInput, setTplStartInput] = useState('15:00');
-  const [tplDurationInput, setTplDurationInput] = useState('960');
+  const [tplEndInput, setTplEndInput] = useState('07:00');
   const [tplBreakInput, setTplBreakInput] = useState('60');
+
+  // Edit Shift Template modal state (never mutates historical shifts!)
+  const [editingTemplate, setEditingTemplate] = useState<ShiftTemplateRecord | null>(null);
+  const [editTplName, setEditTplName] = useState('');
+  const [editTplAbbr, setEditTplAbbr] = useState('');
+  const [editTplStart, setEditTplStart] = useState('15:00');
+  const [editTplEnd, setEditTplEnd] = useState('07:00');
+  const [editTplBreak, setEditTplBreak] = useState('60');
 
   // Custom shift on selected date
   const [shiftStartInput, setShiftStartInput] = useState('15:00');
@@ -146,80 +286,164 @@ export function WorkScreenRoute({
   const [receiptAmountInput, setReceiptAmountInput] = useState('');
   const [receiptKeyInput, setReceiptKeyInput] = useState('');
 
-  const loadAll = useCallback(async () => {
-    const [jobList, acctList] = await Promise.all([
-      workCore.listJobs(bookId),
-      ledger.listActiveAccounts(bookId),
-    ]);
-    setJobs(jobList);
-    const liquidAccts = acctList.filter(
-      (a) => a.accountClass === 'ASSET' && a.liquidityClass === 'LIQUID',
-    );
-    setAccounts(liquidAccts);
-    const activeAcctId =
-      selectedAccountId && liquidAccts.some((a) => a.id === selectedAccountId)
-        ? selectedAccountId
-        : (liquidAccts[0]?.id ?? null);
-    setSelectedAccountId(activeAcctId);
+  // Dedicated lightweight detail loader scoped ONLY to a specific jobId (guarded by jobDetailReqSeqRef + ref equality!)
+  const loadSelectedJobDetails = useCallback(
+    async (jobId: string | null) => {
+      const reqId = ++jobDetailReqSeqRef.current;
+      const cells = await workCore.getMonthlyCalendar({
+        bookId,
+        year: calYear,
+        month: calMonth,
+        jobId: jobId ?? undefined,
+      });
+      if (reqId !== jobDetailReqSeqRef.current) return;
+      if (selectedJobIdRef.current !== jobId) return;
+      setCalendarCells(cells);
 
-    const activeJobId =
-      selectedJobId && jobList.some((j) => j.id === selectedJobId)
-        ? selectedJobId
-        : (jobList[0]?.id ?? null);
-    setSelectedJobId(activeJobId);
+      if (!jobId) {
+        setRateVersions([]);
+        setTemplates([]);
+        setArchivedTemplates([]);
+        selectTemplateStable(null);
+        setLeaveBalances([]);
+        setPeriods([]);
+        selectPeriodStable(null);
+        setPeriodSummary(null);
+        return;
+      }
 
-    const cells = await workCore.getMonthlyCalendar({
-      bookId,
-      year: calYear,
-      month: calMonth,
-      jobId: activeJobId ?? undefined,
-    });
-    setCalendarCells(cells);
-
-    if (activeJobId) {
-      const [tpls, leaves, pList] = await Promise.all([
-        workCore.listShiftTemplates(activeJobId),
-        workCore.getLeaveBalances(activeJobId, calYear),
-        payroll.listPayPeriods(bookId, activeJobId),
+      const [allTpls, rates, leaves, pList] = await Promise.all([
+        workCore.listShiftTemplates(jobId, true),
+        workCore.listPayRateVersions(jobId),
+        workCore.getLeaveBalances(jobId, calYear),
+        payroll.listPayPeriods(bookId, jobId),
       ]);
-      setTemplates(tpls);
-      setSelectedTemplateId((prev) =>
-        prev && tpls.some((t) => t.id === prev) ? prev : (tpls[0]?.id ?? null),
-      );
+      if (reqId !== jobDetailReqSeqRef.current) return;
+      if (selectedJobIdRef.current !== jobId) return;
+
+      const activeTpls = allTpls.filter((t) => t.archivedAtUtc === null);
+      const archTpls = allTpls.filter((t) => t.archivedAtUtc !== null);
+      setTemplates(activeTpls);
+      setArchivedTemplates(archTpls);
+      setRateVersions(rates);
+      if (rates.length > 0) {
+        const latestRate = rates[rates.length - 1]!;
+        setRateRevisionWageMode(latestRate.wageMode);
+      }
+
+      const curTplId = selectedTemplateIdRef.current;
+      const resolvedTplId =
+        curTplId && activeTpls.some((t) => t.id === curTplId)
+          ? curTplId
+          : (activeTpls[0]?.id ?? null);
+      selectTemplateStable(resolvedTplId);
+
       setLeaveBalances(leaves);
       setPeriods(pList);
 
-      const activePeriodId =
-        selectedPeriodId && pList.some((p) => p.id === selectedPeriodId)
-          ? selectedPeriodId
+      const curPeriodId = selectedPeriodIdRef.current;
+      const resolvedPeriodId =
+        curPeriodId && pList.some((p) => p.id === curPeriodId)
+          ? curPeriodId
           : (pList[0]?.id ?? null);
-      setSelectedPeriodId(activePeriodId);
-      if (activePeriodId) {
-        const sum = await payroll.calculatePayPeriodSummary(activePeriodId);
+      selectPeriodStable(resolvedPeriodId);
+
+      if (resolvedPeriodId) {
+        const sum = await payroll.calculatePayPeriodSummary(resolvedPeriodId);
+        if (reqId !== jobDetailReqSeqRef.current) return;
+        if (selectedJobIdRef.current !== jobId) return;
         setPeriodSummary(sum);
       } else {
         setPeriodSummary(null);
       }
-    } else {
-      setTemplates([]);
-      setSelectedTemplateId(null);
-      setLeaveBalances([]);
-      setPeriods([]);
-      setSelectedPeriodId(null);
-      setPeriodSummary(null);
+    },
+    [bookId, calMonth, calYear, payroll, selectPeriodStable, selectTemplateStable, workCore],
+  );
+
+  // Top-level loader: NEVER depends on selectedJobId / selectedPeriodId / selectedAccountId!
+  const loadJobsAndAccounts = useCallback(async () => {
+    const reqId = ++jobsReqSeqRef.current;
+    const [allJobs, acctList] = await Promise.all([
+      workCore.listJobs(bookId, true),
+      ledger.listActiveAccounts(bookId),
+    ]);
+    if (reqId !== jobsReqSeqRef.current) return;
+
+    const activeJobs = allJobs.filter((j) => j.archivedAtUtc === null);
+    const archJobs = allJobs.filter((j) => j.archivedAtUtc !== null);
+    setJobs(activeJobs);
+    setArchivedJobs(archJobs);
+
+    const liquidAccts = acctList.filter(
+      (a) => a.accountClass === 'ASSET' && a.liquidityClass === 'LIQUID',
+    );
+    setAccounts(liquidAccts);
+    const curAcctId = selectedAccountIdRef.current;
+    if (!curAcctId || !liquidAccts.some((a) => a.id === curAcctId)) {
+      selectAccountStable(liquidAccts[0]?.id ?? null);
     }
+
+    const curJobId = selectedJobIdRef.current;
+    let resolvedJobId: string | null = curJobId;
+    if (curJobId !== null) {
+      if (!activeJobs.some((j) => j.id === curJobId)) {
+        // NEVER silently snap back to activeJobs[0] when user's chosen job disappeared!
+        resolvedJobId = null;
+        selectedJobIdRef.current = null;
+        setSelectedJobId(null);
+        markJobSelectionLost(true);
+      }
+    } else if (activeJobs.length > 0 && !jobSelectionLostRef.current) {
+      resolvedJobId = activeJobs[0]!.id;
+      selectedJobIdRef.current = resolvedJobId;
+      setSelectedJobId(resolvedJobId);
+    }
+
     if (reminders) {
-      setReminderList(await reminders.listReminders(bookId, true));
+      const rList = await reminders.listReminders(bookId, true);
+      if (reqId !== jobsReqSeqRef.current) return;
+      setReminderList(rList);
     }
-  }, [bookId, calMonth, calYear, ledger, payroll, reminders, selectedAccountId, selectedJobId, selectedPeriodId, workCore]);
+
+    await loadSelectedJobDetails(resolvedJobId);
+  }, [bookId, ledger, loadSelectedJobDetails, markJobSelectionLost, reminders, selectAccountStable, workCore]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll, revision]);
+    void loadJobsAndAccounts();
+  }, [loadJobsAndAccounts, revision]);
 
-  const activeJob = jobs.find((j) => j.id === selectedJobId) ?? null;
+  // Lightweight detail refresh when user taps a different Job chip or switches Calendar month
+  useEffect(() => {
+    void loadSelectedJobDetails(selectedJobId);
+  }, [loadSelectedJobDetails, selectedJobId]);
+
+  // Lightweight period summary refresh when user switches Pay Period chip
+  const handleSelectPeriod = useCallback(
+    async (periodId: string) => {
+      selectPeriodStable(periodId);
+      const reqId = ++jobDetailReqSeqRef.current;
+      const sum = await payroll.calculatePayPeriodSummary(periodId);
+      if (reqId !== jobDetailReqSeqRef.current) return;
+      if (selectedPeriodIdRef.current !== periodId) return;
+      setPeriodSummary(sum);
+    },
+    [payroll, selectPeriodStable],
+  );
+
+  const activeJob = useMemo(
+    () => jobs.find((j) => j.id === selectedJobId) ?? null,
+    [jobs, selectedJobId],
+  );
+  const currentEffectiveRate = useMemo(
+    () => (rateVersions.length > 0 ? rateVersions[rateVersions.length - 1]! : null),
+    [rateVersions],
+  );
   const currency = activeJob?.currencyCode ?? 'EGP';
-  const fmt = (minor: number) => formatMoneyDisplay(minor, 2, currency, locale);
+  const currencyMinorUnit = getDefaultCurrencyMinorUnit(currency);
+  const fmt = useCallback(
+    (minor: number) => formatMoneyDisplay(minor, currencyMinorUnit, currency, locale),
+    [currency, currencyMinorUnit, locale],
+  );
   const selectedDayCell = calendarCells.find((c) => c.localDate === selectedDate) ?? null;
 
   const notifyOk = (text: string) => setFeedback({ ok: true, text });
@@ -232,13 +456,13 @@ export function WorkScreenRoute({
         const rec = await reminders.scheduleReminder({
           bookId,
           targetType: 'SHIFT',
-          targetId: selectedJobId,
+          targetId: selectedJobIdRef.current,
           titleEn: `Shift reminder (${selectedDate})`,
           titleAr: `تذكير وردية (${selectedDate})`,
           remindAtUtc: `${selectedDate}T08:00:00.000Z`,
           localDate: selectedDate,
         });
-        await loadAll();
+        await loadJobsAndAccounts();
         onDataChanged?.();
         notifyOk(
           rec.status === 'SCHEDULED'
@@ -259,51 +483,9 @@ export function WorkScreenRoute({
       if (!reminders) return;
       try {
         await reminders.dismissReminder(reminderId);
-        await loadAll();
+        await loadJobsAndAccounts();
         onDataChanged?.();
         notifyOk(locale === 'ar' ? 'تم إغلاق التذكير.' : 'Reminder dismissed.');
-      } catch (err) {
-        notifyErr(err);
-      }
-    });
-
-  const handleArchiveJob = () =>
-    runExclusive(async () => {
-      if (!selectedJobId) return;
-      try {
-        await workCore.archiveJob(selectedJobId);
-        setSelectedJobId(null);
-        await loadAll();
-        onDataChanged?.();
-        notifyOk(
-          locale === 'ar'
-            ? 'تمت أرشفة الوظيفة مع الحفاظ على سجل الورديات والرواتب التاريخي.'
-            : 'Job archived with shift & payroll history preserved.',
-        );
-      } catch (err) {
-        notifyErr(err);
-      }
-    });
-
-  const handleClockInShift = (sh: ShiftRecord) =>
-    runExclusive(async () => {
-      try {
-        await workCore.clockInShift(sh.id);
-        await loadAll();
-        onDataChanged?.();
-        notifyOk(locale === 'ar' ? 'تم تسجيل حضور الوردية (Clock-In).' : 'Shift clocked in.');
-      } catch (err) {
-        notifyErr(err);
-      }
-    });
-
-  const handleCancelShift = (sh: ShiftRecord) =>
-    runExclusive(async () => {
-      try {
-        await workCore.updateShiftStatus(sh.id, 'CANCELLED', 'Cancelled from calendar');
-        await loadAll();
-        onDataChanged?.();
-        notifyOk(locale === 'ar' ? 'تم إلغاء الوردية مع توثيق حالتها.' : 'Shift marked cancelled.');
       } catch (err) {
         notifyErr(err);
       }
@@ -312,13 +494,20 @@ export function WorkScreenRoute({
   const handleCreateJob = () =>
     runExclusive(async () => {
       try {
+        const title = jobTitleInput.trim();
+        if (!title) {
+          setFeedback({
+            ok: false,
+            text: locale === 'ar' ? 'أدخل المسمى الوظيفي أولًا.' : 'Enter a job title first.',
+          });
+          return;
+        }
         const rateMinor = parseMajorToMinor(baseRateInput.trim() || '0', 2);
         const { job } = await workCore.createJob({
           bookId,
-          titleEn: jobTitleInput.trim(),
-          titleAr: jobTitleInput.trim(),
-          employerName: employerInput.trim() || jobTitleInput.trim(),
-          wageMode: undefined,
+          titleEn: title,
+          titleAr: title,
+          employerName: employerInput.trim() || title,
           colorHex: jobColorHex,
           initialRate: {
             effectiveFrom: '2026-01-01',
@@ -333,14 +522,89 @@ export function WorkScreenRoute({
               conflictPolicy: 'DAILY_FIRST_NO_DOUBLE',
             },
           },
-        } as Parameters<WorkCoreService['createJob']>[0]);
-        setSelectedJobId(job.id);
+        });
+        // Pin newly created job in ref BEFORE reload so Job 2/3 NEVER snaps back to Job 1!
+        selectJobStable(job.id);
         setJobTitleInput('');
         setEmployerInput('');
         setBaseRateInput('');
-        await loadAll();
+        setCreateJobModalVisible(false);
+        await loadJobsAndAccounts();
         onDataChanged?.();
-        notifyOk(locale === 'ar' ? 'تم إنشاء الوظيفة وحفظ قاعدة الأجر.' : 'Job and initial pay rule saved.');
+        notifyOk(
+          locale === 'ar'
+            ? `تم إنشاء الوظيفة «${job.titleAr}» وتحديدها.`
+            : `Job "${job.titleEn}" created and selected.`,
+        );
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const openEditJobModal = (job: JobRecord) => {
+    setEditingJob(job);
+    setEditJobTitle(locale === 'ar' ? job.titleAr : job.titleEn);
+    setEditJobEmployer(job.employerName);
+    setEditJobColor(job.colorHex);
+  };
+
+  const handleSaveEditJob = () =>
+    runExclusive(async () => {
+      if (!editingJob) return;
+      try {
+        const trimmed = editJobTitle.trim();
+        if (!trimmed) {
+          setFeedback({
+            ok: false,
+            text: locale === 'ar' ? 'أدخل المسمى الوظيفي.' : 'Enter a job title.',
+          });
+          return;
+        }
+        await workCore.updateJob(editingJob.id, {
+          titleEn: trimmed,
+          titleAr: trimmed,
+          employerName: editJobEmployer.trim() || trimmed,
+          colorHex: editJobColor,
+        });
+        setEditingJob(null);
+        await loadJobsAndAccounts();
+        onDataChanged?.();
+        notifyOk(locale === 'ar' ? 'تم تحديث بيانات الوظيفة.' : 'Job details updated.');
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleArchiveJob = (jobIdParam?: string) =>
+    runExclusive(async () => {
+      const targetId = jobIdParam ?? selectedJobIdRef.current;
+      if (!targetId) return;
+      try {
+        await workCore.archiveJob(targetId);
+        if (selectedJobIdRef.current === targetId) {
+          selectJobStable(null);
+          markJobSelectionLost(true);
+        }
+        await loadJobsAndAccounts();
+        onDataChanged?.();
+        notifyOk(
+          locale === 'ar'
+            ? 'تمت أرشفة الوظيفة مع الحفاظ على سجل الورديات والرواتب التاريخي.'
+            : 'Job archived with shift & payroll history preserved.',
+        );
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleUnarchiveJob = (jobId: string) =>
+    runExclusive(async () => {
+      try {
+        await workCore.unarchiveJob(jobId);
+        selectJobStable(jobId);
+        await loadJobsAndAccounts();
+        onDataChanged?.();
+        notifyOk(locale === 'ar' ? 'تمت إعادة تفعيل الوظيفة.' : 'Job reactivated.');
       } catch (err) {
         notifyErr(err);
       }
@@ -348,51 +612,168 @@ export function WorkScreenRoute({
 
   const handleAddRateVersion = () =>
     runExclusive(async () => {
-      if (!selectedJobId) return;
+      const jobId = selectedJobIdRef.current;
+      if (!jobId) return;
       try {
-        const rateMinor = parseMajorToMinor(newRateInput.trim(), 2);
+        const rateMinor = parseMajorToMinor(newRateInput.trim(), currencyMinorUnit);
         await workCore.createPayRateVersion({
-          jobId: selectedJobId,
+          jobId,
           bookId,
           effectiveFrom: rateEffectiveFromInput.trim(),
-          wageMode,
+          wageMode: rateRevisionWageMode,
           baseRateMinor: rateMinor,
-          monthlySalaryMinor: wageMode === 'MONTHLY' || wageMode === 'MIXED' ? rateMinor : null,
+          monthlySalaryMinor:
+            rateRevisionWageMode === 'MONTHLY' || rateRevisionWageMode === 'MIXED'
+              ? rateMinor
+              : null,
         });
         setNewRateInput('');
-        await loadAll();
+        await loadSelectedJobDetails(jobId);
+        onDataChanged?.();
         notifyOk(
           locale === 'ar'
-            ? 'تم حفظ إصدار أجر تاريخي جديد دون المساس بالفترات المعتمدة.'
-            : 'Effective-dated pay rate version saved.',
+            ? 'تم حفظ تعديل الراتب الجديد اعتبارًا من التاريخ المحدد دون المساس بالفترات المعتمدة سابقًا.'
+            : 'Salary revision saved from effective date; prior finalized periods preserved.',
         );
       } catch (err) {
         notifyErr(err);
       }
     });
 
+  const tplPreview = useMemo(
+    () => computeTimeSpanPreview(tplStartInput, tplEndInput, tplBreakInput, locale),
+    [locale, tplBreakInput, tplEndInput, tplStartInput],
+  );
+
+  const editTplPreview = useMemo(
+    () => computeTimeSpanPreview(editTplStart, editTplEnd, editTplBreak, locale),
+    [editTplBreak, editTplEnd, editTplStart, locale],
+  );
+
   const handleCreateTemplate = () =>
     runExclusive(async () => {
-      if (!selectedJobId) return;
+      const jobId = selectedJobIdRef.current;
+      if (!jobId) return;
+      if (!tplPreview.valid) {
+        setFeedback({ ok: false, text: tplPreview.text });
+        return;
+      }
       try {
         const startMin = parseTimeToMinuteOfDay(tplStartInput);
-        const durationMin = Number.parseInt(tplDurationInput.trim(), 10);
         const breakMin = Number.parseInt(tplBreakInput.trim() || '0', 10);
         const tpl = await workCore.createShiftTemplate({
-          jobId: selectedJobId,
-          nameEn: tplNameInput.trim(),
-          nameAr: tplNameInput.trim(),
+          jobId,
+          nameEn: tplNameInput.trim() || 'Shift Template',
+          nameAr: tplNameInput.trim() || 'قالب وردية',
           abbreviation: tplAbbrInput.trim() || 'S',
-          colorHex: jobColorHex,
+          colorHex: activeJob?.colorHex ?? jobColorHex,
           startLocalMin: startMin,
-          durationMin,
+          durationMin: tplPreview.durationMin,
           unpaidBreakMin: breakMin,
         });
-        setSelectedTemplateId(tpl.id);
+        selectTemplateStable(tpl.id);
         setTplNameInput('');
         setTplAbbrInput('');
-        await loadAll();
-        notifyOk(locale === 'ar' ? 'تم حفظ قالب الوردية.' : 'Shift template saved.');
+        await loadSelectedJobDetails(jobId);
+        notifyOk(locale === 'ar' ? 'تم حفظ قالب الوردية بنجاح.' : 'Shift template saved.');
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const openEditTemplateModal = (tpl: ShiftTemplateRecord) => {
+    setEditingTemplate(tpl);
+    setEditTplName(locale === 'ar' ? tpl.nameAr : tpl.nameEn);
+    setEditTplAbbr(tpl.abbreviation);
+    setEditTplStart(formatMinuteOfDay(tpl.startLocalMin));
+    setEditTplEnd(formatMinuteOfDay((tpl.startLocalMin + tpl.durationMin) % 1440));
+    setEditTplBreak(String(tpl.unpaidBreakMin));
+  };
+
+  const handleSaveEditTemplate = () =>
+    runExclusive(async () => {
+      const jobId = selectedJobIdRef.current;
+      if (!editingTemplate || !jobId) return;
+      if (!editTplPreview.valid) {
+        setFeedback({ ok: false, text: editTplPreview.text });
+        return;
+      }
+      try {
+        const startMin = parseTimeToMinuteOfDay(editTplStart);
+        const breakMin = Number.parseInt(editTplBreak.trim() || '0', 10);
+        await workCore.updateShiftTemplate(editingTemplate.id, {
+          nameEn: editTplName.trim(),
+          nameAr: editTplName.trim(),
+          abbreviation: editTplAbbr.trim() || editingTemplate.abbreviation,
+          startLocalMin: startMin,
+          durationMin: editTplPreview.durationMin,
+          unpaidBreakMin: breakMin,
+        });
+        setEditingTemplate(null);
+        await loadSelectedJobDetails(jobId);
+        notifyOk(
+          locale === 'ar'
+            ? 'تم تعديل القالب للورديات القادمة (دون تغيير الورديات التاريخية المسجلة).'
+            : 'Template updated for future shifts (historical shifts unchanged).',
+        );
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleArchiveTemplate = (templateId: string) =>
+    runExclusive(async () => {
+      const jobId = selectedJobIdRef.current;
+      if (!jobId) return;
+      try {
+        await workCore.archiveShiftTemplate(templateId);
+        await loadSelectedJobDetails(jobId);
+        notifyOk(locale === 'ar' ? 'تمت أرشفة القالب.' : 'Template archived.');
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleUnarchiveTemplate = (templateId: string) =>
+    runExclusive(async () => {
+      const jobId = selectedJobIdRef.current;
+      if (!jobId) return;
+      try {
+        await workCore.unarchiveShiftTemplate(templateId);
+        await loadSelectedJobDetails(jobId);
+        notifyOk(locale === 'ar' ? 'تمت إعادة تفعيل القالب.' : 'Template reactivated.');
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleApplyTemplateToSelectedDay = (tpl: ShiftTemplateRecord) =>
+    runExclusive(async () => {
+      const jobId = selectedJobIdRef.current;
+      if (!jobId) return;
+      try {
+        const endLocalMin = (tpl.startLocalMin + tpl.durationMin) % 1440;
+        await workCore.createShift({
+          bookId,
+          jobId,
+          templateId: tpl.id,
+          localDate: selectedDate,
+          startLocalMin: tpl.startLocalMin,
+          endLocalMin,
+          plannedUnpaidBreakMin: tpl.unpaidBreakMin,
+          plannedPaidBreakMin: tpl.paidBreakMin,
+          customColorHex: tpl.colorHex,
+          customLabel: tpl.abbreviation,
+          allowOverlap: true,
+          overlapReason: 'Applied from template',
+        });
+        await loadSelectedJobDetails(jobId);
+        onDataChanged?.();
+        notifyOk(
+          locale === 'ar'
+            ? `تم تطبيق قالب «${tpl.nameAr}» على يوم \u2066${selectedDate}\u2069.`
+            : `Template "${tpl.nameEn}" applied to ${selectedDate}.`,
+        );
       } catch (err) {
         notifyErr(err);
       }
@@ -400,13 +781,15 @@ export function WorkScreenRoute({
 
   const handleApplyFourOnFourOff = () =>
     runExclusive(async () => {
-      if (!selectedJobId || !selectedTemplateId) return;
+      const jobId = selectedJobIdRef.current;
+      const tplId = selectedTemplateIdRef.current;
+      if (!jobId || !tplId) return;
       try {
-        const seq: readonly RotationSlot[] = buildFourOnFourOffSequence(selectedTemplateId);
+        const seq: readonly RotationSlot[] = buildFourOnFourOffSequence(tplId);
         const monthEnd = formatLocalDate(calYear, calMonth, daysInMonth(calYear, calMonth));
         const monthStart = formatLocalDate(calYear, calMonth, 1);
         const rot = await workCore.createRotationPattern({
-          jobId: selectedJobId,
+          jobId,
           nameEn: '4-On / 4-Off',
           nameAr: 'دورة 4 عمل / 4 راحة',
           anchorDate: monthStart,
@@ -415,12 +798,12 @@ export function WorkScreenRoute({
         });
         const res = await workCore.applyRotationPattern({
           bookId,
-          jobId: selectedJobId,
+          jobId,
           basePatternId: rot.id,
           rangeStart: monthStart,
           rangeEnd: monthEnd,
         });
-        await loadAll();
+        await loadSelectedJobDetails(jobId);
         notifyOk(
           locale === 'ar'
             ? `تم توليد ${res.createdCount} وردية مع الحفاظ على ${res.preservedExceptionsCount} استثناء.`
@@ -431,16 +814,41 @@ export function WorkScreenRoute({
       }
     });
 
+  const handleClockInShift = (sh: ShiftRecord) =>
+    runExclusive(async () => {
+      try {
+        await workCore.clockInShift(sh.id);
+        await loadSelectedJobDetails(selectedJobIdRef.current);
+        onDataChanged?.();
+        notifyOk(locale === 'ar' ? 'تم تسجيل حضور الوردية (Clock-In).' : 'Shift clocked in.');
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleCancelShift = (sh: ShiftRecord) =>
+    runExclusive(async () => {
+      try {
+        await workCore.updateShiftStatus(sh.id, 'CANCELLED', 'Cancelled from calendar');
+        await loadSelectedJobDetails(selectedJobIdRef.current);
+        onDataChanged?.();
+        notifyOk(locale === 'ar' ? 'تم إلغاء الوردية مع توثيق حالتها.' : 'Shift marked cancelled.');
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
   const handleAddShift = () =>
     runExclusive(async () => {
-      if (!selectedJobId) return;
+      const jobId = selectedJobIdRef.current;
+      if (!jobId) return;
       try {
         const startMin = parseTimeToMinuteOfDay(shiftStartInput);
         const endMin = parseTimeToMinuteOfDay(shiftEndInput);
         const breakMin = Number.parseInt(shiftBreakInput.trim() || '0', 10);
         await workCore.createShift({
           bookId,
-          jobId: selectedJobId,
+          jobId,
           localDate: selectedDate,
           startLocalMin: startMin,
           endLocalMin: endMin,
@@ -448,7 +856,7 @@ export function WorkScreenRoute({
           allowOverlap: true,
           overlapReason: 'User scheduled shift',
         });
-        await loadAll();
+        await loadSelectedJobDetails(jobId);
         onDataChanged?.();
         notifyOk(
           locale === 'ar'
@@ -470,7 +878,7 @@ export function WorkScreenRoute({
           actualUnpaidBreakMin: shift.plannedUnpaidBreakMin,
           actualPaidBreakMin: shift.plannedPaidBreakMin,
         });
-        await loadAll();
+        await loadSelectedJobDetails(selectedJobIdRef.current);
         onDataChanged?.();
         notifyOk(
           locale === 'ar'
@@ -484,17 +892,18 @@ export function WorkScreenRoute({
 
   const handleLogLeave = (leaveTypeId: string) =>
     runExclusive(async () => {
-      if (!selectedJobId) return;
+      const jobId = selectedJobIdRef.current;
+      if (!jobId) return;
       try {
         await workCore.recordLeaveEvent({
           bookId,
-          jobId: selectedJobId,
+          jobId,
           leaveTypeId,
           localDate: selectedDate,
           minutes: 480,
           status: 'TAKEN',
         });
-        await loadAll();
+        await loadSelectedJobDetails(jobId);
         notifyOk(locale === 'ar' ? 'تم تسجيل الإجازة / الغياب.' : 'Leave / absence recorded.');
       } catch (err) {
         notifyErr(err);
@@ -503,16 +912,17 @@ export function WorkScreenRoute({
 
   const handleCreatePeriod = () =>
     runExclusive(async () => {
-      if (!selectedJobId) return;
+      const jobId = selectedJobIdRef.current;
+      if (!jobId) return;
       try {
         const period = await payroll.createPayPeriod({
           bookId,
-          jobId: selectedJobId,
+          jobId,
           startDate: periodStartInput.trim(),
           endDate: periodEndInput.trim(),
         });
-        setSelectedPeriodId(period.id);
-        await loadAll();
+        selectPeriodStable(period.id);
+        await loadSelectedJobDetails(jobId);
         notifyOk(locale === 'ar' ? 'تم إنشاء فترة الراتب.' : 'Pay period created.');
       } catch (err) {
         notifyErr(err);
@@ -521,18 +931,19 @@ export function WorkScreenRoute({
 
   const handleAddAdjustment = () =>
     runExclusive(async () => {
-      if (!selectedPeriodId) return;
+      const periodId = selectedPeriodIdRef.current;
+      if (!periodId) return;
       try {
-        const amountMinor = parseMajorToMinor(adjAmountInput.trim(), 2);
+        const amountMinor = parseMajorToMinor(adjAmountInput.trim(), currencyMinorUnit);
         await payroll.addPeriodAdjustment({
-          payPeriodId: selectedPeriodId,
+          payPeriodId: periodId,
           kind: adjKind,
           amountMinor,
           label: adjLabelInput.trim() || adjKind,
         });
         setAdjLabelInput('');
         setAdjAmountInput('');
-        await loadAll();
+        await loadSelectedJobDetails(selectedJobIdRef.current);
         notifyOk(locale === 'ar' ? 'تم تسجيل البند الإضافي في فترة الراتب.' : 'Payroll adjustment added.');
       } catch (err) {
         notifyErr(err);
@@ -541,10 +952,11 @@ export function WorkScreenRoute({
 
   const handleFinalizePeriod = () =>
     runExclusive(async () => {
-      if (!selectedPeriodId) return;
+      const periodId = selectedPeriodIdRef.current;
+      if (!periodId) return;
       try {
-        await payroll.finalizePayPeriod({ payPeriodId: selectedPeriodId });
-        await loadAll();
+        await payroll.finalizePayPeriod({ payPeriodId: periodId });
+        await loadSelectedJobDetails(selectedJobIdRef.current);
         onDataChanged?.();
         notifyOk(
           locale === 'ar'
@@ -558,24 +970,27 @@ export function WorkScreenRoute({
 
   const handleRecordReceipt = () =>
     runExclusive(async () => {
-      if (!selectedJobId || !selectedAccountId || !selectedPeriodId) return;
+      const jobId = selectedJobIdRef.current;
+      const acctId = selectedAccountIdRef.current;
+      const periodId = selectedPeriodIdRef.current;
+      if (!jobId || !acctId || !periodId) return;
       try {
-        const amountMinor = parseMajorToMinor(receiptAmountInput.trim(), 2);
+        const amountMinor = parseMajorToMinor(receiptAmountInput.trim(), currencyMinorUnit);
         const idemKey =
           receiptKeyInput.trim() ||
-          `rcpt:${selectedPeriodId}:${receiptKind}:${amountMinor}:${selectedDate}`;
+          `rcpt:${periodId}:${receiptKind}:${amountMinor}:${selectedDate}`;
         const res = await payroll.recordPayReceipt({
           bookId,
-          jobId: selectedJobId,
-          depositAccountId: selectedAccountId,
+          jobId,
+          depositAccountId: acctId,
           receiptKind,
           amountMinor,
           localDate: selectedDate,
           idempotencyKey: idemKey,
-          allocations: [{ payPeriodId: selectedPeriodId, allocatedMinor: amountMinor }],
+          allocations: [{ payPeriodId: periodId, allocatedMinor: amountMinor }],
         });
         setReceiptAmountInput('');
-        await loadAll();
+        await loadSelectedJobDetails(jobId);
         onDataChanged?.();
         notifyOk(
           res.deduplicated
@@ -626,35 +1041,10 @@ export function WorkScreenRoute({
   );
 
   // Live overnight & paid hours preview (U07)
-  const shiftPreviewText = useMemo(() => {
-    try {
-      const startMin = parseTimeToMinuteOfDay(shiftStartInput);
-      const endMin = parseTimeToMinuteOfDay(shiftEndInput);
-      const breakMin = Number.parseInt(shiftBreakInput.trim() || '0', 10);
-      if (Number.isNaN(breakMin) || breakMin < 0) {
-        return locale === 'ar' ? 'قيمة الاستراحة غير صالحة.' : 'Invalid break minutes.';
-      }
-      const crossesMidnight = endMin <= startMin;
-      const totalMin = crossesMidnight ? 1440 - startMin + endMin : endMin - startMin;
-      const paidMin = totalMin - breakMin;
-      if (paidMin <= 0) {
-        return locale === 'ar'
-          ? 'الاستراحة أكبر من أو تساوي مدة الوردية.'
-          : 'Unpaid break exceeds shift duration.';
-      }
-      const paidHrs = (paidMin / 60).toFixed(1);
-      if (locale === 'ar') {
-        return crossesMidnight
-          ? `${shiftStartInput.trim()} ← ${shiftEndInput.trim()} (تمتد لليوم التالي) • الصافي المدفوع: ${paidHrs} ساعة`
-          : `${shiftStartInput.trim()} ← ${shiftEndInput.trim()} • الصافي المدفوع: ${paidHrs} ساعة`;
-      }
-      return crossesMidnight
-        ? `${shiftStartInput.trim()} → ${shiftEndInput.trim()} (next day) • Paid: ${paidHrs}h`
-        : `${shiftStartInput.trim()} → ${shiftEndInput.trim()} • Paid: ${paidHrs}h`;
-    } catch {
-      return locale === 'ar' ? 'أدخل الوقت بصيغة HH:MM (مثال 15:00)' : 'Use HH:MM format (e.g. 15:00)';
-    }
-  }, [locale, shiftBreakInput, shiftEndInput, shiftStartInput]);
+  const shiftPreview = useMemo(
+    () => computeTimeSpanPreview(shiftStartInput, shiftEndInput, shiftBreakInput, locale),
+    [locale, shiftBreakInput, shiftEndInput, shiftStartInput],
+  );
 
   return (
     <ScreenShell testID="screen-work">
@@ -739,34 +1129,48 @@ export function WorkScreenRoute({
         </View>
       )}
 
-      {/* Active Job Switcher */}
-      {jobs.length > 0 && (
-        <View style={[styles.chipRow, { flexDirection: rowDir }]}>
-          {jobs.map((j) => (
-            <Pressable
-              key={j.id}
-              accessibilityRole="button"
-              onPress={() => setSelectedJobId(j.id)}
-              style={[
-                styles.jobChip,
-                { borderColor: j.colorHex },
-                j.id === selectedJobId && { backgroundColor: j.colorHex },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.jobChipText,
-                  j.id === selectedJobId && { color: LIGHT_PALETTE.onAccent },
-                ]}
-              >
-                {j.iconGlyph} {j.titleAr}
-              </Text>
-            </Pressable>
-          ))}
+      {jobSelectionLost && (
+        <View testID="work-job-selection-lost-banner" style={styles.hintBanner}>
+          <Text style={[styles.hintText, { textAlign: align, writingDirection: writingDir }]}>
+            {locale === 'ar'
+              ? 'تنبيه: الوظيفة التي كانت محددة لم تعد نشطة. يرجى اختيار وظيفة أخرى قبل المتابعة.'
+              : 'Notice: Previously selected job is no longer active. Select another job to continue.'}
+          </Text>
         </View>
       )}
 
-      {/* SECTION 1: TRUE WEEKDAY-ALIGNED VISUAL SHIFT CALENDAR & SHIFTS */}
+      {/* Race-Free Active Job Switcher (keyed strictly by j.id!) */}
+      {jobs.length > 0 && (
+        <View style={[styles.chipRow, { flexDirection: rowDir }]}>
+          {jobs.map((j) => {
+            const active = j.id === selectedJobId;
+            return (
+              <Pressable
+                key={j.id}
+                testID={`work-job-chip-${j.id}`}
+                accessibilityRole="button"
+                onPress={() => selectJobStable(j.id)}
+                style={[
+                  styles.jobChip,
+                  { borderColor: j.colorHex },
+                  active && { backgroundColor: j.colorHex },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.jobChipText,
+                    active && { color: LIGHT_PALETTE.onAccent },
+                  ]}
+                >
+                  {j.iconGlyph} {locale === 'ar' ? j.titleAr : j.titleEn}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+
+      {/* ==================== SECTION 1: TRUE WEEKDAY-ALIGNED VISUAL SHIFT CALENDAR ==================== */}
       {section === 'calendar' && (
         <>
           <View style={styles.card}>
@@ -875,8 +1279,43 @@ export function WorkScreenRoute({
 
           <View style={styles.card}>
             <Text style={[styles.heading, { textAlign: align, writingDirection: writingDir }]}>
-              {locale === 'ar' ? `وردية يوم ${selectedDate}` : `Shift on ${selectedDate}`}
+              {locale === 'ar'
+                ? `وردية يوم \u2066${selectedDate}\u2069`
+                : `Shift on ${selectedDate}`}
             </Text>
+
+            {activeJob && (
+              <Text testID="work-calendar-active-job" style={[styles.caption, { textAlign: align }]}>
+                {locale === 'ar'
+                  ? `الوظيفة المختارة: ${activeJob.titleAr} (${activeJob.employerName})`
+                  : `Selected job: ${activeJob.titleEn} (${activeJob.employerName})`}
+              </Text>
+            )}
+
+            {/* Quick Template Application Chips right on Calendar */}
+            {templates.length > 0 && activeJob && (
+              <View style={styles.listGap}>
+                <Text style={[styles.caption, { textAlign: align }]}>
+                  {locale === 'ar' ? 'تطبيق سريع من قوالب الورديات:' : 'Quick apply from templates:'}
+                </Text>
+                <View style={[styles.chipRow, { flexDirection: rowDir }]}>
+                  {templates.map((tpl) => (
+                    <Pressable
+                      key={tpl.id}
+                      testID={`work-cal-apply-tpl-${tpl.id}`}
+                      disabled={busy}
+                      onPress={() => void handleApplyTemplateToSelectedDay(tpl)}
+                      style={styles.templateQuickChip}
+                    >
+                      <Text style={styles.templateQuickChipText}>
+                        + [{tpl.abbreviation}] {locale === 'ar' ? tpl.nameAr : tpl.nameEn}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            )}
+
             <View style={[styles.row, { flexDirection: rowDir }]}>
               <View style={styles.half}>
                 <LabeledField
@@ -911,7 +1350,7 @@ export function WorkScreenRoute({
             />
             <View testID="work-shift-preview" style={styles.previewPill}>
               <Text style={[styles.previewPillText, { textAlign: align, writingDirection: writingDir }]}>
-                {shiftPreviewText}
+                {shiftPreview.text}
               </Text>
             </View>
 
@@ -919,8 +1358,8 @@ export function WorkScreenRoute({
               <View testID="work-no-job-hint" style={styles.hintBanner}>
                 <Text style={[styles.hintText, { textAlign: align, writingDirection: writingDir }]}>
                   {locale === 'ar'
-                    ? 'أنشئ وظيفة في تبويب «الوظائف» أولًا لتفعيل إضافة الورديات.'
-                    : 'Create a job in the Jobs tab first to enable adding shifts.'}
+                    ? 'أنشئ أو اختر وظيفة في تبويب «الوظائف» أولًا لتفعيل إضافة الورديات.'
+                    : 'Create or select a job in the Jobs tab first to enable adding shifts.'}
                 </Text>
                 <Pressable
                   testID="work-go-jobs-btn"
@@ -1052,7 +1491,7 @@ export function WorkScreenRoute({
                   >
                     <Text style={styles.secondaryBtnText}>
                       {locale === 'ar'
-                        ? `إضافة تذكير ليوم ${selectedDate}`
+                        ? `إضافة تذكير ليوم \u2066${selectedDate}\u2069`
                         : `Add Reminder for ${selectedDate}`}
                     </Text>
                   </Pressable>
@@ -1081,286 +1520,559 @@ export function WorkScreenRoute({
         </>
       )}
 
-      {/* SECTION 2: JOBS, EFFECTIVE-DATED RATES, TEMPLATES & ROTATIONS */}
+      {/* ==================== SECTION 2: REORGANIZED JOBS WORKSPACE (Section 3.2 - 3.4) ==================== */}
       {section === 'jobs' && (
         <>
+          {/* Clean Jobs List Card + Separate "+ Add Job" Button */}
           <View style={styles.card}>
-            <Text style={[styles.heading, { textAlign: align }]}>
-              {locale === 'ar' ? 'إضافة وظيفة وجهة عمل' : 'Add Job & Employer'}
-            </Text>
-            <LabeledField
-              label={locale === 'ar' ? 'المسمى الوظيفي' : 'Job Title'}
-              required
-              value={jobTitleInput}
-              onChangeText={setJobTitleInput}
-              placeholder={locale === 'ar' ? 'مثال: تمريض / مبيعات' : 'e.g. Nursing / Sales'}
-              locale={locale}
-              testID="work-job-title-input"
-            />
-            <LabeledField
-              label={locale === 'ar' ? 'جهة العمل / صاحب العمل' : 'Employer Name'}
-              value={employerInput}
-              onChangeText={setEmployerInput}
-              placeholder={locale === 'ar' ? 'اسم الشركة أو المستشفى' : 'Company or hospital'}
-              locale={locale}
-              testID="work-job-employer-input"
-            />
-            <View style={[styles.segmentRow, { flexDirection: rowDir }]}>
-              <View testID="work-wage-hourly" style={styles.segmentWrap}>
-                <Pressable
-                  onPress={() => setWageMode('HOURLY')}
-                  style={[styles.miniBtn, wageMode === 'HOURLY' && styles.miniBtnActive]}
-                >
-                  <Text style={styles.miniBtnText}>{locale === 'ar' ? 'بالساعة' : 'Hourly'}</Text>
-                </Pressable>
-              </View>
-              <View testID="work-wage-daily" style={styles.segmentWrap}>
-                <Pressable
-                  onPress={() => setWageMode('DAILY')}
-                  style={[styles.miniBtn, wageMode === 'DAILY' && styles.miniBtnActive]}
-                >
-                  <Text style={styles.miniBtnText}>{locale === 'ar' ? 'باليوم' : 'Daily'}</Text>
-                </Pressable>
-              </View>
-              <View testID="work-wage-monthly" style={styles.segmentWrap}>
-                <Pressable
-                  onPress={() => setWageMode('MONTHLY')}
-                  style={[styles.miniBtn, wageMode === 'MONTHLY' && styles.miniBtnActive]}
-                >
-                  <Text style={styles.miniBtnText}>{locale === 'ar' ? 'شهري' : 'Monthly'}</Text>
-                </Pressable>
-              </View>
-            </View>
-            <LabeledField
-              label={
-                wageMode === 'HOURLY'
-                  ? locale === 'ar'
-                    ? 'الأجر بالساعة'
-                    : 'Hourly Rate'
-                  : wageMode === 'DAILY'
-                    ? locale === 'ar'
-                      ? 'الأجر اليومي'
-                      : 'Daily Rate'
-                    : locale === 'ar'
-                      ? 'الراتب الشهري'
-                      : 'Monthly Salary'
-              }
-              unit={currency}
-              value={baseRateInput}
-              onChangeText={setBaseRateInput}
-              keyboardType="decimal-pad"
-              placeholder={wageMode === 'MONTHLY' ? '6000' : '25'}
-              locale={locale}
-              testID="work-job-rate-input"
-            />
-            <View style={[styles.swatchRow, { flexDirection: rowDir }]}>
-              {COLOR_SWATCHES.map((hex) => (
-                <Pressable
-                  key={hex}
-                  onPress={() => setJobColorHex(hex)}
-                  style={[
-                    styles.swatch,
-                    { backgroundColor: hex },
-                    jobColorHex === hex && styles.swatchSelected,
-                  ]}
-                />
-              ))}
-            </View>
-            <View testID="work-create-job-btn">
+            <View style={[styles.headerRow, { flexDirection: rowDir }]}>
+              <Text style={[styles.heading, { textAlign: align, flex: 1 }]}>
+                {locale === 'ar' ? `الوظائف وجهات العمل (${jobs.length})` : `Jobs & Employers (${jobs.length})`}
+              </Text>
               <Pressable
+                testID="work-open-create-job-btn"
                 accessibilityRole="button"
-                disabled={busy}
-                onPress={() => void handleCreateJob()}
-                style={[styles.button, busy && styles.buttonDisabled]}
+                onPress={() => setCreateJobModalVisible(true)}
+                style={styles.addJobBtn}
               >
-                <Text style={styles.buttonText}>
-                  {locale === 'ar' ? 'حفظ الوظيفة' : 'Save Job'}
+                <Text style={styles.addJobBtnText}>
+                  {locale === 'ar' ? '+ إضافة وظيفة' : '+ Add Job'}
                 </Text>
               </Pressable>
             </View>
-          </View>
 
-          {selectedJobId && (
-            <>
-              <View style={styles.card}>
-                <Text style={[styles.heading, { textAlign: align }]}>
-                  {locale === 'ar' ? 'تحديث الأجر بتاريخ سريان جديد' : 'Add Effective-Dated Pay Rate'}
-                </Text>
-                <LabeledField
-                  label={locale === 'ar' ? 'تاريخ بدء السريان' : 'Effective From'}
-                  value={rateEffectiveFromInput}
-                  onChangeText={setRateEffectiveFromInput}
-                  placeholder="2027-01-01"
-                  locale={locale}
-                  testID="work-rate-effective-input"
-                />
-                <LabeledField
-                  label={locale === 'ar' ? 'الأجر الجديد' : 'New Rate Amount'}
-                  unit={currency}
-                  value={newRateInput}
-                  onChangeText={setNewRateInput}
-                  keyboardType="decimal-pad"
-                  placeholder="0"
-                  locale={locale}
-                  testID="work-rate-new-amount-input"
-                />
-                <View testID="work-add-rate-version-btn">
+            {jobs.length === 0 ? (
+              <Text style={[styles.caption, { textAlign: align, writingDirection: writingDir }]}>
+                {locale === 'ar'
+                  ? 'لا توجد وظائف نشطة بعد. اضغط «+ إضافة وظيفة» لتسجيل وظيفتك الأولى وتحديد الراتب وقوالب الورديات.'
+                  : 'No active jobs yet. Tap "+ Add Job" to add your first job, salary, and shift templates.'}
+              </Text>
+            ) : (
+              jobs.map((j) => {
+                const isSelected = j.id === selectedJobId;
+                return (
                   <Pressable
+                    key={j.id}
+                    testID={`work-job-card-${j.id}`}
                     accessibilityRole="button"
-                    disabled={busy}
-                    onPress={() => void handleAddRateVersion()}
-                    style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+                    onPress={() => selectJobStable(j.id)}
+                    style={[
+                      styles.jobListItem,
+                      isSelected && { borderColor: j.colorHex, backgroundColor: '#F5F3FF' },
+                    ]}
                   >
-                    <Text style={styles.secondaryBtnText}>
-                      {locale === 'ar' ? 'حفظ إصدار أجر جديد' : 'Save Rate Version'}
-                    </Text>
+                    <View style={[styles.headerRow, { flexDirection: rowDir }]}>
+                      <View style={[styles.titleDotRow, { flexDirection: rowDir, flex: 1 }]}>
+                        <View style={[styles.colorDot, { backgroundColor: j.colorHex }]} />
+                        <View style={styles.half}>
+                          <Text style={[styles.subHeading, { textAlign: align }]}>
+                            {locale === 'ar' ? j.titleAr : j.titleEn}
+                          </Text>
+                          <Text style={[styles.caption, { textAlign: align }]}>
+                            {j.employerName} • {j.currencyCode}
+                          </Text>
+                        </View>
+                      </View>
+                      <Pressable
+                        testID={`work-edit-job-btn-${j.id}`}
+                        onPress={() => openEditJobModal(j)}
+                        style={styles.inlineActionBtn}
+                      >
+                        <Text style={styles.inlineActionText}>
+                          {locale === 'ar' ? 'تعديل' : 'Edit'}
+                        </Text>
+                      </Pressable>
+                    </View>
                   </Pressable>
-                </View>
+                );
+              })
+            )}
+
+            {archivedJobs.length > 0 && (
+              <View style={styles.listGap}>
                 <Pressable
-                  testID="work-archive-job-btn"
-                  accessibilityRole="button"
-                  disabled={busy}
-                  onPress={() => void handleArchiveJob()}
-                  style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+                  testID="work-toggle-archived-jobs"
+                  onPress={() => setShowArchivedJobs((v) => !v)}
+                  style={styles.secondaryBtn}
                 >
                   <Text style={styles.secondaryBtnText}>
-                    {locale === 'ar' ? 'أرشفة الوظيفة المحددة' : 'Archive Selected Job'}
+                    {showArchivedJobs
+                      ? locale === 'ar'
+                        ? `إخفاء الوظائف المؤرشفة (${archivedJobs.length})`
+                        : `Hide Archived Jobs (${archivedJobs.length})`
+                      : locale === 'ar'
+                        ? `عرض الوظائف المؤرشفة (${archivedJobs.length})`
+                        : `Show Archived Jobs (${archivedJobs.length})`}
                   </Text>
                 </Pressable>
+                {showArchivedJobs &&
+                  archivedJobs.map((aj) => (
+                    <View key={aj.id} style={[styles.infoBox, { flexDirection: rowDir, alignItems: 'center', justifyContent: 'space-between' }]}>
+                      <Text style={styles.detail}>
+                        {locale === 'ar' ? aj.titleAr : aj.titleEn} ({aj.employerName})
+                      </Text>
+                      <Pressable
+                        testID={`work-unarchive-job-${aj.id}`}
+                        onPress={() => void handleUnarchiveJob(aj.id)}
+                        style={styles.inlineActionBtn}
+                      >
+                        <Text style={styles.inlineActionText}>
+                          {locale === 'ar' ? 'إعادة تفعيل' : 'Reactivate'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ))}
               </View>
+            )}
+          </View>
 
-              <View style={styles.card}>
-                <Text style={[styles.heading, { textAlign: align }]}>
-                  {locale === 'ar' ? 'قوالب الورديات والدورات المتكررة' : 'Shift Templates & Rotations'}
-                </Text>
-                <LabeledField
-                  label={locale === 'ar' ? 'اسم القالب' : 'Template Name'}
-                  value={tplNameInput}
-                  onChangeText={setTplNameInput}
-                  placeholder={locale === 'ar' ? 'مثال: ليلي 16 ساعة' : 'e.g. Night 16h'}
-                  locale={locale}
-                  testID="work-tpl-name-input"
-                />
-                <View style={[styles.row, { flexDirection: rowDir }]}>
+          {/* Selected Job Details Workspace — Clean Accordion Panels */}
+          {activeJob && (
+            <>
+              <View testID="work-selected-job-header" style={styles.card}>
+                <View style={[styles.headerRow, { flexDirection: rowDir }]}>
                   <View style={styles.half}>
-                    <LabeledField
-                      label={locale === 'ar' ? 'الاختصار' : 'Abbreviation'}
-                      value={tplAbbrInput}
-                      onChangeText={setTplAbbrInput}
-                      placeholder="N"
-                      locale={locale}
-                      testID="work-tpl-abbr-input"
-                    />
-                  </View>
-                  <View style={styles.half}>
-                    <LabeledField
-                      label={locale === 'ar' ? 'البداية' : 'Start Time'}
-                      value={tplStartInput}
-                      onChangeText={setTplStartInput}
-                      placeholder="15:00"
-                      locale={locale}
-                      testID="work-tpl-start-input"
-                    />
+                    <Text testID="work-selected-job-title" style={[styles.heading, { textAlign: align }]}>
+                      {locale === 'ar' ? activeJob.titleAr : activeJob.titleEn}
+                    </Text>
+                    <Text style={[styles.caption, { textAlign: align }]}>
+                      {activeJob.employerName}
+                      {currentEffectiveRate
+                        ? ` • ${wageModeLabel(currentEffectiveRate.wageMode, locale)}: ${fmt(currentEffectiveRate.baseRateMinor)}`
+                        : ''}
+                    </Text>
                   </View>
                 </View>
+
+                {currentEffectiveRate && currentEffectiveRate.baseRateMinor === 0 && (
+                  <View style={styles.hintBanner}>
+                    <Text style={[styles.hintText, { textAlign: align, writingDirection: writingDir }]}>
+                      {locale === 'ar'
+                        ? 'تنبيه: الأجر الحالي مسجّل بقيمة 0 — أضف تعديل راتب بقيمة فعلية لحساب المستحقات.'
+                        : 'Warning: Current wage is 0 — add a salary revision with a positive rate to calculate earnings.'}
+                    </Text>
+                  </View>
+                )}
+
                 <View style={[styles.row, { flexDirection: rowDir }]}>
-                  <View style={styles.half}>
-                    <LabeledField
-                      label={locale === 'ar' ? 'المدة' : 'Duration'}
-                      unit={locale === 'ar' ? 'د' : 'm'}
-                      value={tplDurationInput}
-                      onChangeText={setTplDurationInput}
-                      keyboardType="number-pad"
-                      placeholder="960"
-                      locale={locale}
-                      testID="work-tpl-duration-input"
-                    />
-                  </View>
-                  <View style={styles.half}>
-                    <LabeledField
-                      label={locale === 'ar' ? 'الاستراحة' : 'Break'}
-                      unit={locale === 'ar' ? 'د' : 'm'}
-                      value={tplBreakInput}
-                      onChangeText={setTplBreakInput}
-                      keyboardType="number-pad"
-                      placeholder="60"
-                      locale={locale}
-                      testID="work-tpl-break-input"
-                    />
-                  </View>
-                </View>
-                <View testID="work-create-template-btn">
                   <Pressable
-                    accessibilityRole="button"
-                    disabled={busy}
-                    onPress={() => void handleCreateTemplate()}
-                    style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+                    onPress={() => setSection('calendar')}
+                    style={[styles.secondaryBtn, styles.half]}
                   >
                     <Text style={styles.secondaryBtnText}>
-                      {locale === 'ar' ? 'حفظ القالب' : 'Save Template'}
+                      {locale === 'ar' ? 'تقويم الوظيفة' : 'Job Calendar'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    testID="work-archive-job-btn"
+                    disabled={busy}
+                    onPress={() => void handleArchiveJob(activeJob.id)}
+                    style={[styles.dangerBtn, styles.half, busy && styles.buttonDisabled]}
+                  >
+                    <Text style={styles.dangerBtnText}>
+                      {locale === 'ar' ? 'أرشفة الوظيفة' : 'Archive Job'}
                     </Text>
                   </Pressable>
                 </View>
 
-                {templates.map((t) => (
-                  <View key={t.id} style={styles.infoBox}>
-                    <Text style={[styles.detail, { textAlign: align }]}>
-                      [{t.abbreviation}] {t.nameAr} — {formatMinuteOfDay(t.startLocalMin)} ({t.durationMin}m / break {t.unpaidBreakMin}m)
+                {/* Accordion Toggle Tabs inside Selected Job */}
+                <View style={[styles.row, { flexDirection: rowDir }]}>
+                  <Pressable
+                    testID="work-panel-salary-tab"
+                    onPress={() => setOpenJobPanel(openJobPanel === 'salary' ? null : 'salary')}
+                    style={[
+                      styles.panelTabBtn,
+                      styles.half,
+                      openJobPanel === 'salary' && styles.panelTabBtnActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.panelTabText,
+                        openJobPanel === 'salary' && styles.panelTabTextActive,
+                      ]}
+                    >
+                      {locale === 'ar' ? 'تعديل الراتب والسجل' : 'Salary & History'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    testID="work-panel-templates-tab"
+                    onPress={() => setOpenJobPanel(openJobPanel === 'templates' ? null : 'templates')}
+                    style={[
+                      styles.panelTabBtn,
+                      styles.half,
+                      openJobPanel === 'templates' && styles.panelTabBtnActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.panelTabText,
+                        openJobPanel === 'templates' && styles.panelTabTextActive,
+                      ]}
+                    >
+                      {locale === 'ar' ? 'القوالب والدورات' : 'Templates & Rotations'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+
+              {/* PANEL A: SALARY REVISION & CHRONOLOGICAL HISTORY (Section 3.3 / R04) */}
+              {openJobPanel === 'salary' && (
+                <View testID="work-salary-revision-card" style={styles.card}>
+                  <Text style={[styles.heading, { textAlign: align, writingDirection: writingDir }]}>
+                    {locale === 'ar' ? 'تعديل الراتب وسجل التعديلات' : 'Salary Revision & History'}
+                  </Text>
+                  <View style={styles.infoBox}>
+                    <Text style={[styles.caption, { textAlign: align, writingDirection: writingDir }]}>
+                      {locale === 'ar'
+                        ? 'تعديل الراتب يسري من تاريخ البدء المحدد فصاعدًا ولا يغيّر أي فترة راتب سابقة معتمدة (مثال: راتب ديسمبر 6,000 محفوظ كما هو، ومن 1 يناير يبدأ 7,000).'
+                        : 'A salary revision takes effect from the chosen date forward and NEVER alters previously finalized payroll periods.'}
                     </Text>
                   </View>
-                ))}
 
-                {selectedTemplateId && (
-                  <View testID="work-apply-rotation-btn">
+                  <View style={[styles.segmentRow, { flexDirection: rowDir }]}>
+                    {(['HOURLY', 'DAILY', 'MONTHLY'] as const).map((m) => (
+                      <Pressable
+                        key={m}
+                        testID={`work-rev-wage-${m.toLowerCase()}`}
+                        onPress={() => setRateRevisionWageMode(m)}
+                        style={[
+                          styles.miniBtn,
+                          styles.segmentWrap,
+                          rateRevisionWageMode === m && styles.miniBtnActive,
+                        ]}
+                      >
+                        <Text style={styles.miniBtnText}>{wageModeLabel(m, locale)}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+
+                  <DatePickerField
+                    label={locale === 'ar' ? 'تاريخ بدء السريان' : 'Effective From'}
+                    value={rateEffectiveFromInput}
+                    onChange={setRateEffectiveFromInput}
+                    locale={locale}
+                    testID="work-rate-effective-input"
+                  />
+
+                  <LabeledField
+                    label={
+                      rateRevisionWageMode === 'MONTHLY'
+                        ? locale === 'ar'
+                          ? 'الراتب الشهري الجديد'
+                          : 'New Monthly Salary'
+                        : rateRevisionWageMode === 'DAILY'
+                          ? locale === 'ar'
+                            ? 'الأجر اليومي الجديد'
+                            : 'New Daily Rate'
+                          : locale === 'ar'
+                            ? 'الأجر بالساعة الجديد'
+                            : 'New Hourly Rate'
+                    }
+                    unit={currency}
+                    value={newRateInput}
+                    onChangeText={setNewRateInput}
+                    keyboardType="decimal-pad"
+                    placeholder="7000"
+                    locale={locale}
+                    testID="work-rate-new-amount-input"
+                  />
+
+                  <View testID="work-add-rate-version-btn">
                     <Pressable
                       accessibilityRole="button"
-                      disabled={busy}
-                      onPress={() => void handleApplyFourOnFourOff()}
-                      style={[styles.button, busy && styles.buttonDisabled]}
+                      disabled={busy || !newRateInput.trim()}
+                      onPress={() => void handleAddRateVersion()}
+                      style={[
+                        styles.button,
+                        (busy || !newRateInput.trim()) && styles.buttonDisabled,
+                      ]}
                     >
                       <Text style={styles.buttonText}>
-                        {locale === 'ar'
-                          ? 'تطبيق دورة 4 عمل / 4 راحة على الشهر'
-                          : 'Apply 4-On / 4-Off Rotation'}
+                        {locale === 'ar' ? 'حفظ تعديل الراتب' : 'Save Salary Revision'}
                       </Text>
                     </Pressable>
                   </View>
-                )}
-              </View>
+
+                  {/* Full Chronological Salary History */}
+                  {rateVersions.length > 0 && (
+                    <View testID="work-rate-history-list" style={styles.listGap}>
+                      <Text style={[styles.subHeading, { textAlign: align }]}>
+                        {locale === 'ar'
+                          ? `سجل تعديلات الراتب (${rateVersions.length})`
+                          : `Salary History (${rateVersions.length})`}
+                      </Text>
+                      {rateVersions.map((rv) => (
+                        <View key={rv.id} style={styles.infoBox}>
+                          <Text style={[styles.detail, { textAlign: align }]}>
+                            {locale === 'ar'
+                              ? `بدءًا من \u2066${rv.effectiveFrom}\u2069 • ${wageModeLabel(rv.wageMode, locale)}: ${fmt(rv.baseRateMinor)}`
+                              : `From ${rv.effectiveFrom} • ${wageModeLabel(rv.wageMode, locale)}: ${fmt(rv.baseRateMinor)}`}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {/* PANEL B: UNIFIED SHIFT TEMPLATES & ROTATIONS (Section 3.4 / R05) */}
+              {openJobPanel === 'templates' && (
+                <View testID="work-templates-card" style={styles.card}>
+                  <Text style={[styles.heading, { textAlign: align, writingDirection: writingDir }]}>
+                    {locale === 'ar' ? 'قوالب الورديات والدورات المتكررة' : 'Shift Templates & Rotations'}
+                  </Text>
+                  <View style={styles.infoBox}>
+                    <Text style={[styles.caption, { textAlign: align, writingDirection: writingDir }]}>
+                      {locale === 'ar'
+                        ? 'القالب يحدد أوقات وردية واحدة (البداية والنهاية مع دعم الليلي تلقائيًا)، بينما الدورة تكرر القالب المختار تلقائيًا على التقويم.'
+                        : 'A Template defines a single shift (Start & End with auto-overnight); a Rotation repeats the selected template across the calendar.'}
+                    </Text>
+                  </View>
+
+                  <LabeledField
+                    label={locale === 'ar' ? 'اسم القالب' : 'Template Name'}
+                    value={tplNameInput}
+                    onChangeText={setTplNameInput}
+                    placeholder={locale === 'ar' ? 'مثال: ليلي 16 ساعة' : 'e.g. Night 16h'}
+                    locale={locale}
+                    testID="work-tpl-name-input"
+                  />
+
+                  <View style={[styles.row, { flexDirection: rowDir }]}>
+                    <View style={styles.half}>
+                      <LabeledField
+                        label={locale === 'ar' ? 'الاختصار' : 'Abbreviation'}
+                        value={tplAbbrInput}
+                        onChangeText={setTplAbbrInput}
+                        placeholder="N"
+                        locale={locale}
+                        testID="work-tpl-abbr-input"
+                      />
+                    </View>
+                    <View style={styles.half}>
+                      <LabeledField
+                        label={locale === 'ar' ? 'الاستراحة غير المدفوعة' : 'Unpaid Break'}
+                        unit={locale === 'ar' ? 'د' : 'm'}
+                        value={tplBreakInput}
+                        onChangeText={setTplBreakInput}
+                        keyboardType="number-pad"
+                        placeholder="60"
+                        locale={locale}
+                        testID="work-tpl-break-input"
+                      />
+                    </View>
+                  </View>
+
+                  <View style={[styles.row, { flexDirection: rowDir }]}>
+                    <View style={styles.half}>
+                      <LabeledField
+                        label={locale === 'ar' ? 'وقت البداية' : 'Start Time'}
+                        value={tplStartInput}
+                        onChangeText={setTplStartInput}
+                        placeholder="15:00"
+                        locale={locale}
+                        testID="work-tpl-start-input"
+                      />
+                    </View>
+                    <View style={styles.half}>
+                      <LabeledField
+                        label={locale === 'ar' ? 'وقت النهاية' : 'End Time'}
+                        value={tplEndInput}
+                        onChangeText={setTplEndInput}
+                        placeholder="07:00"
+                        locale={locale}
+                        testID="work-tpl-end-input"
+                      />
+                    </View>
+                  </View>
+
+                  {/* Live Overnight + Paid Hours Preview (no manual 960m mental math!) */}
+                  <View testID="work-tpl-preview" style={styles.previewPill}>
+                    <Text style={[styles.previewPillText, { textAlign: align, writingDirection: writingDir }]}>
+                      {tplPreview.text}
+                    </Text>
+                  </View>
+
+                  <View testID="work-create-template-btn">
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={busy || !tplPreview.valid}
+                      onPress={() => void handleCreateTemplate()}
+                      style={[
+                        styles.secondaryBtn,
+                        (busy || !tplPreview.valid) && styles.buttonDisabled,
+                      ]}
+                    >
+                      <Text style={styles.secondaryBtnText}>
+                        {locale === 'ar' ? 'حفظ القالب' : 'Save Template'}
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  {templates.map((t) => {
+                    const endMin = (t.startLocalMin + t.durationMin) % 1440;
+                    const paidHrs = ((t.durationMin - t.unpaidBreakMin) / 60).toFixed(1);
+                    const totalHrs = (t.durationMin / 60).toFixed(1);
+                    const isSelected = selectedTemplateId === t.id;
+                    return (
+                      <View
+                        key={t.id}
+                        testID={`work-tpl-item-${t.id}`}
+                        style={[styles.infoBox, isSelected && styles.templateCardSelected]}
+                      >
+                        <Text style={[styles.detail, { textAlign: align }]}>
+                          [{t.abbreviation}] {locale === 'ar' ? t.nameAr : t.nameEn} —{' '}
+                          {`\u2066${formatMinuteOfDay(t.startLocalMin)}\u2069 → \u2066${formatMinuteOfDay(endMin)}\u2069`}
+                        </Text>
+                        <Text style={[styles.caption, { textAlign: align }]}>
+                          {locale === 'ar'
+                            ? `إجمالي ${totalHrs} س • استراحة ${t.unpaidBreakMin} د • الصافي المدفوع ${paidHrs} س`
+                            : `Total ${totalHrs}h • Break ${t.unpaidBreakMin}m • Paid ${paidHrs}h`}
+                        </Text>
+                        <View style={[styles.chipRow, { flexDirection: rowDir }]}>
+                          <Pressable
+                            testID={`work-tpl-select-${t.id}`}
+                            onPress={() => selectTemplateStable(t.id)}
+                            style={[styles.inlineActionBtn, isSelected && styles.inlineActionBtnActive]}
+                          >
+                            <Text style={[styles.inlineActionText, isSelected && styles.inlineActionTextActive]}>
+                              {isSelected
+                                ? locale === 'ar'
+                                  ? '✓ محدد للدورة'
+                                  : '✓ Selected'
+                                : locale === 'ar'
+                                  ? 'اختيار للدورة'
+                                  : 'Select'}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            testID={`work-tpl-apply-day-${t.id}`}
+                            disabled={busy}
+                            onPress={() => void handleApplyTemplateToSelectedDay(t)}
+                            style={styles.inlineActionBtn}
+                          >
+                            <Text style={styles.inlineActionText}>
+                              {locale === 'ar' ? 'تطبيق على اليوم' : 'Apply to Day'}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            testID={`work-tpl-edit-${t.id}`}
+                            onPress={() => openEditTemplateModal(t)}
+                            style={styles.inlineActionBtn}
+                          >
+                            <Text style={styles.inlineActionText}>
+                              {locale === 'ar' ? 'تعديل' : 'Edit'}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            testID={`work-tpl-archive-${t.id}`}
+                            disabled={busy}
+                            onPress={() => void handleArchiveTemplate(t.id)}
+                            style={styles.inlineDangerBtn}
+                          >
+                            <Text style={styles.inlineDangerText}>
+                              {locale === 'ar' ? 'أرشفة' : 'Archive'}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    );
+                  })}
+
+                  {selectedTemplateId && (
+                    <View testID="work-apply-rotation-btn">
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={busy}
+                        onPress={() => void handleApplyFourOnFourOff()}
+                        style={[styles.button, busy && styles.buttonDisabled]}
+                      >
+                        <Text style={styles.buttonText}>
+                          {locale === 'ar'
+                            ? 'تطبيق دورة 4 عمل / 4 راحة على الشهر'
+                            : 'Apply 4-On / 4-Off Rotation'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  )}
+
+                  {archivedTemplates.length > 0 && (
+                    <View style={styles.listGap}>
+                      <Pressable
+                        testID="work-toggle-archived-templates"
+                        onPress={() => setShowArchivedTemplates((v) => !v)}
+                        style={styles.secondaryBtn}
+                      >
+                        <Text style={styles.secondaryBtnText}>
+                          {showArchivedTemplates
+                            ? locale === 'ar'
+                              ? `إخفاء القوالب المؤرشفة (${archivedTemplates.length})`
+                              : `Hide Archived Templates (${archivedTemplates.length})`
+                            : locale === 'ar'
+                              ? `عرض القوالب المؤرشفة (${archivedTemplates.length})`
+                              : `Show Archived Templates (${archivedTemplates.length})`}
+                        </Text>
+                      </Pressable>
+                      {showArchivedTemplates &&
+                        archivedTemplates.map((at) => (
+                          <View
+                            key={at.id}
+                            style={[styles.infoBox, { flexDirection: rowDir, alignItems: 'center', justifyContent: 'space-between' }]}
+                          >
+                            <Text style={styles.detail}>
+                              [{at.abbreviation}] {locale === 'ar' ? at.nameAr : at.nameEn}
+                            </Text>
+                            <Pressable
+                              testID={`work-tpl-unarchive-${at.id}`}
+                              onPress={() => void handleUnarchiveTemplate(at.id)}
+                              style={styles.inlineActionBtn}
+                            >
+                              <Text style={styles.inlineActionText}>
+                                {locale === 'ar' ? 'إعادة تفعيل' : 'Reactivate'}
+                              </Text>
+                            </Pressable>
+                          </View>
+                        ))}
+                    </View>
+                  )}
+                </View>
+              )}
             </>
           )}
         </>
       )}
 
-      {/* SECTION 3: PAYROLL PERIODS, FINALIZATION & CASH RECEIPT LINK */}
+      {/* ==================== SECTION 3: PAYROLL PERIODS, FINALIZATION & CASH RECEIPT LINK ==================== */}
       {section === 'payroll' && (
         <>
           <View style={styles.card}>
             <Text style={[styles.heading, { textAlign: align }]}>
               {locale === 'ar' ? 'فترات الرواتب والتفصيل' : 'Pay Periods & Breakdown'}
             </Text>
-            <View style={[styles.row, { flexDirection: rowDir }]}>
-              <View style={styles.half}>
-                <LabeledField
-                  label={locale === 'ar' ? 'من تاريخ' : 'Start Date'}
-                  value={periodStartInput}
-                  onChangeText={setPeriodStartInput}
-                  placeholder="2026-12-01"
-                  locale={locale}
-                  testID="work-period-start-input"
-                />
-              </View>
-              <View style={styles.half}>
-                <LabeledField
-                  label={locale === 'ar' ? 'إلى تاريخ' : 'End Date'}
-                  value={periodEndInput}
-                  onChangeText={setPeriodEndInput}
-                  placeholder="2026-12-31"
-                  locale={locale}
-                  testID="work-period-end-input"
-                />
-              </View>
-            </View>
+            {activeJob && (
+              <Text style={[styles.caption, { textAlign: align }]}>
+                {locale === 'ar'
+                  ? `الوظيفة: ${activeJob.titleAr} (${activeJob.employerName})`
+                  : `Job: ${activeJob.titleEn} (${activeJob.employerName})`}
+              </Text>
+            )}
+
+            <DatePickerField
+              label={locale === 'ar' ? 'من تاريخ' : 'Start Date'}
+              value={periodStartInput}
+              onChange={setPeriodStartInput}
+              locale={locale}
+              testID="work-period-start-input"
+            />
+            <DatePickerField
+              label={locale === 'ar' ? 'إلى تاريخ' : 'End Date'}
+              value={periodEndInput}
+              onChange={setPeriodEndInput}
+              locale={locale}
+              testID="work-period-end-input"
+            />
+
             <View testID="work-create-period-btn">
               <Pressable
                 accessibilityRole="button"
@@ -1374,11 +2086,30 @@ export function WorkScreenRoute({
               </Pressable>
             </View>
 
+            {periods.length > 1 && (
+              <View style={[styles.chipRow, { flexDirection: rowDir }]}>
+                {periods.map((p) => {
+                  const active = p.id === selectedPeriodId;
+                  return (
+                    <Pressable
+                      key={p.id}
+                      testID={`work-period-chip-${p.id}`}
+                      onPress={() => void handleSelectPeriod(p.id)}
+                      style={[styles.inlineActionBtn, active && styles.inlineActionBtnActive]}
+                    >
+                      <Text style={[styles.inlineActionText, active && styles.inlineActionTextActive]}>
+                        {`${p.startDate} → ${p.endDate} (${p.status})`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+
             {periods.length > 0 && periodSummary && (
               <View testID="work-period-breakdown" style={styles.infoBox}>
                 <Text style={[styles.subHeading, { textAlign: align }]}>
-                  {periodSummary.period.startDate} → {periodSummary.period.endDate} (
-                  {periodSummary.period.status})
+                  {`\u2066${periodSummary.period.startDate}\u2069 → \u2066${periodSummary.period.endDate}\u2069 (${periodSummary.period.status})`}
                 </Text>
                 <Text style={[styles.detail, { textAlign: align }]}>
                   {locale === 'ar' ? 'أساسي المستحق:' : 'Earned Base:'}{' '}
@@ -1493,6 +2224,32 @@ export function WorkScreenRoute({
                 <Text style={[styles.heading, { textAlign: align }]}>
                   {locale === 'ar' ? 'استلام الراتب / السلف / الدفعات الجزئية' : 'Record Pay Receipt / Advance'}
                 </Text>
+
+                {accounts.length > 0 && (
+                  <View style={styles.listGap}>
+                    <Text style={[styles.caption, { textAlign: align }]}>
+                      {locale === 'ar' ? 'حساب الإيداع' : 'Deposit Account'}
+                    </Text>
+                    <View style={[styles.chipRow, { flexDirection: rowDir }]}>
+                      {accounts.map((acc) => {
+                        const active = selectedAccountId === acc.id;
+                        return (
+                          <Pressable
+                            key={acc.id}
+                            testID={`work-receipt-account-${acc.id}`}
+                            onPress={() => selectAccountStable(acc.id)}
+                            style={[styles.inlineActionBtn, active && styles.inlineActionBtnActive]}
+                          >
+                            <Text style={[styles.inlineActionText, active && styles.inlineActionTextActive]}>
+                              {`${locale === 'ar' ? acc.nameAr : acc.nameEn} • ${acc.subType} (${acc.currencyCode})`}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                )}
+
                 <View style={[styles.segmentRow, { flexDirection: rowDir }]}>
                   <View testID="work-receipt-advance" style={styles.segmentWrap}>
                     <Pressable
@@ -1561,20 +2318,265 @@ export function WorkScreenRoute({
           )}
         </>
       )}
+
+      {/* ==================== CREATE JOB MODAL (Dedicated & Safe-Area Sticky Footer) ==================== */}
+      <ActionSheetModal
+        visible={createJobModalVisible}
+        title={locale === 'ar' ? 'إضافة وظيفة جديدة' : 'Add New Job'}
+        subtitle={
+          locale === 'ar'
+            ? 'أدخل المسمى الوظيفي وجهة العمل ونوع الأجر والراتب المبدئي.'
+            : 'Enter job title, employer, wage mode, and initial pay rate.'
+        }
+        locale={locale}
+        testID="work-create-job-modal"
+        onClose={() => setCreateJobModalVisible(false)}
+        footer={
+          <View testID="work-create-job-btn">
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy || !jobTitleInput.trim()}
+              onPress={() => void handleCreateJob()}
+              style={[styles.button, (busy || !jobTitleInput.trim()) && styles.buttonDisabled]}
+            >
+              <Text style={styles.buttonText}>
+                {locale === 'ar' ? 'حفظ الوظيفة' : 'Save Job'}
+              </Text>
+            </Pressable>
+          </View>
+        }
+      >
+        <LabeledField
+          label={locale === 'ar' ? 'المسمى الوظيفي' : 'Job Title'}
+          required
+          value={jobTitleInput}
+          onChangeText={setJobTitleInput}
+          placeholder={locale === 'ar' ? 'مثال: تمريض / مبيعات' : 'e.g. Nursing / Sales'}
+          locale={locale}
+          testID="work-job-title-input"
+        />
+        <LabeledField
+          label={locale === 'ar' ? 'جهة العمل / صاحب العمل' : 'Employer Name'}
+          value={employerInput}
+          onChangeText={setEmployerInput}
+          placeholder={locale === 'ar' ? 'اسم الشركة أو المستشفى' : 'Company or hospital'}
+          locale={locale}
+          testID="work-job-employer-input"
+        />
+        <View style={[styles.segmentRow, { flexDirection: rowDir }]}>
+          <View testID="work-wage-hourly" style={styles.segmentWrap}>
+            <Pressable
+              onPress={() => setWageMode('HOURLY')}
+              style={[styles.miniBtn, wageMode === 'HOURLY' && styles.miniBtnActive]}
+            >
+              <Text style={styles.miniBtnText}>{locale === 'ar' ? 'بالساعة' : 'Hourly'}</Text>
+            </Pressable>
+          </View>
+          <View testID="work-wage-daily" style={styles.segmentWrap}>
+            <Pressable
+              onPress={() => setWageMode('DAILY')}
+              style={[styles.miniBtn, wageMode === 'DAILY' && styles.miniBtnActive]}
+            >
+              <Text style={styles.miniBtnText}>{locale === 'ar' ? 'باليوم' : 'Daily'}</Text>
+            </Pressable>
+          </View>
+          <View testID="work-wage-monthly" style={styles.segmentWrap}>
+            <Pressable
+              onPress={() => setWageMode('MONTHLY')}
+              style={[styles.miniBtn, wageMode === 'MONTHLY' && styles.miniBtnActive]}
+            >
+              <Text style={styles.miniBtnText}>{locale === 'ar' ? 'شهري' : 'Monthly'}</Text>
+            </Pressable>
+          </View>
+        </View>
+        <LabeledField
+          label={
+            wageMode === 'HOURLY'
+              ? locale === 'ar'
+                ? 'الأجر بالساعة'
+                : 'Hourly Rate'
+              : wageMode === 'DAILY'
+                ? locale === 'ar'
+                  ? 'الأجر اليومي'
+                  : 'Daily Rate'
+                : locale === 'ar'
+                  ? 'الراتب الشهري'
+                  : 'Monthly Salary'
+          }
+          unit={currency}
+          value={baseRateInput}
+          onChangeText={setBaseRateInput}
+          keyboardType="decimal-pad"
+          placeholder={wageMode === 'MONTHLY' ? '6000' : '25'}
+          locale={locale}
+          testID="work-job-rate-input"
+        />
+        <View style={[styles.swatchRow, { flexDirection: rowDir }]}>
+          {COLOR_SWATCHES.map((hex) => (
+            <Pressable
+              key={hex}
+              onPress={() => setJobColorHex(hex)}
+              style={[
+                styles.swatch,
+                { backgroundColor: hex },
+                jobColorHex === hex && styles.swatchSelected,
+              ]}
+            />
+          ))}
+        </View>
+      </ActionSheetModal>
+
+      {/* ==================== EDIT JOB MODAL (Strictly Separated from Create Job) ==================== */}
+      <ActionSheetModal
+        visible={editingJob !== null}
+        title={locale === 'ar' ? 'تعديل بيانات الوظيفة' : 'Edit Job Details'}
+        locale={locale}
+        testID="work-edit-job-modal"
+        onClose={() => setEditingJob(null)}
+        footer={
+          <View style={[styles.row, { flexDirection: rowDir }]}>
+            <Pressable
+              testID="work-edit-job-save-btn"
+              disabled={busy || !editJobTitle.trim()}
+              onPress={() => void handleSaveEditJob()}
+              style={[styles.button, styles.half, (busy || !editJobTitle.trim()) && styles.buttonDisabled]}
+            >
+              <Text style={styles.buttonText}>{locale === 'ar' ? 'حفظ التعديل' : 'Save Changes'}</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setEditingJob(null)}
+              style={[styles.secondaryBtn, styles.half]}
+            >
+              <Text style={styles.secondaryBtnText}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Text>
+            </Pressable>
+          </View>
+        }
+      >
+        <LabeledField
+          label={locale === 'ar' ? 'المسمى الوظيفي' : 'Job Title'}
+          required
+          value={editJobTitle}
+          onChangeText={setEditJobTitle}
+          locale={locale}
+          testID="work-edit-job-title-input"
+        />
+        <LabeledField
+          label={locale === 'ar' ? 'جهة العمل' : 'Employer'}
+          value={editJobEmployer}
+          onChangeText={setEditJobEmployer}
+          locale={locale}
+          testID="work-edit-job-employer-input"
+        />
+        <View style={[styles.swatchRow, { flexDirection: rowDir }]}>
+          {COLOR_SWATCHES.map((hex) => (
+            <Pressable
+              key={hex}
+              onPress={() => setEditJobColor(hex)}
+              style={[
+                styles.swatch,
+                { backgroundColor: hex },
+                editJobColor === hex && styles.swatchSelected,
+              ]}
+            />
+          ))}
+        </View>
+      </ActionSheetModal>
+
+      {/* ==================== EDIT SHIFT TEMPLATE MODAL (Never Mutates Historical Shifts) ==================== */}
+      <ActionSheetModal
+        visible={editingTemplate !== null}
+        title={locale === 'ar' ? 'تعديل قالب الوردية' : 'Edit Shift Template'}
+        subtitle={
+          locale === 'ar'
+            ? 'التعديل يسري على الورديات القادمة فقط ولا يغيّر أي وردية سابقة مسجلة.'
+            : 'Edits apply to future shifts only and never alter existing historical shifts.'
+        }
+        locale={locale}
+        testID="work-edit-tpl-modal"
+        onClose={() => setEditingTemplate(null)}
+        footer={
+          <View style={[styles.row, { flexDirection: rowDir }]}>
+            <Pressable
+              testID="work-edit-tpl-save-btn"
+              disabled={busy || !editTplPreview.valid || !editTplName.trim()}
+              onPress={() => void handleSaveEditTemplate()}
+              style={[
+                styles.button,
+                styles.half,
+                (busy || !editTplPreview.valid || !editTplName.trim()) && styles.buttonDisabled,
+              ]}
+            >
+              <Text style={styles.buttonText}>{locale === 'ar' ? 'حفظ التعديل' : 'Save Template'}</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setEditingTemplate(null)}
+              style={[styles.secondaryBtn, styles.half]}
+            >
+              <Text style={styles.secondaryBtnText}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Text>
+            </Pressable>
+          </View>
+        }
+      >
+        <LabeledField
+          label={locale === 'ar' ? 'اسم القالب' : 'Template Name'}
+          required
+          value={editTplName}
+          onChangeText={setEditTplName}
+          locale={locale}
+          testID="work-edit-tpl-name-input"
+        />
+        <View style={[styles.row, { flexDirection: rowDir }]}>
+          <View style={styles.half}>
+            <LabeledField
+              label={locale === 'ar' ? 'الاختصار' : 'Abbreviation'}
+              value={editTplAbbr}
+              onChangeText={setEditTplAbbr}
+              locale={locale}
+              testID="work-edit-tpl-abbr-input"
+            />
+          </View>
+          <View style={styles.half}>
+            <LabeledField
+              label={locale === 'ar' ? 'الاستراحة (د)' : 'Break (m)'}
+              value={editTplBreak}
+              onChangeText={setEditTplBreak}
+              keyboardType="number-pad"
+              locale={locale}
+              testID="work-edit-tpl-break-input"
+            />
+          </View>
+        </View>
+        <View style={[styles.row, { flexDirection: rowDir }]}>
+          <View style={styles.half}>
+            <LabeledField
+              label={locale === 'ar' ? 'وقت البداية' : 'Start Time'}
+              value={editTplStart}
+              onChangeText={setEditTplStart}
+              locale={locale}
+              testID="work-edit-tpl-start-input"
+            />
+          </View>
+          <View style={styles.half}>
+            <LabeledField
+              label={locale === 'ar' ? 'وقت النهاية' : 'End Time'}
+              value={editTplEnd}
+              onChangeText={setEditTplEnd}
+              locale={locale}
+              testID="work-edit-tpl-end-input"
+            />
+          </View>
+        </View>
+        <View style={styles.previewPill}>
+          <Text style={[styles.previewPillText, { textAlign: align, writingDirection: writingDir }]}>
+            {editTplPreview.text}
+          </Text>
+        </View>
+      </ActionSheetModal>
     </ScreenShell>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: {
-    flex: 1,
-    backgroundColor: LIGHT_PALETTE.background,
-  },
-  container: {
-    padding: SPACING.md,
-    gap: SPACING.md,
-    paddingBottom: 40,
-  },
   heroCard: {
     backgroundColor: LIGHT_PALETTE.workAccent,
     borderRadius: RADIUS.lg,
@@ -1642,6 +2644,118 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     gap: SPACING.sm,
   },
+  headerRow: {
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.xs,
+  },
+  titleDotRow: {
+    alignItems: 'center',
+    gap: SPACING.xs + 2,
+  },
+  colorDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+  },
+  addJobBtn: {
+    minHeight: 40,
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADIUS.md,
+    backgroundColor: LIGHT_PALETTE.workAccent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addJobBtnText: {
+    color: LIGHT_PALETTE.onAccent,
+    fontWeight: '700',
+    fontSize: 13,
+  },
+  jobListItem: {
+    borderWidth: 1.5,
+    borderColor: LIGHT_PALETTE.border,
+    borderRadius: RADIUS.md,
+    padding: SPACING.sm + 2,
+    backgroundColor: LIGHT_PALETTE.surfaceElevated,
+  },
+  panelTabBtn: {
+    minHeight: 42,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: LIGHT_PALETTE.border,
+    backgroundColor: LIGHT_PALETTE.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.xs,
+  },
+  panelTabBtnActive: {
+    backgroundColor: LIGHT_PALETTE.workAccent,
+    borderColor: LIGHT_PALETTE.workAccent,
+  },
+  panelTabText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: LIGHT_PALETTE.textPrimary,
+  },
+  panelTabTextActive: {
+    color: LIGHT_PALETTE.onAccent,
+  },
+  inlineActionBtn: {
+    minHeight: 36,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: LIGHT_PALETTE.border,
+    backgroundColor: LIGHT_PALETTE.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineActionBtnActive: {
+    borderColor: LIGHT_PALETTE.workAccent,
+    backgroundColor: LIGHT_PALETTE.workAccent,
+  },
+  inlineActionText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: LIGHT_PALETTE.workAccent,
+  },
+  inlineActionTextActive: {
+    color: LIGHT_PALETTE.onAccent,
+  },
+  inlineDangerBtn: {
+    minHeight: 36,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: '#F3C5C5',
+    backgroundColor: '#FDF2F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineDangerText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: LIGHT_PALETTE.negative,
+  },
+  templateCardSelected: {
+    borderWidth: 1.5,
+    borderColor: LIGHT_PALETTE.workAccent,
+  },
+  templateQuickChip: {
+    minHeight: 36,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: RADIUS.sm,
+    backgroundColor: '#EDE9FE',
+    borderWidth: 1,
+    borderColor: LIGHT_PALETTE.workAccent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  templateQuickChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: LIGHT_PALETTE.workAccent,
+  },
   heading: {
     fontSize: TYPOGRAPHY.headingSize,
     fontWeight: '700',
@@ -1652,20 +2766,14 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: LIGHT_PALETTE.textPrimary,
   },
+  caption: {
+    fontSize: TYPOGRAPHY.captionSize,
+    color: LIGHT_PALETTE.textSecondary,
+  },
   detail: {
     fontSize: 14,
     color: LIGHT_PALETTE.textPrimary,
     fontVariant: ['tabular-nums'],
-  },
-  input: {
-    minHeight: 48,
-    borderWidth: 1,
-    borderColor: LIGHT_PALETTE.border,
-    borderRadius: RADIUS.md,
-    paddingHorizontal: SPACING.md,
-    backgroundColor: LIGHT_PALETTE.surfaceElevated,
-    color: LIGHT_PALETTE.textPrimary,
-    fontSize: 15,
   },
   row: {
     flexDirection: 'row',
@@ -1675,7 +2783,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   button: {
-    minHeight: 48,
+    minHeight: TOUCH_TARGET_MIN_DP,
     borderRadius: RADIUS.md,
     backgroundColor: LIGHT_PALETTE.workAccent,
     alignItems: 'center',
@@ -1702,6 +2810,21 @@ const styles = StyleSheet.create({
   },
   secondaryBtnText: {
     color: LIGHT_PALETTE.workAccent,
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  dangerBtn: {
+    minHeight: 44,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: LIGHT_PALETTE.negative,
+    backgroundColor: '#FDF2F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.md,
+  },
+  dangerBtnText: {
+    color: LIGHT_PALETTE.negative,
     fontWeight: '700',
     fontSize: 14,
   },

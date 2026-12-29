@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { parseMajorToMinor } from '../../domain/money/money';
+import { getDefaultCurrencyMinorUnit, parseMajorToMinor } from '../../domain/money/money';
 import type {
   AccountClass,
   AccountSubType,
@@ -20,7 +20,9 @@ import {
 import { formatMoneyDisplay } from '../../i18n/formatMoney';
 import type { BudgetService, BudgetStatus } from '../../services/budgetService';
 import type {
+  AccountGroupRecord,
   BookBalancesSummary,
+  CurrencyRecord,
   LedgerService,
 } from '../../services/ledgerService';
 import type { PeopleDebtService, PersonRecord, PersonStatement } from '../../services/peopleDebtService';
@@ -32,12 +34,15 @@ import type { ReconciliationService, ReconciliationSessionRecord } from '../../s
 import type { HoldRecord, RefundHoldService } from '../../services/refundHoldService';
 import type { WorkCoreService } from '../../services/work/workCoreService';
 import { ActionSheetModal } from '../../ui/components/ActionSheetModal';
+import { CurrencyPickerModal } from '../../ui/components/CurrencyPickerModal';
+import { DatePickerField } from '../../ui/components/DatePickerField';
 import { LabeledField } from '../../ui/components/LabeledField';
 import { ScreenShell } from '../../ui/components/ScreenShell';
 import { safeDiagnosticCode, toUserErrorSentence } from '../../ui/errors/errorSentence';
 import { useActionLock } from '../../ui/hooks/useActionLock';
 import { LIGHT_PALETTE, RADIUS, SPACING, TOUCH_TARGET_MIN_DP, TYPOGRAPHY } from '../../ui/theme/tokens';
 import type { LedgerNavFilter, PendingQuickAction } from '../shell/AppContext';
+import { AccountGroupsModal } from './AccountGroupsModal';
 import {
   CategoryTagManagerModal,
   type CategoryItem,
@@ -87,9 +92,13 @@ const ACCOUNT_TYPE_OPTIONS: readonly {
   { subType: 'EWALLET', accountClass: 'ASSET', liquidityClass: 'LIQUID', labelAr: 'محفظة إلكترونية', labelEn: 'E-Wallet' },
   { subType: 'SAVINGS', accountClass: 'ASSET', liquidityClass: 'ALLOCATED_SAVINGS', labelAr: 'ادخار', labelEn: 'Savings' },
   { subType: 'CARD', accountClass: 'LIABILITY', liquidityClass: 'LIABILITY', labelAr: 'بطاقة ائتمان', labelEn: 'Credit Card' },
+  { subType: 'RECEIVABLE', accountClass: 'ASSET', liquidityClass: 'RECEIVABLE', labelAr: 'مستحقات', labelEn: 'Receivable' },
+  { subType: 'LIABILITY', accountClass: 'LIABILITY', liquidityClass: 'LIABILITY', labelAr: 'التزام', labelEn: 'Liability' },
+  { subType: 'CUSTODY', accountClass: 'ASSET', liquidityClass: 'CUSTODY', labelAr: 'أمانة / عهدة', labelEn: 'Custody' },
+  { subType: 'RESTRICTED_REWARDS', accountClass: 'ASSET', liquidityClass: 'RESTRICTED', labelAr: 'مكافآت وقسائم', labelEn: 'Rewards' },
 ];
 
-const CURRENCY_OPTIONS = ['EGP', 'USD', 'SAR', 'EUR'] as const;
+const ACCOUNT_COLOR_SWATCHES = ['#0F766E', '#1D4ED8', '#6D28D9', '#B45309', '#BE123C', '#047857'] as const;
 
 function kindLabel(kind: TransactionKind, locale: AppLocale): string {
   const map: Record<TransactionKind, { ar: string; en: string }> = {
@@ -114,12 +123,21 @@ function subTypeLabel(subType: AccountSubType, locale: AppLocale): string {
   return subType;
 }
 
+function localizeSystemNote(note: string | null, locale: AppLocale): string | null {
+  if (!note) return null;
+  if (locale === 'ar' && note.trim() === 'Opening balance') {
+    return 'رصيد افتتاحي';
+  }
+  return note;
+}
+
 /**
- * Phase 4.1 Finance Screen:
- * - Primary view is the Monthly Transaction Register (day-grouped, searchable, filterable)
- * - Progressive disclosure modals for New Transaction, Add Account, Categories/Tags, Transaction Detail
- * - Full reachability for Expense/Income/Transfer/Split/Mixed/SharedBill/Refund/Holds/Accounts/Budgets/People/Obligations
- * - True RTL alignment, BiDi-safe money, permanent visible labels, keyboard avoidance
+ * Phase 4.2 Finance Screen:
+ * - Race-free stable-ID selection across People, Accounts, and Groups (P0 R02 / R07 / R08)
+ * - Organizational Account Groups (F02) with collapsible sections, per-currency subtotals,
+ *   safe archive-with-move, and zero-posting account group moves
+ * - Searchable 40-currency ISO catalog with accurate minor units & visual DatePickerField
+ * - Primary Monthly Transaction Register with group/account/category/kind/search filters
  */
 export function FinanceScreenRoute({
   ledger,
@@ -152,11 +170,16 @@ export function FinanceScreenRoute({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterKind, setFilterKind] = useState<TransactionKind | null>(null);
   const [filterAccountId, setFilterAccountId] = useState<string | null>(null);
+  const [filterGroupId, setFilterGroupId] = useState<string | null>(null);
   const [filterCategoryId, setFilterCategoryId] = useState<string | null>(null);
   const [filterTagId, setFilterTagId] = useState<string | null>(null);
 
   // Core loaded state
   const [accounts, setAccounts] = useState<readonly AccountWithBalance[]>([]);
+  const [archivedAccounts, setArchivedAccounts] = useState<readonly AccountWithBalance[]>([]);
+  const [showArchivedAccounts, setShowArchivedAccounts] = useState(false);
+  const [accountGroups, setAccountGroups] = useState<readonly AccountGroupRecord[]>([]);
+  const [currencies, setCurrencies] = useState<readonly CurrencyRecord[]>([]);
   const [summary, setSummary] = useState<BookBalancesSummary | null>(null);
   const [registerItems, setRegisterItems] = useState<readonly RegisterRow[]>([]);
   const [registerTotal, setRegisterTotal] = useState(0);
@@ -169,24 +192,66 @@ export function FinanceScreenRoute({
   const [txnModalVisible, setTxnModalVisible] = useState(false);
   const [txnModalMode, setTxnModalMode] = useState<TransactionFormMode>('EXPENSE');
   const [accountModalVisible, setAccountModalVisible] = useState(false);
+  const [groupsModalVisible, setGroupsModalVisible] = useState(false);
+  const [currencyPickerVisible, setCurrencyPickerVisible] = useState(false);
   const [catManagerVisible, setCatManagerVisible] = useState(false);
   const [detailTxn, setDetailTxn] = useState<RegisterRow | null>(null);
   const [refundAmountInput, setRefundAmountInput] = useState('');
 
-  // Add Account form state
+  // Add Account form state (STRICTLY separated from Edit Account state!)
   const [accountName, setAccountName] = useState('');
   const [accountSubType, setAccountSubType] = useState<AccountSubType>('CASH');
   const [accountCurrency, setAccountCurrency] = useState<string>('EGP');
+  const [accountGroupId, setAccountGroupId] = useState<string | null>(null);
+  const [accountColor, setAccountColor] = useState<string>(ACCOUNT_COLOR_SWATCHES[0]);
   const [openingInput, setOpeningInput] = useState('');
   const [openingDateInput, setOpeningDateInput] = useState(todayStr);
 
-  // People & IOUs state
+  // Edit Account modal state (organizational edits only — never changes currency/type/liquidity!)
+  const [editingAccount, setEditingAccount] = useState<AccountWithBalance | null>(null);
+  const [editAccountName, setEditAccountName] = useState('');
+  const [editAccountGroupId, setEditAccountGroupId] = useState<string | null>(null);
+  const [editAccountSortInput, setEditAccountSortInput] = useState('0');
+  const [editAccountColor, setEditAccountColor] = useState<string>(ACCOUNT_COLOR_SWATCHES[0]);
+
+  // People & IOUs state (race-free stable-ID selection via ref + monotonic sequence!)
   const [people, setPeople] = useState<readonly PersonRecord[]>([]);
+  const [archivedPeople, setArchivedPeople] = useState<readonly PersonRecord[]>([]);
+  const [showArchivedPeople, setShowArchivedPeople] = useState(false);
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
+  const [personSelectionLost, setPersonSelectionLost] = useState(false);
   const [personStatement, setPersonStatement] = useState<PersonStatement | null>(null);
   const [personNameInput, setPersonNameInput] = useState('');
+  const [editingPersonId, setEditingPersonId] = useState<string | null>(null);
+  const [editPersonNameInput, setEditPersonNameInput] = useState('');
   const [debtAmountInput, setDebtAmountInput] = useState('');
   const [offsetConsent, setOffsetConsent] = useState(false);
+
+  // Stable refs & monotonic request tokens preventing stale async overwrites (R02 / Section 2)
+  const selectedPersonIdRef = useRef<string | null>(null);
+  const selectedAccountIdRef = useRef<string | null>(null);
+  const personSelectionLostRef = useRef(false);
+  const stateReqSeqRef = useRef(0);
+  const personStmtReqSeqRef = useRef(0);
+
+  const selectPersonStable = useCallback((id: string | null) => {
+    selectedPersonIdRef.current = id;
+    setSelectedPersonId(id);
+    if (id !== null) {
+      personSelectionLostRef.current = false;
+      setPersonSelectionLost(false);
+    }
+  }, []);
+
+  const markPersonSelectionLost = useCallback((lost: boolean) => {
+    personSelectionLostRef.current = lost;
+    setPersonSelectionLost(lost);
+  }, []);
+
+  const selectAccountStable = useCallback((id: string | null) => {
+    selectedAccountIdRef.current = id;
+    setSelectedAccountId(id);
+  }, []);
 
   // Budgets & Reconciliation state
   const [budgetList, setBudgetList] = useState<readonly BudgetStatus[]>([]);
@@ -213,6 +278,7 @@ export function FinanceScreenRoute({
       setViewMonth(navFilter.month);
     }
     setFilterAccountId(navFilter.accountId ?? null);
+    setFilterGroupId(null);
     setFilterCategoryId(navFilter.categoryId ?? null);
     setFilterTagId(navFilter.tagId ?? null);
     setFilterKind((navFilter.kind as TransactionKind | undefined) ?? null);
@@ -244,14 +310,41 @@ export function FinanceScreenRoute({
     readonly netMinor: number;
   }>({ incomeMinor: 0, expenseMinor: 0, netMinor: 0 });
 
+  const loadPersonStatementOnly = useCallback(
+    async (personId: string | null, currencyCode: string) => {
+      const reqId = ++personStmtReqSeqRef.current;
+      if (!peopleDebt || !personId) {
+        if (reqId === personStmtReqSeqRef.current) setPersonStatement(null);
+        return;
+      }
+      try {
+        const stmt = await peopleDebt.getPersonStatement(bookId, personId, currencyCode);
+        if (reqId !== personStmtReqSeqRef.current) return;
+        // Double-check the statement still matches the active ref selection!
+        if (selectedPersonIdRef.current !== personId) return;
+        setPersonStatement(stmt);
+      } catch {
+        if (reqId !== personStmtReqSeqRef.current) return;
+        setPersonStatement(null);
+      }
+    },
+    [bookId, peopleDebt],
+  );
+
+  // NOTE: selectedPersonId & selectedAccountId are intentionally NOT dependencies of loadState!
+  // We read their latest values from refs so user taps NEVER trigger full Finance reloads or stale overwrites.
   const loadState = useCallback(async () => {
-    const [activeAccounts, bookSummary, reg, periodSummary, cats, tagList] = await Promise.all([
-      ledger.listAccountsWithBalances(bookId),
+    const reqId = ++stateReqSeqRef.current;
+    const [allAccounts, groupList, curList, bookSummary, reg, periodSummary, cats, tagList] = await Promise.all([
+      ledger.listAccountsWithBalances(bookId, { includeArchived: true }),
+      ledger.listAccountGroups(bookId),
+      ledger.listCurrencies(),
       ledger.getBookBalancesSummary(bookId),
       ledger.queryLedgerRegister(bookId, {
         fromDate: bounds.startDate,
         toDate: bounds.endDate,
         accountId: filterAccountId ?? undefined,
+        accountGroupId: filterGroupId ?? undefined,
         kind: filterKind ?? undefined,
         categoryId: filterCategoryId ?? undefined,
         tagId: filterTagId ?? undefined,
@@ -260,6 +353,7 @@ export function FinanceScreenRoute({
       }),
       ledger.getPeriodIncomeExpenseSummary(bookId, bounds.startDate, bounds.endDate, {
         accountId: filterAccountId,
+        accountGroupId: filterGroupId,
         kind: filterKind,
         categoryId: filterCategoryId,
         tagId: filterTagId,
@@ -268,8 +362,15 @@ export function FinanceScreenRoute({
       ledger.listCategories(bookId),
       ledger.listTags(bookId),
     ]);
+    if (reqId !== stateReqSeqRef.current) return;
+
+    const activeAccounts = allAccounts.filter((a) => a.archivedAtUtc === null);
+    const archivedAccts = allAccounts.filter((a) => a.archivedAtUtc !== null);
 
     setAccounts(activeAccounts);
+    setArchivedAccounts(archivedAccts);
+    setAccountGroups(groupList);
+    setCurrencies(curList);
     setSummary(bookSummary);
     setRegisterItems(reg.items);
     setRegisterTotal(reg.totalCount);
@@ -280,32 +381,56 @@ export function FinanceScreenRoute({
     });
     setCategories(cats);
     setTags(tagList);
-    setSelectedAccountId((prev) => {
-      if (prev && activeAccounts.some((a) => a.id === prev)) return prev;
-      return activeAccounts[0]?.id ?? null;
-    });
+
+    const curAcctId = selectedAccountIdRef.current;
+    if (curAcctId && activeAccounts.some((a) => a.id === curAcctId)) {
+      // Preserve user's chosen account cleanly
+    } else {
+      const fallbackAcctId = activeAccounts[0]?.id ?? null;
+      selectedAccountIdRef.current = fallbackAcctId;
+      setSelectedAccountId(fallbackAcctId);
+    }
 
     if (refundHold) {
-      setActiveHolds(await refundHold.listActiveHolds(bookId));
+      const holds = await refundHold.listActiveHolds(bookId);
+      if (reqId !== stateReqSeqRef.current) return;
+      setActiveHolds(holds);
     }
 
     if (peopleDebt) {
-      const pList = await peopleDebt.listPeople(bookId);
-      setPeople(pList);
-      const nextPersonId =
-        selectedPersonId && pList.some((p) => p.id === selectedPersonId)
-          ? selectedPersonId
-          : (pList[0]?.id ?? null);
-      setSelectedPersonId(nextPersonId);
-      if (nextPersonId) {
-        setPersonStatement(await peopleDebt.getPersonStatement(bookId, nextPersonId, bookSummary.bookCurrency));
-      } else {
-        setPersonStatement(null);
+      const allPeople = await peopleDebt.listPeople(bookId, { includeArchived: true });
+      if (reqId !== stateReqSeqRef.current) return;
+      const activePeople = allPeople.filter((p) => p.archivedAtUtc === null);
+      const archPeople = allPeople.filter((p) => p.archivedAtUtc !== null);
+      setPeople(activePeople);
+      setArchivedPeople(archPeople);
+
+      const curPersonId = selectedPersonIdRef.current;
+      let resolvedPersonId: string | null = curPersonId;
+      if (curPersonId !== null) {
+        if (!activePeople.some((p) => p.id === curPersonId)) {
+          // NEVER silently switch to activePeople[0] when the user's selected person vanished!
+          resolvedPersonId = null;
+          selectedPersonIdRef.current = null;
+          setSelectedPersonId(null);
+          markPersonSelectionLost(true);
+        }
+      } else if (activePeople.length > 0 && !personSelectionLostRef.current) {
+        resolvedPersonId = activePeople[0]!.id;
+        selectedPersonIdRef.current = resolvedPersonId;
+        setSelectedPersonId(resolvedPersonId);
       }
+
+      const stmtCurrency =
+        activeAccounts.find((a) => a.id === selectedAccountIdRef.current)?.currencyCode ??
+        bookSummary.bookCurrency;
+      await loadPersonStatementOnly(resolvedPersonId, stmtCurrency);
     }
 
     if (budgets) {
-      setBudgetList(await budgets.listBudgetStatuses(bookId));
+      const bList = await budgets.listBudgetStatuses(bookId);
+      if (reqId !== stateReqSeqRef.current) return;
+      setBudgetList(bList);
     }
   }, [
     bookId,
@@ -314,18 +439,32 @@ export function FinanceScreenRoute({
     budgets,
     filterAccountId,
     filterCategoryId,
+    filterGroupId,
     filterKind,
     filterTagId,
     ledger,
+    loadPersonStatementOnly,
+    markPersonSelectionLost,
     peopleDebt,
     refundHold,
     searchQuery,
-    selectedPersonId,
   ]);
 
   useEffect(() => {
     void loadState();
   }, [loadState, revision]);
+
+  // Dedicated lightweight effect when user switches selectedPersonId or selectedAccountId (ZERO full-screen reload!)
+  const activeSelectedAccount = useMemo(
+    () => accounts.find((a) => a.id === selectedAccountId) ?? null,
+    [accounts, selectedAccountId],
+  );
+  const peopleCurrency = activeSelectedAccount?.currencyCode ?? summary?.bookCurrency ?? 'EGP';
+
+  useEffect(() => {
+    if (!peopleDebt) return;
+    void loadPersonStatementOnly(selectedPersonId, peopleCurrency);
+  }, [loadPersonStatementOnly, peopleCurrency, peopleDebt, selectedPersonId]);
 
   const reportError = useCallback(
     (err: unknown) => {
@@ -352,13 +491,14 @@ export function FinanceScreenRoute({
   }, [registerItems]);
 
   const hasActiveFilters = Boolean(
-    searchQuery.trim() || filterKind || filterAccountId || filterCategoryId || filterTagId,
+    searchQuery.trim() || filterKind || filterAccountId || filterGroupId || filterCategoryId || filterTagId,
   );
 
   const clearAllFilters = () => {
     setSearchQuery('');
     setFilterKind(null);
     setFilterAccountId(null);
+    setFilterGroupId(null);
     setFilterCategoryId(null);
     setFilterTagId(null);
   };
@@ -393,6 +533,9 @@ export function FinanceScreenRoute({
           }
           const typeMeta =
             ACCOUNT_TYPE_OPTIONS.find((o) => o.subType === accountSubType) ?? ACCOUNT_TYPE_OPTIONS[0]!;
+          const minorUnit =
+            currencies.find((c) => c.code === accountCurrency)?.minorUnit ??
+            getDefaultCurrencyMinorUnit(accountCurrency);
           const created = await ledger.createAccount({
             bookId,
             accountClass: typeMeta.accountClass,
@@ -401,10 +544,12 @@ export function FinanceScreenRoute({
             currencyCode: accountCurrency,
             nameEn: name,
             nameAr: name,
+            groupId: accountGroupId,
+            color: accountColor,
           });
           const openingTrimmed = openingInput.trim();
           if (openingTrimmed !== '' && openingTrimmed !== '0') {
-            const openingMinor = parseMajorToMinor(openingTrimmed, 2);
+            const openingMinor = parseMajorToMinor(openingTrimmed, minorUnit);
             const cleanOpenDate = /^\d{4}-\d{2}-\d{2}$/.test(openingDateInput.trim())
               ? openingDateInput.trim()
               : getTodayLocalDate();
@@ -413,13 +558,16 @@ export function FinanceScreenRoute({
               accountId: created.id,
               amountMinor: openingMinor,
               localDate: cleanOpenDate,
+              note: locale === 'ar' ? 'رصيد افتتاحي' : 'Opening balance',
             });
           }
           setAccountName('');
           setOpeningInput('');
           setAccountSubType('CASH');
-          setAccountCurrency('EGP');
-          setSelectedAccountId(created.id);
+          setAccountCurrency(summary?.bookCurrency ?? 'EGP');
+          setAccountGroupId(null);
+          setAccountColor(ACCOUNT_COLOR_SWATCHES[0]);
+          selectAccountStable(created.id);
           setAccountModalVisible(false);
           await loadState();
           onDataChanged?.();
@@ -432,10 +580,13 @@ export function FinanceScreenRoute({
         }
       }),
     [
+      accountColor,
       accountCurrency,
+      accountGroupId,
       accountName,
       accountSubType,
       bookId,
+      currencies,
       ledger,
       loadState,
       locale,
@@ -444,7 +595,85 @@ export function FinanceScreenRoute({
       openingInput,
       reportError,
       runExclusive,
+      selectAccountStable,
+      summary?.bookCurrency,
     ],
+  );
+
+  const openEditAccountModal = useCallback(
+    (acc: AccountWithBalance) => {
+      setEditingAccount(acc);
+      setEditAccountName(locale === 'ar' ? acc.nameAr : acc.nameEn);
+      setEditAccountGroupId(acc.groupId ?? null);
+      setEditAccountSortInput(String(acc.sortOrder ?? 0));
+      setEditAccountColor(acc.color ?? ACCOUNT_COLOR_SWATCHES[0]);
+    },
+    [locale],
+  );
+
+  const handleSaveEditAccount = useCallback(
+    () =>
+      runExclusive(async () => {
+        if (!editingAccount) return;
+        setFeedback(null);
+        try {
+          const trimmed = editAccountName.trim();
+          if (!trimmed) {
+            setFeedback({
+              ok: false,
+              text: locale === 'ar' ? 'أدخل اسم الحساب.' : 'Enter an account name.',
+            });
+            return;
+          }
+          const parsedSort = Number.parseInt(editAccountSortInput.trim(), 10);
+          await ledger.updateAccount(bookId, editingAccount.id, {
+            nameEn: trimmed,
+            nameAr: trimmed,
+            groupId: editAccountGroupId,
+            sortOrder: Number.isFinite(parsedSort) ? parsedSort : editingAccount.sortOrder ?? 0,
+            color: editAccountColor,
+          });
+          setEditingAccount(null);
+          await loadState();
+          onDataChanged?.();
+          setFeedback({
+            ok: true,
+            text:
+              locale === 'ar'
+                ? 'تم تحديث بيانات الحساب ونقله للمجموعة دون أي أثر محاسبي.'
+                : 'Account updated cleanly with zero accounting impact.',
+          });
+        } catch (err) {
+          reportError(err);
+        }
+      }),
+    [
+      bookId,
+      editAccountColor,
+      editAccountGroupId,
+      editAccountName,
+      editAccountSortInput,
+      editingAccount,
+      ledger,
+      loadState,
+      locale,
+      onDataChanged,
+      reportError,
+      runExclusive,
+    ],
+  );
+
+  const handleToggleGroupCollapse = useCallback(
+    (group: AccountGroupRecord) =>
+      runExclusive(async () => {
+        try {
+          await ledger.updateAccountGroup(bookId, group.id, { isCollapsed: !group.isCollapsed });
+          await loadState();
+        } catch (err) {
+          reportError(err);
+        }
+      }),
+    [bookId, ledger, loadState, reportError, runExclusive],
   );
 
   const handleArchiveAccount = (accId: string) =>
@@ -458,6 +687,22 @@ export function FinanceScreenRoute({
         setFeedback({
           ok: true,
           text: locale === 'ar' ? 'تمت أرشفة الحساب مع الحفاظ على السجل التاريخي.' : 'Account archived safely.',
+        });
+      } catch (err) {
+        reportError(err);
+      }
+    });
+
+  const handleUnarchiveAccount = (accId: string) =>
+    runExclusive(async () => {
+      setFeedback(null);
+      try {
+        await ledger.unarchiveAccount(bookId, accId);
+        await loadState();
+        onDataChanged?.();
+        setFeedback({
+          ok: true,
+          text: locale === 'ar' ? 'تمت إعادة تفعيل الحساب بنجاح.' : 'Account reactivated.',
         });
       } catch (err) {
         reportError(err);
@@ -505,11 +750,12 @@ export function FinanceScreenRoute({
     (origTxn: RegisterRow) =>
       runExclusive(async () => {
         if (!refundHold) return;
-        const targetAcct = origTxn.accountId ?? selectedAccountId;
+        const targetAcct = origTxn.accountId ?? selectedAccountIdRef.current;
         if (!targetAcct) return;
         setFeedback(null);
         try {
-          const amtMinor = parseMajorToMinor(refundAmountInput.trim(), 2);
+          const minorUnit = getDefaultCurrencyMinorUnit(origTxn.primaryCurrency);
+          const amtMinor = parseMajorToMinor(refundAmountInput.trim(), minorUnit);
           await refundHold.postRefund({
             bookId,
             originalTransactionId: origTxn.id,
@@ -530,7 +776,7 @@ export function FinanceScreenRoute({
           reportError(err);
         }
       }),
-    [bookId, loadState, locale, onDataChanged, refundAmountInput, refundHold, reportError, runExclusive, selectedAccountId],
+    [bookId, loadState, locale, onDataChanged, refundAmountInput, refundHold, reportError, runExclusive],
   );
 
   const handleReleaseHold = (holdId: string) =>
@@ -573,66 +819,162 @@ export function FinanceScreenRoute({
         try {
           const p = await peopleDebt.createPerson({ bookId, name: personNameInput });
           setPersonNameInput('');
-          setSelectedPersonId(p.id);
+          // Pin newly created person in ref BEFORE loadState() so selection NEVER snaps back to person #1!
+          selectPersonStable(p.id);
           await loadState();
           onDataChanged?.();
-          setFeedback({ ok: true, text: locale === 'ar' ? 'تمت إضافة الشخص.' : 'Person added.' });
+          setFeedback({ ok: true, text: locale === 'ar' ? 'تمت إضافة الشخص وتحديده.' : 'Person added and selected.' });
         } catch (err) {
           reportError(err);
         }
       }),
-    [bookId, loadState, locale, onDataChanged, peopleDebt, personNameInput, reportError, runExclusive],
+    [bookId, loadState, locale, onDataChanged, peopleDebt, personNameInput, reportError, runExclusive, selectPersonStable],
+  );
+
+  const handleUpdatePerson = useCallback(
+    () =>
+      runExclusive(async () => {
+        if (!peopleDebt || !editingPersonId) return;
+        setFeedback(null);
+        try {
+          await peopleDebt.updatePerson(bookId, editingPersonId, { name: editPersonNameInput });
+          setEditingPersonId(null);
+          setEditPersonNameInput('');
+          await loadState();
+          onDataChanged?.();
+          setFeedback({ ok: true, text: locale === 'ar' ? 'تم تحديث اسم الشخص.' : 'Person updated.' });
+        } catch (err) {
+          reportError(err);
+        }
+      }),
+    [bookId, editPersonNameInput, editingPersonId, loadState, locale, onDataChanged, peopleDebt, reportError, runExclusive],
+  );
+
+  const handleArchivePerson = useCallback(
+    (personId: string) =>
+      runExclusive(async () => {
+        if (!peopleDebt) return;
+        setFeedback(null);
+        try {
+          await peopleDebt.archivePerson(bookId, personId);
+          if (selectedPersonIdRef.current === personId) {
+            selectPersonStable(null);
+            markPersonSelectionLost(true);
+            setPersonStatement(null);
+          }
+          if (editingPersonId === personId) {
+            setEditingPersonId(null);
+            setEditPersonNameInput('');
+          }
+          await loadState();
+          onDataChanged?.();
+          setFeedback({
+            ok: true,
+            text:
+              locale === 'ar'
+                ? 'تمت أرشفة الشخص مع حفظ كامل سجل السلف التاريخي.'
+                : 'Person archived safely with full IOU history preserved.',
+          });
+        } catch (err) {
+          reportError(err);
+        }
+      }),
+    [bookId, editingPersonId, loadState, locale, markPersonSelectionLost, onDataChanged, peopleDebt, reportError, runExclusive, selectPersonStable],
+  );
+
+  const handleUnarchivePerson = useCallback(
+    (personId: string) =>
+      runExclusive(async () => {
+        if (!peopleDebt) return;
+        setFeedback(null);
+        try {
+          await peopleDebt.unarchivePerson(bookId, personId);
+          selectPersonStable(personId);
+          await loadState();
+          onDataChanged?.();
+          setFeedback({ ok: true, text: locale === 'ar' ? 'تمت إعادة تفعيل الشخص.' : 'Person reactivated.' });
+        } catch (err) {
+          reportError(err);
+        }
+      }),
+    [bookId, loadState, locale, onDataChanged, peopleDebt, reportError, runExclusive, selectPersonStable],
   );
 
   const handleDebtAction = useCallback(
     (action: 'lend' | 'recover' | 'borrow' | 'repay' | 'offset') =>
       runExclusive(async () => {
-        if (!peopleDebt || !selectedPersonId || (!selectedAccountId && action !== 'offset')) return;
+        const personId = selectedPersonIdRef.current;
+        const acctId = selectedAccountIdRef.current;
+        if (!peopleDebt || !personId || (!acctId && action !== 'offset')) return;
+        // Guard against stale/archived selection: verify personId & acctId exist in active state
+        const activePerson = people.find((p) => p.id === personId);
+        if (!activePerson) {
+          markPersonSelectionLost(true);
+          selectPersonStable(null);
+          setFeedback({
+            ok: false,
+            text:
+              locale === 'ar'
+                ? 'الشخص المختار غير نشط. اختر الشخص مرة أخرى قبل الحفظ.'
+                : 'Selected person is no longer active. Select a person again.',
+          });
+          return;
+        }
+        const activeAcct = action === 'offset' ? null : accounts.find((a) => a.id === acctId) ?? null;
+        if (action !== 'offset' && !activeAcct) {
+          setFeedback({
+            ok: false,
+            text: locale === 'ar' ? 'اختر حسابًا ماليًا نشطًا أولًا.' : 'Select an active account first.',
+          });
+          return;
+        }
         setFeedback(null);
         try {
-          const amountMinor = parseMajorToMinor(debtAmountInput, 2);
+          const curCode = activeAcct?.currencyCode ?? peopleCurrency;
+          const minorUnit = activeAcct?.minorUnit ?? getDefaultCurrencyMinorUnit(curCode);
+          const amountMinor = parseMajorToMinor(debtAmountInput, minorUnit);
           const today = getTodayLocalDate();
-          if (action === 'lend' && selectedAccountId) {
+          if (action === 'lend' && activeAcct) {
             await peopleDebt.lendMoney({
               bookId,
-              personId: selectedPersonId,
-              fundingAccountId: selectedAccountId,
-              currencyCode: 'EGP',
+              personId,
+              fundingAccountId: activeAcct.id,
+              currencyCode: curCode,
               amountMinor,
               localDate: today,
             });
-          } else if (action === 'recover' && selectedAccountId) {
+          } else if (action === 'recover' && activeAcct) {
             await peopleDebt.recoverMoney({
               bookId,
-              personId: selectedPersonId,
-              targetAccountId: selectedAccountId,
-              currencyCode: 'EGP',
+              personId,
+              targetAccountId: activeAcct.id,
+              currencyCode: curCode,
               amountMinor,
               localDate: today,
             });
-          } else if (action === 'borrow' && selectedAccountId) {
+          } else if (action === 'borrow' && activeAcct) {
             await peopleDebt.borrowMoney({
               bookId,
-              personId: selectedPersonId,
-              targetAccountId: selectedAccountId,
-              currencyCode: 'EGP',
+              personId,
+              targetAccountId: activeAcct.id,
+              currencyCode: curCode,
               amountMinor,
               localDate: today,
             });
-          } else if (action === 'repay' && selectedAccountId) {
+          } else if (action === 'repay' && activeAcct) {
             await peopleDebt.repayMoney({
               bookId,
-              personId: selectedPersonId,
-              fundingAccountId: selectedAccountId,
-              currencyCode: 'EGP',
+              personId,
+              fundingAccountId: activeAcct.id,
+              currencyCode: curCode,
               amountMinor,
               localDate: today,
             });
           } else if (action === 'offset') {
             await peopleDebt.mutualOffset({
               bookId,
-              personId: selectedPersonId,
-              currencyCode: 'EGP',
+              personId,
+              currencyCode: curCode,
               amountMinor,
               consentConfirmed: offsetConsent,
               localDate: today,
@@ -644,13 +986,30 @@ export function FinanceScreenRoute({
           onDataChanged?.();
           setFeedback({
             ok: true,
-            text: locale === 'ar' ? 'تم تسجيل حركة السلف بقيد متوازن.' : 'Debt event posted.',
+            text:
+              locale === 'ar'
+                ? `تم تسجيل حركة السلف لحساب (${activePerson.name}) بقيد متوازن.`
+                : `Balanced debt event posted for ${activePerson.name}.`,
           });
         } catch (err) {
           reportError(err);
         }
       }),
-    [bookId, debtAmountInput, loadState, locale, offsetConsent, onDataChanged, peopleDebt, reportError, runExclusive, selectedAccountId, selectedPersonId],
+    [
+      accounts,
+      bookId,
+      debtAmountInput,
+      loadState,
+      locale,
+      offsetConsent,
+      onDataChanged,
+      people,
+      peopleCurrency,
+      peopleDebt,
+      reportError,
+      runExclusive,
+      selectPersonStable,
+    ],
   );
 
   const handleCreateBudget = useCallback(
@@ -758,6 +1117,148 @@ export function FinanceScreenRoute({
   const activeFilterCategoryObj = filterCategoryId
     ? categories.find((c) => c.id === filterCategoryId) ?? null
     : null;
+
+  const activeFilterGroupObj = filterGroupId
+    ? accountGroups.find((g) => g.id === filterGroupId) ?? null
+    : null;
+
+  const selectedPersonRecord = useMemo(
+    () => people.find((p) => p.id === selectedPersonId) ?? null,
+    [people, selectedPersonId],
+  );
+
+  const accountCountsByGroup = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const acc of accounts) {
+      if (acc.groupId) {
+        map.set(acc.groupId, (map.get(acc.groupId) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [accounts]);
+
+  const formatAccountChipLabel = useCallback(
+    (acc: AccountWithBalance) =>
+      `${locale === 'ar' ? acc.nameAr : acc.nameEn} • ${subTypeLabel(acc.subType, locale)} (${acc.currencyCode})`,
+    [locale],
+  );
+
+  const groupedAccountSections = useMemo(() => {
+    const activeGroupIds = new Set(accountGroups.map((g) => g.id));
+    const sections = accountGroups.map((group) => {
+      const members = accounts.filter((a) => a.groupId === group.id);
+      const totalsByCurrency = new Map<string, { minor: number; minorUnit: number }>();
+      for (const acc of members) {
+        const cur = totalsByCurrency.get(acc.currencyCode) ?? {
+          minor: 0,
+          minorUnit: acc.minorUnit ?? getDefaultCurrencyMinorUnit(acc.currencyCode),
+        };
+        cur.minor += acc.nativeBalanceMinor;
+        totalsByCurrency.set(acc.currencyCode, cur);
+      }
+      return {
+        group,
+        members,
+        currencyTotals: Array.from(totalsByCurrency.entries()).map(([currencyCode, v]) => ({
+          currencyCode,
+          minor: v.minor,
+          minorUnit: v.minorUnit,
+        })),
+      };
+    });
+    const ungrouped = accounts.filter((a) => !a.groupId || !activeGroupIds.has(a.groupId));
+    return { sections, ungrouped };
+  }, [accountGroups, accounts]);
+
+  const renderAccountCard = (acc: AccountWithBalance, isArchived = false) => {
+    const minorUnit = acc.minorUnit ?? getDefaultCurrencyMinorUnit(acc.currencyCode);
+    const groupObj = acc.groupId ? accountGroups.find((g) => g.id === acc.groupId) : null;
+    return (
+      <View
+        key={acc.id}
+        testID={`finance-account-card-${acc.nameEn}`}
+        style={[styles.accountCard, isArchived && styles.accountCardArchived]}
+      >
+        <View style={[styles.txnTopRow, { flexDirection: rowDir }]}>
+          <View style={styles.txnMainCol}>
+            <View style={[styles.accountTitleRow, { flexDirection: rowDir }]}>
+              <View
+                style={[
+                  styles.colorDot,
+                  { backgroundColor: acc.color ?? LIGHT_PALETTE.financePrimary },
+                ]}
+              />
+              <Text style={[styles.txnTitle, { textAlign: align }]}>
+                {locale === 'ar' ? acc.nameAr : acc.nameEn}
+              </Text>
+            </View>
+            <Text style={[styles.caption, { textAlign: align }]}>
+              {subTypeLabel(acc.subType, locale)} • {acc.currencyCode}
+              {groupObj ? ` • ${locale === 'ar' ? groupObj.nameAr : groupObj.nameEn}` : ''}
+            </Text>
+          </View>
+          <Text style={styles.subAmount}>
+            {formatMoneyDisplay(acc.nativeBalanceMinor, minorUnit, acc.currencyCode, locale)}
+          </Text>
+        </View>
+        <View style={[styles.miniBtnRow, { flexDirection: rowDir, flexWrap: 'wrap' }]}>
+          {!isArchived ? (
+            <>
+              <Pressable
+                onPress={() => {
+                  setFilterGroupId(null);
+                  setFilterAccountId(acc.id);
+                  setSection('ledger');
+                }}
+                style={styles.miniChip}
+              >
+                <Text style={styles.miniChipText}>
+                  {locale === 'ar' ? 'المعاملات' : 'Transactions'}
+                </Text>
+              </Pressable>
+              <Pressable
+                testID={`finance-edit-account-${acc.id}`}
+                onPress={() => openEditAccountModal(acc)}
+                style={styles.miniChip}
+              >
+                <Text style={styles.miniChipText}>
+                  {locale === 'ar' ? 'تعديل / نقل' : 'Edit / Move'}
+                </Text>
+              </Pressable>
+              <Pressable
+                testID={`finance-archive-account-${acc.nameEn}`}
+                onPress={() => void handleArchiveAccount(acc.id)}
+                style={styles.miniChipDanger}
+              >
+                <Text style={styles.miniChipDangerText}>
+                  {locale === 'ar' ? 'أرشفة' : 'Archive'}
+                </Text>
+              </Pressable>
+              <Pressable
+                testID={`finance-delete-account-${acc.nameEn}`}
+                onPress={() => void handleDeleteAccountIfUnused(acc.id)}
+                style={styles.miniChipDanger}
+              >
+                <Text style={styles.miniChipDangerText}>
+                  {locale === 'ar' ? 'حذف (إن لم يُستخدم)' : 'Delete Unused'}
+                </Text>
+              </Pressable>
+            </>
+          ) : (
+            <Pressable
+              testID={`finance-unarchive-account-${acc.id}`}
+              onPress={() => void handleUnarchiveAccount(acc.id)}
+              style={styles.miniChip}
+            >
+              <Text style={styles.miniChipText}>
+                {locale === 'ar' ? 'إعادة تفعيل' : 'Reactivate'}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      </View>
+    );
+  };
 
   return (
     <ScreenShell testID="screen-finance">
@@ -980,7 +1481,31 @@ export function FinanceScreenRoute({
                   ))}
                 </View>
 
-                {/* Account Filter Pills */}
+                {/* Account Group Filter Pills (F02) */}
+                {accountGroups.length > 0 && (
+                  <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
+                    {accountGroups.map((grp) => {
+                      const active = filterGroupId === grp.id;
+                      return (
+                        <Pressable
+                          key={grp.id}
+                          testID={`finance-filter-group-${grp.id}`}
+                          onPress={() => {
+                            setFilterGroupId(active ? null : grp.id);
+                            if (!active) setFilterAccountId(null);
+                          }}
+                          style={[styles.chip, active && styles.chipActive]}
+                        >
+                          <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                            {locale === 'ar' ? `مجموعة: ${grp.nameAr}` : `Group: ${grp.nameEn}`}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
+
+                {/* Disambiguated Account Filter Pills (keyed by account.id) */}
                 {accounts.length > 1 && (
                   <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
                     {accounts.map((acc) => {
@@ -988,15 +1513,32 @@ export function FinanceScreenRoute({
                       return (
                         <Pressable
                           key={acc.id}
-                          onPress={() => setFilterAccountId(active ? null : acc.id)}
+                          testID={`finance-filter-account-${acc.id}`}
+                          onPress={() => {
+                            setFilterAccountId(active ? null : acc.id);
+                            if (!active) setFilterGroupId(null);
+                          }}
                           style={[styles.chip, active && styles.chipActive]}
                         >
                           <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                            {locale === 'ar' ? acc.nameAr : acc.nameEn}
+                            {formatAccountChipLabel(acc)}
                           </Text>
                         </Pressable>
                       );
                     })}
+                  </View>
+                )}
+
+                {activeFilterGroupObj && (
+                  <View style={[styles.activeFilterBanner, { flexDirection: rowDir }]}>
+                    <Text style={[styles.caption, { textAlign: align }]}>
+                      {locale === 'ar'
+                        ? `مجموعة الحسابات: ${activeFilterGroupObj.nameAr}`
+                        : `Account group filter: ${activeFilterGroupObj.nameEn}`}
+                    </Text>
+                    <Pressable onPress={() => setFilterGroupId(null)}>
+                      <Text style={styles.clearLink}>×</Text>
+                    </Pressable>
                   </View>
                 )}
 
@@ -1099,6 +1641,8 @@ export function FinanceScreenRoute({
                             : item.kind === 'EXPENSE'
                               ? styles.negativeText
                               : styles.neutralAmtText;
+                        const displayNote = localizeSystemNote(item.note, locale);
+                        const rowMinorUnit = getDefaultCurrencyMinorUnit(item.primaryCurrency);
 
                         return (
                           <Pressable
@@ -1119,16 +1663,16 @@ export function FinanceScreenRoute({
                                   {catLabel}
                                   {item.isSplit ? (locale === 'ar' ? ' (مقسّم)' : ' (Split)') : ''}
                                 </Text>
-                                {item.note ? (
+                                {displayNote ? (
                                   <Text
                                     style={[styles.txnNote, { textAlign: align, writingDirection: writingDir }]}
                                   >
-                                    {item.note}
+                                    {displayNote}
                                   </Text>
                                 ) : null}
                               </View>
                               <Text style={[styles.txnAmount, amountColor]}>
-                                {formatMoneyDisplay(signedMinor, 2, item.primaryCurrency, locale)}
+                                {formatMoneyDisplay(signedMinor, rowMinorUnit, item.primaryCurrency, locale)}
                               </Text>
                             </View>
                             <View style={[styles.txnMetaRow, { flexDirection: rowDir }]}>
@@ -1171,82 +1715,146 @@ export function FinanceScreenRoute({
         </>
       )}
 
-      {/* ==================== ACCOUNTS SECTION ==================== */}
+      {/* ==================== ACCOUNTS & ACCOUNT GROUPS SECTION (F02) ==================== */}
       {section === 'accounts' && (
         <View style={styles.card}>
           <View style={[styles.sectionHeaderRow, { flexDirection: rowDir }]}>
             <Text style={[styles.heading, { textAlign: align }]}>
-              {locale === 'ar' ? 'الحسابات والمحافظ' : 'Accounts & Wallets'}
+              {locale === 'ar' ? 'الحسابات والمجموعات' : 'Accounts & Groups'}
             </Text>
-            <Pressable
-              testID="finance-accounts-add-btn"
-              onPress={() => setAccountModalVisible(true)}
-              style={styles.smallPrimaryBtn}
-            >
-              <Text style={styles.smallPrimaryBtnText}>
-                {locale === 'ar' ? '+ حساب جديد' : '+ New Account'}
-              </Text>
-            </Pressable>
+            <View style={[styles.miniBtnRow, { flexDirection: rowDir }]}>
+              <Pressable
+                testID="finance-manage-groups-btn"
+                onPress={() => setGroupsModalVisible(true)}
+                style={styles.miniChip}
+              >
+                <Text style={styles.miniChipText}>
+                  {locale === 'ar' ? 'إدارة المجموعات' : 'Manage Groups'}
+                </Text>
+              </Pressable>
+              <Pressable
+                testID="finance-accounts-add-btn"
+                onPress={() => setAccountModalVisible(true)}
+                style={styles.smallPrimaryBtn}
+              >
+                <Text style={styles.smallPrimaryBtnText}>
+                  {locale === 'ar' ? '+ حساب' : '+ Account'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
 
-          {accounts.length === 0 ? (
+          {accounts.length === 0 && accountGroups.length === 0 ? (
             <Text style={[styles.caption, { textAlign: align }]}>
-              {locale === 'ar' ? 'لم تُضف أي حسابات بعد.' : 'No accounts added yet.'}
+              {locale === 'ar'
+                ? 'لم تُضف أي حسابات أو مجموعات بعد. أضف حسابك الأول أو أنشئ مجموعات تنظيمية.'
+                : 'No accounts or groups yet. Add your first account or create organizational groups.'}
             </Text>
           ) : (
-            accounts.map((acc) => (
-              <View key={acc.id} testID={`finance-account-card-${acc.nameEn}`} style={styles.accountCard}>
-                <View style={[styles.txnTopRow, { flexDirection: rowDir }]}>
-                  <View style={styles.txnMainCol}>
-                    <Text style={[styles.txnTitle, { textAlign: align }]}>
-                      {locale === 'ar' ? acc.nameAr : acc.nameEn}
-                    </Text>
-                    <Text style={[styles.caption, { textAlign: align }]}>
-                      {subTypeLabel(acc.subType, locale)} • {acc.currencyCode}
-                    </Text>
+            <>
+              {/* Collapsible Account Groups with Per-Currency Subtotals (never raw-summing mixed currencies!) */}
+              {groupedAccountSections.sections.map(({ group, members, currencyTotals }) => (
+                <View
+                  key={group.id}
+                  testID={`finance-group-section-${group.id}`}
+                  style={styles.groupBox}
+                >
+                  <Pressable
+                    testID={`finance-group-toggle-${group.id}`}
+                    accessibilityRole="button"
+                    onPress={() => void handleToggleGroupCollapse(group)}
+                    style={[styles.groupHeaderRow, { flexDirection: rowDir }]}
+                  >
+                    <View style={[styles.accountTitleRow, { flexDirection: rowDir, flex: 1 }]}>
+                      <View
+                        style={[
+                          styles.colorDot,
+                          { backgroundColor: group.color ?? LIGHT_PALETTE.financePrimary },
+                        ]}
+                      />
+                      <Text style={[styles.txnTitle, { textAlign: align }]}>
+                        {locale === 'ar' ? group.nameAr : group.nameEn} ({members.length})
+                      </Text>
+                    </View>
+                    <Text style={styles.caption}>{group.isCollapsed ? '▸' : '▾'}</Text>
+                  </Pressable>
+
+                  <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
+                    {currencyTotals.length === 0 ? (
+                      <Text style={[styles.caption, { textAlign: align }]}>
+                        {locale === 'ar' ? 'مجموعة فارغة' : 'Empty group'}
+                      </Text>
+                    ) : (
+                      currencyTotals.map((ct) => (
+                        <View key={ct.currencyCode} style={styles.subtotalBadge}>
+                          <Text style={styles.subtotalBadgeText}>
+                            {formatMoneyDisplay(ct.minor, ct.minorUnit, ct.currencyCode, locale)}
+                          </Text>
+                        </View>
+                      ))
+                    )}
+                    {members.length > 0 && (
+                      <Pressable
+                        testID={`finance-group-view-txns-${group.id}`}
+                        onPress={() => {
+                          setFilterAccountId(null);
+                          setFilterGroupId(group.id);
+                          setSection('ledger');
+                        }}
+                        style={styles.miniChip}
+                      >
+                        <Text style={styles.miniChipText}>
+                          {locale === 'ar' ? 'معاملات المجموعة' : 'Group Ledger'}
+                        </Text>
+                      </Pressable>
+                    )}
                   </View>
-                  <Text style={styles.subAmount}>
-                    {formatMoneyDisplay(acc.nativeBalanceMinor, 2, acc.currencyCode, locale)}
-                  </Text>
+
+                  {!group.isCollapsed && members.map((acc) => renderAccountCard(acc, false))}
                 </View>
-                <View style={[styles.miniBtnRow, { flexDirection: rowDir }]}>
-                  <Pressable
-                    onPress={() => {
-                      setFilterAccountId(acc.id);
-                      setSection('ledger');
-                    }}
-                    style={styles.miniChip}
-                  >
-                    <Text style={styles.miniChipText}>
-                      {locale === 'ar' ? 'عرض المعاملات' : 'View Transactions'}
+              ))}
+
+              {/* Ungrouped Accounts */}
+              {groupedAccountSections.ungrouped.length > 0 && (
+                <View style={styles.groupBox}>
+                  {accountGroups.length > 0 && (
+                    <Text style={[styles.caption, { textAlign: align, fontWeight: '700' }]}>
+                      {locale === 'ar'
+                        ? `بدون مجموعة (${groupedAccountSections.ungrouped.length})`
+                        : `Ungrouped (${groupedAccountSections.ungrouped.length})`}
                     </Text>
-                  </Pressable>
-                  <Pressable
-                    testID={`finance-archive-account-${acc.nameEn}`}
-                    onPress={() => void handleArchiveAccount(acc.id)}
-                    style={styles.miniChipDanger}
-                  >
-                    <Text style={styles.miniChipDangerText}>
-                      {locale === 'ar' ? 'أرشفة' : 'Archive'}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    testID={`finance-delete-account-${acc.nameEn}`}
-                    onPress={() => void handleDeleteAccountIfUnused(acc.id)}
-                    style={styles.miniChipDanger}
-                  >
-                    <Text style={styles.miniChipDangerText}>
-                      {locale === 'ar' ? 'حذف (إن لم يُستخدم)' : 'Delete Unused'}
-                    </Text>
-                  </Pressable>
+                  )}
+                  {groupedAccountSections.ungrouped.map((acc) => renderAccountCard(acc, false))}
                 </View>
-              </View>
-            ))
+              )}
+            </>
+          )}
+
+          {/* Archived Accounts Toggle + Reactivate */}
+          {archivedAccounts.length > 0 && (
+            <View style={styles.block}>
+              <Pressable
+                testID="finance-toggle-archived-accounts"
+                onPress={() => setShowArchivedAccounts((v) => !v)}
+                style={styles.secondaryBtn}
+              >
+                <Text style={styles.secondaryBtnText}>
+                  {showArchivedAccounts
+                    ? locale === 'ar'
+                      ? `إخفاء الحسابات المؤرشفة (${archivedAccounts.length})`
+                      : `Hide Archived Accounts (${archivedAccounts.length})`
+                    : locale === 'ar'
+                      ? `عرض الحسابات المؤرشفة (${archivedAccounts.length})`
+                      : `Show Archived Accounts (${archivedAccounts.length})`}
+                </Text>
+              </Pressable>
+              {showArchivedAccounts && archivedAccounts.map((acc) => renderAccountCard(acc, true))}
+            </View>
           )}
         </View>
       )}
 
-      {/* ==================== PEOPLE & IOUs SECTION ==================== */}
+      {/* ==================== PEOPLE & IOUs SECTION (Race-Free Selection P0 / R02) ==================== */}
       {section === 'people' && peopleDebt && (
         <View style={styles.card}>
           <Text style={[styles.heading, { textAlign: align, writingDirection: writingDir }]}>
@@ -1274,41 +1882,177 @@ export function FinanceScreenRoute({
             </Pressable>
           </View>
 
-          {people.length > 0 && (
-            <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
-              {people.map((p) => (
-                <Pressable
-                  key={p.id}
-                  onPress={() => setSelectedPersonId(p.id)}
-                  style={[styles.chip, selectedPersonId === p.id && styles.chipActive]}
-                >
-                  <Text style={[styles.chipText, selectedPersonId === p.id && styles.chipTextActive]}>
-                    {p.name}
-                  </Text>
-                </Pressable>
-              ))}
+          {personSelectionLost && (
+            <View testID="people-selection-lost-banner" style={styles.warningBox}>
+              <Text style={[styles.warningText, { textAlign: align, writingDirection: writingDir }]}>
+                {locale === 'ar'
+                  ? 'تنبيه: الشخص الذي كان محددًا لم يعد نشطًا. يرجى اختيار شخص قبل تسجيل أي حركة جديدة.'
+                  : 'Notice: Previously selected person is no longer active. Please select a person before saving.'}
+              </Text>
             </View>
           )}
 
-          {personStatement && (
+          {people.length > 0 && (
+            <View style={styles.block}>
+              <Text style={[styles.caption, { textAlign: align }]}>
+                {locale === 'ar' ? `اختر الشخص (${people.length})` : `Select Person (${people.length})`}
+              </Text>
+              <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
+                {people.map((p) => {
+                  const active = selectedPersonId === p.id;
+                  return (
+                    <Pressable
+                      key={p.id}
+                      testID={`people-select-${p.id}`}
+                      accessibilityRole="button"
+                      onPress={() => selectPersonStable(p.id)}
+                      style={[styles.chip, active && styles.chipActive]}
+                    >
+                      <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                        {p.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+
+          {selectedPersonRecord && (
             <View testID="people-statement-box" style={styles.infoBox}>
-              <Text testID="people-selected-name" style={[styles.txnTitle, { textAlign: align }]}>
-                {personStatement.person.name} ({people.length})
+              <View style={[styles.sectionHeaderRow, { flexDirection: rowDir }]}>
+                <Text testID="people-selected-name" style={[styles.txnTitle, { textAlign: align, flex: 1 }]}>
+                  {selectedPersonRecord.name} ({people.length})
+                </Text>
+                <View style={[styles.miniBtnRow, { flexDirection: rowDir }]}>
+                  <Pressable
+                    testID={`people-edit-btn-${selectedPersonRecord.id}`}
+                    onPress={() => {
+                      setEditingPersonId(selectedPersonRecord.id);
+                      setEditPersonNameInput(selectedPersonRecord.name);
+                    }}
+                    style={styles.miniChip}
+                  >
+                    <Text style={styles.miniChipText}>
+                      {locale === 'ar' ? 'تعديل' : 'Edit'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    testID={`people-archive-btn-${selectedPersonRecord.id}`}
+                    onPress={() => void handleArchivePerson(selectedPersonRecord.id)}
+                    style={styles.miniChipDanger}
+                  >
+                    <Text style={styles.miniChipDangerText}>
+                      {locale === 'ar' ? 'أرشفة' : 'Archive'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+
+              {editingPersonId === selectedPersonRecord.id && (
+                <View style={styles.inlineEditBox}>
+                  <LabeledField
+                    label={locale === 'ar' ? 'الاسم الجديد للشخص' : 'New Person Name'}
+                    value={editPersonNameInput}
+                    onChangeText={setEditPersonNameInput}
+                    locale={locale}
+                    testID="people-edit-name-input"
+                  />
+                  <View style={[styles.actionRow, { flexDirection: rowDir }]}>
+                    <Pressable
+                      testID="people-edit-save-btn"
+                      onPress={() => void handleUpdatePerson()}
+                      style={[styles.button, styles.half]}
+                    >
+                      <Text style={styles.buttonText}>{locale === 'ar' ? 'حفظ الاسم' : 'Save Name'}</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        setEditingPersonId(null);
+                        setEditPersonNameInput('');
+                      }}
+                      style={[styles.secondaryBtn, styles.half]}
+                    >
+                      <Text style={styles.secondaryBtnText}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )}
+
+              {personStatement && personStatement.person.id === selectedPersonRecord.id && (
+                <>
+                  <Text testID="people-receivable-total" style={[styles.detail, { textAlign: align }]}>
+                    {locale === 'ar' ? 'لك عنده: ' : 'Receivable: '}
+                    {formatMoneyDisplay(
+                      personStatement.receivableMinor,
+                      getDefaultCurrencyMinorUnit(personStatement.currencyCode),
+                      personStatement.currencyCode,
+                      locale,
+                    )}
+                  </Text>
+                  <Text testID="people-liability-total" style={[styles.detail, { textAlign: align }]}>
+                    {locale === 'ar' ? 'عليك له: ' : 'Liability: '}
+                    {formatMoneyDisplay(
+                      personStatement.liabilityMinor,
+                      getDefaultCurrencyMinorUnit(personStatement.currencyCode),
+                      personStatement.currencyCode,
+                      locale,
+                    )}
+                  </Text>
+                  {personStatement.events.length > 0 && (
+                    <View style={styles.personEventsList}>
+                      <Text style={[styles.caption, { textAlign: align, fontWeight: '700' }]}>
+                        {locale === 'ar'
+                          ? `سجل الحركات (${personStatement.events.length})`
+                          : `History (${personStatement.events.length})`}
+                      </Text>
+                      {personStatement.events.slice(0, 6).map((ev) => (
+                        <Text key={ev.id} style={[styles.caption, { textAlign: align }]}>
+                          • {ev.localDate} — {ev.eventType}:{' '}
+                          {formatMoneyDisplay(
+                            ev.amountMinor,
+                            getDefaultCurrencyMinorUnit(ev.currencyCode),
+                            ev.currencyCode,
+                            locale,
+                          )}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+                </>
+              )}
+            </View>
+          )}
+
+          {/* Account selector for Debt actions (keyed strictly by account.id!) */}
+          {accounts.length > 0 && (
+            <View style={styles.block}>
+              <Text style={[styles.caption, { textAlign: align }]}>
+                {locale === 'ar' ? 'الحساب المستخدم للسلفة' : 'Funding / Target Account'}
               </Text>
-              <Text testID="people-receivable-total" style={[styles.detail, { textAlign: align }]}>
-                {locale === 'ar' ? 'لك عنده: ' : 'Receivable: '}
-                {formatMoneyDisplay(personStatement.receivableMinor, 2, personStatement.currencyCode, locale)}
-              </Text>
-              <Text testID="people-liability-total" style={[styles.detail, { textAlign: align }]}>
-                {locale === 'ar' ? 'عليك له: ' : 'Liability: '}
-                {formatMoneyDisplay(personStatement.liabilityMinor, 2, personStatement.currencyCode, locale)}
-              </Text>
+              <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
+                {accounts.map((acc) => {
+                  const active = selectedAccountId === acc.id;
+                  return (
+                    <Pressable
+                      key={acc.id}
+                      testID={`people-account-${acc.id}`}
+                      onPress={() => selectAccountStable(acc.id)}
+                      style={[styles.chip, active && styles.chipActive]}
+                    >
+                      <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                        {formatAccountChipLabel(acc)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
           )}
 
           <LabeledField
             label={locale === 'ar' ? 'مبلغ السلفة / التسوية' : 'IOU / Settlement Amount'}
-            unit={bookCurrency}
+            unit={peopleCurrency}
             value={debtAmountInput}
             onChangeText={setDebtAmountInput}
             keyboardType="decimal-pad"
@@ -1317,7 +2061,16 @@ export function FinanceScreenRoute({
             testID="people-amount-input"
           />
 
-          {(!selectedPersonId || !selectedAccountId) && (
+          {/* Pre-action target confirmation summary */}
+          {selectedPersonRecord && activeSelectedAccount ? (
+            <View testID="people-target-confirm" style={styles.confirmStrip}>
+              <Text style={[styles.caption, { textAlign: align, writingDirection: writingDir }]}>
+                {locale === 'ar'
+                  ? `سيتم التسجيل لحساب: ${selectedPersonRecord.name} • عبر: ${formatAccountChipLabel(activeSelectedAccount)}`
+                  : `Target: ${selectedPersonRecord.name} • Account: ${formatAccountChipLabel(activeSelectedAccount)}`}
+              </Text>
+            </View>
+          ) : (
             <Text style={[styles.disabledHint, { textAlign: align }]}>
               {!selectedAccountId
                 ? locale === 'ar'
@@ -1403,6 +2156,42 @@ export function FinanceScreenRoute({
               <Text style={styles.buttonText}>{locale === 'ar' ? 'تنفيذ المقاصة' : 'Apply Mutual Offset'}</Text>
             </Pressable>
           </View>
+
+          {/* Show Archived People + Reactivate */}
+          {archivedPeople.length > 0 && (
+            <View style={styles.block}>
+              <Pressable
+                testID="people-toggle-archived"
+                onPress={() => setShowArchivedPeople((v) => !v)}
+                style={styles.secondaryBtn}
+              >
+                <Text style={styles.secondaryBtnText}>
+                  {showArchivedPeople
+                    ? locale === 'ar'
+                      ? `إخفاء الأشخاص المؤرشفين (${archivedPeople.length})`
+                      : `Hide Archived People (${archivedPeople.length})`
+                    : locale === 'ar'
+                      ? `عرض الأشخاص المؤرشفين (${archivedPeople.length})`
+                      : `Show Archived People (${archivedPeople.length})`}
+                </Text>
+              </Pressable>
+              {showArchivedPeople &&
+                archivedPeople.map((ap) => (
+                  <View key={ap.id} style={[styles.infoBox, { flexDirection: rowDir, alignItems: 'center', justifyContent: 'space-between' }]}>
+                    <Text style={styles.detail}>{ap.name}</Text>
+                    <Pressable
+                      testID={`people-unarchive-${ap.id}`}
+                      onPress={() => void handleUnarchivePerson(ap.id)}
+                      style={styles.miniChip}
+                    >
+                      <Text style={styles.miniChipText}>
+                        {locale === 'ar' ? 'إعادة تفعيل' : 'Reactivate'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ))}
+            </View>
+          )}
         </View>
       )}
 
@@ -1629,7 +2418,7 @@ export function FinanceScreenRoute({
         visible={txnModalVisible}
         initialMode={txnModalMode}
         onClose={() => setTxnModalVisible(false)}
-        onSaved={({ localDate }) => {
+        onSaved={(localDate) => {
           // Auto-jump to saved transaction's month if outside currently viewed month (U21)
           const [sy, sm] = localDate.split('-').map(Number);
           if (sy && sm && (sy !== viewYear || sm !== viewMonth)) {
@@ -1659,17 +2448,32 @@ export function FinanceScreenRoute({
         }
       />
 
+      {/* Add Account Modal (Sticky Footer above Android nav bar / R01 + 40 Currencies + Account Groups + DatePickerField) */}
       <ActionSheetModal
         visible={accountModalVisible}
         title={locale === 'ar' ? 'إضافة حساب جديد' : 'Add New Account'}
         subtitle={
           locale === 'ar'
-            ? 'اختر نوع الحساب والعملة والرصيد الافتتاحي إن وجد.'
-            : 'Choose account type, currency, and optional opening balance.'
+            ? 'اختر نوع الحساب والمجموعة والعملة والرصيد الافتتاحي إن وجد.'
+            : 'Choose account type, group, currency, and optional opening balance.'
         }
         locale={locale}
         testID="finance-account-modal"
         onClose={() => setAccountModalVisible(false)}
+        footer={
+          <View testID="finance-create-account-btn">
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy || !accountName.trim()}
+              onPress={() => void handleCreateAccount()}
+              style={[styles.button, (busy || !accountName.trim()) && styles.buttonDisabled]}
+            >
+              <Text style={styles.buttonText}>
+                {locale === 'ar' ? 'حفظ الحساب' : 'Save Account'}
+              </Text>
+            </Pressable>
+          </View>
+        }
       >
         <LabeledField
           label={locale === 'ar' ? 'اسم الحساب' : 'Account Name'}
@@ -1701,21 +2505,76 @@ export function FinanceScreenRoute({
           </View>
         </View>
 
+        {/* Organizational Account Group selector */}
+        <View style={styles.block}>
+          <Text style={[styles.caption, { textAlign: align }]}>
+            {locale === 'ar' ? 'مجموعة الحساب (تنظيمية اختيارية)' : 'Account Group (optional)'}
+          </Text>
+          <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
+            <Pressable
+              testID="finance-account-group-none"
+              onPress={() => setAccountGroupId(null)}
+              style={[styles.chip, accountGroupId === null && styles.chipActive]}
+            >
+              <Text style={[styles.chipText, accountGroupId === null && styles.chipTextActive]}>
+                {locale === 'ar' ? 'بدون مجموعة' : 'Ungrouped'}
+              </Text>
+            </Pressable>
+            {accountGroups.map((g) => (
+              <Pressable
+                key={g.id}
+                testID={`finance-account-group-${g.id}`}
+                onPress={() => setAccountGroupId(g.id)}
+                style={[styles.chip, accountGroupId === g.id && styles.chipActive]}
+              >
+                <Text style={[styles.chipText, accountGroupId === g.id && styles.chipTextActive]}>
+                  {locale === 'ar' ? g.nameAr : g.nameEn}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+
+        {/* Searchable ISO-4217 Currency Selector Trigger */}
         <View style={styles.block}>
           <Text style={[styles.caption, { textAlign: align }]}>
             {locale === 'ar' ? 'العملة' : 'Currency'}
           </Text>
+          <Pressable
+            testID="finance-account-currency-picker-btn"
+            accessibilityRole="button"
+            onPress={() => setCurrencyPickerVisible(true)}
+            style={[styles.pickerTriggerBtn, { flexDirection: rowDir }]}
+          >
+            <Text style={styles.pickerTriggerText}>
+              {(() => {
+                const found = currencies.find((c) => c.code === accountCurrency);
+                if (!found) return accountCurrency;
+                return `${found.code} (${found.symbol}) — ${locale === 'ar' ? found.nameAr : found.nameEn} [${found.minorUnit}]`;
+              })()}
+            </Text>
+            <Text style={styles.clearLink}>
+              {locale === 'ar' ? 'تغيير' : 'Change'}
+            </Text>
+          </Pressable>
+        </View>
+
+        {/* Account Color Swatches */}
+        <View style={styles.block}>
+          <Text style={[styles.caption, { textAlign: align }]}>
+            {locale === 'ar' ? 'لون الحساب' : 'Account Color'}
+          </Text>
           <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
-            {CURRENCY_OPTIONS.map((cur) => (
+            {ACCOUNT_COLOR_SWATCHES.map((hex) => (
               <Pressable
-                key={cur}
-                onPress={() => setAccountCurrency(cur)}
-                style={[styles.chip, accountCurrency === cur && styles.chipActive]}
-              >
-                <Text style={[styles.chipText, accountCurrency === cur && styles.chipTextActive]}>
-                  {cur}
-                </Text>
-              </Pressable>
+                key={hex}
+                onPress={() => setAccountColor(hex)}
+                style={[
+                  styles.swatch,
+                  { backgroundColor: hex },
+                  accountColor === hex && styles.swatchActive,
+                ]}
+              />
             ))}
           </View>
         </View>
@@ -1731,28 +2590,146 @@ export function FinanceScreenRoute({
           testID="finance-opening-balance-input"
         />
 
-        <LabeledField
+        <DatePickerField
           label={locale === 'ar' ? 'تاريخ الرصيد الافتتاحي' : 'Opening Balance Date'}
           value={openingDateInput}
-          onChangeText={setOpeningDateInput}
-          placeholder="YYYY-MM-DD"
+          onChange={setOpeningDateInput}
           locale={locale}
           testID="finance-opening-date-input"
         />
-
-        <View testID="finance-create-account-btn">
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy || !accountName.trim()}
-            onPress={() => void handleCreateAccount()}
-            style={[styles.button, (busy || !accountName.trim()) && styles.buttonDisabled]}
-          >
-            <Text style={styles.buttonText}>
-              {locale === 'ar' ? 'حفظ الحساب' : 'Save Account'}
-            </Text>
-          </Pressable>
-        </View>
       </ActionSheetModal>
+
+      {/* Edit Account Modal (Organizational Edits ONLY — never alters currency/type/journal!) */}
+      <ActionSheetModal
+        visible={editingAccount !== null}
+        title={locale === 'ar' ? 'تعديل الحساب / نقله لمجموعة' : 'Edit Account / Move Group'}
+        subtitle={
+          locale === 'ar'
+            ? 'تغيير الاسم أو المجموعة أو الترتيب تنظيمي فقط ولا ينشئ أي قيد محاسبي.'
+            : 'Renaming, reordering, or moving groups is strictly organizational with zero accounting impact.'
+        }
+        locale={locale}
+        testID="finance-edit-account-modal"
+        onClose={() => setEditingAccount(null)}
+        footer={
+          <View style={[styles.actionRow, { flexDirection: rowDir }]}>
+            <Pressable
+              testID="finance-edit-account-save-btn"
+              accessibilityRole="button"
+              disabled={busy || !editAccountName.trim()}
+              onPress={() => void handleSaveEditAccount()}
+              style={[styles.button, styles.half, (busy || !editAccountName.trim()) && styles.buttonDisabled]}
+            >
+              <Text style={styles.buttonText}>{locale === 'ar' ? 'حفظ التعديل' : 'Save Changes'}</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setEditingAccount(null)}
+              style={[styles.secondaryBtn, styles.half]}
+            >
+              <Text style={styles.secondaryBtnText}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Text>
+            </Pressable>
+          </View>
+        }
+      >
+        {editingAccount && (
+          <>
+            <View style={styles.infoBox}>
+              <Text style={[styles.caption, { textAlign: align }]}>
+                {locale === 'ar'
+                  ? `النوع: ${subTypeLabel(editingAccount.subType, locale)} • العملة: ${editingAccount.currencyCode} (ثابتان محاسبيًا)`
+                  : `Type: ${subTypeLabel(editingAccount.subType, locale)} • Currency: ${editingAccount.currencyCode} (immutable)`}
+              </Text>
+            </View>
+            <LabeledField
+              label={locale === 'ar' ? 'اسم الحساب' : 'Account Name'}
+              required
+              value={editAccountName}
+              onChangeText={setEditAccountName}
+              locale={locale}
+              testID="finance-edit-account-name-input"
+            />
+            <View style={styles.block}>
+              <Text style={[styles.caption, { textAlign: align }]}>
+                {locale === 'ar' ? 'المجموعة التنظيمية' : 'Account Group'}
+              </Text>
+              <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
+                <Pressable
+                  testID="finance-edit-account-group-none"
+                  onPress={() => setEditAccountGroupId(null)}
+                  style={[styles.chip, editAccountGroupId === null && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, editAccountGroupId === null && styles.chipTextActive]}>
+                    {locale === 'ar' ? 'بدون مجموعة' : 'Ungrouped'}
+                  </Text>
+                </Pressable>
+                {accountGroups.map((g) => (
+                  <Pressable
+                    key={g.id}
+                    testID={`finance-edit-account-group-${g.id}`}
+                    onPress={() => setEditAccountGroupId(g.id)}
+                    style={[styles.chip, editAccountGroupId === g.id && styles.chipActive]}
+                  >
+                    <Text style={[styles.chipText, editAccountGroupId === g.id && styles.chipTextActive]}>
+                      {locale === 'ar' ? g.nameAr : g.nameEn}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+            <LabeledField
+              label={locale === 'ar' ? 'ترتيب العرض (رقم)' : 'Display Order'}
+              value={editAccountSortInput}
+              onChangeText={setEditAccountSortInput}
+              keyboardType="number-pad"
+              locale={locale}
+              testID="finance-edit-account-sort-input"
+            />
+            <View style={styles.block}>
+              <Text style={[styles.caption, { textAlign: align }]}>
+                {locale === 'ar' ? 'اللون' : 'Color'}
+              </Text>
+              <View style={[styles.chipWrap, { flexDirection: rowDir }]}>
+                {ACCOUNT_COLOR_SWATCHES.map((hex) => (
+                  <Pressable
+                    key={hex}
+                    onPress={() => setEditAccountColor(hex)}
+                    style={[
+                      styles.swatch,
+                      { backgroundColor: hex },
+                      editAccountColor === hex && styles.swatchActive,
+                    ]}
+                  />
+                ))}
+              </View>
+            </View>
+          </>
+        )}
+      </ActionSheetModal>
+
+      <AccountGroupsModal
+        visible={groupsModalVisible}
+        onClose={() => setGroupsModalVisible(false)}
+        ledger={ledger}
+        bookId={bookId}
+        locale={locale}
+        accountCountsByGroup={accountCountsByGroup}
+        onChanged={() => {
+          void loadState();
+          onDataChanged?.();
+        }}
+      />
+
+      <CurrencyPickerModal
+        visible={currencyPickerVisible}
+        currencies={currencies}
+        selectedCode={accountCurrency}
+        locale={locale}
+        onSelect={(code) => {
+          setAccountCurrency(code);
+          setCurrencyPickerVisible(false);
+        }}
+        onClose={() => setCurrencyPickerVisible(false)}
+      />
 
       <CategoryTagManagerModal
         visible={catManagerVisible}
@@ -1785,11 +2762,16 @@ export function FinanceScreenRoute({
                   : kindLabel(detailTxn.kind, locale)}
               </Text>
               <Text style={[styles.subAmount, { textAlign: align }]}>
-                {formatMoneyDisplay(detailTxn.totalAmountMinor, 2, detailTxn.primaryCurrency, locale)}
+                {formatMoneyDisplay(
+                  detailTxn.totalAmountMinor,
+                  getDefaultCurrencyMinorUnit(detailTxn.primaryCurrency),
+                  detailTxn.primaryCurrency,
+                  locale,
+                )}
               </Text>
               <Text style={[styles.caption, { textAlign: align }]}>
                 {locale === 'ar' ? 'التاريخ: ' : 'Date: '}
-                {detailTxn.localDate}
+                {`\u2066${detailTxn.localDate}\u2069`}
               </Text>
               {detailTxn.accountNameAr && (
                 <Text style={[styles.caption, { textAlign: align }]}>
@@ -1800,8 +2782,10 @@ export function FinanceScreenRoute({
                     : ''}
                 </Text>
               )}
-              {detailTxn.note && (
-                <Text style={[styles.detail, { textAlign: align }]}>{detailTxn.note}</Text>
+              {localizeSystemNote(detailTxn.note, locale) && (
+                <Text style={[styles.detail, { textAlign: align }]}>
+                  {localizeSystemNote(detailTxn.note, locale)}
+                </Text>
               )}
               {detailTxn.tags.length > 0 && (
                 <Text style={[styles.tagInline, { textAlign: align }]}>
@@ -1821,7 +2805,10 @@ export function FinanceScreenRoute({
                   value={refundAmountInput}
                   onChangeText={setRefundAmountInput}
                   keyboardType="decimal-pad"
-                  placeholder={String(detailTxn.totalAmountMinor / 100)}
+                  placeholder={String(
+                    detailTxn.totalAmountMinor /
+                      10 ** getDefaultCurrencyMinorUnit(detailTxn.primaryCurrency),
+                  )}
                   locale={locale}
                   testID="finance-refund-amount-input"
                 />
@@ -2059,14 +3046,43 @@ const styles = StyleSheet.create({
     backgroundColor: LIGHT_PALETTE.financePrimary,
   },
   smallPrimaryBtnText: { fontSize: TYPOGRAPHY.captionSize, fontWeight: '700', color: LIGHT_PALETTE.onAccent },
+  groupBox: {
+    borderWidth: 1,
+    borderColor: LIGHT_PALETTE.border,
+    borderRadius: RADIUS.md,
+    padding: SPACING.sm,
+    backgroundColor: LIGHT_PALETTE.surfaceElevated,
+    gap: SPACING.xs,
+  },
+  groupHeaderRow: {
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    minHeight: 36,
+    gap: SPACING.xs,
+  },
+  subtotalBadge: {
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 4,
+    borderRadius: RADIUS.sm,
+    backgroundColor: LIGHT_PALETTE.financeSoft,
+  },
+  subtotalBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: LIGHT_PALETTE.financePrimary,
+    fontVariant: ['tabular-nums'],
+  },
   accountCard: {
     borderWidth: 1,
     borderColor: LIGHT_PALETTE.border,
     borderRadius: RADIUS.md,
     padding: SPACING.sm + 2,
-    backgroundColor: LIGHT_PALETTE.background,
+    backgroundColor: LIGHT_PALETTE.surface,
     gap: SPACING.xs,
   },
+  accountCardArchived: { opacity: 0.72 },
+  accountTitleRow: { alignItems: 'center', gap: 6 },
+  colorDot: { width: 10, height: 10, borderRadius: 5 },
   miniBtnRow: { gap: SPACING.xs },
   miniChip: {
     paddingHorizontal: SPACING.sm,
@@ -2095,6 +3111,60 @@ const styles = StyleSheet.create({
   },
   progressFill: { height: 8, borderRadius: 4 },
   disabledHint: { fontSize: TYPOGRAPHY.captionSize, color: LIGHT_PALETTE.warning },
+  warningBox: {
+    padding: SPACING.sm,
+    borderRadius: RADIUS.sm,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: LIGHT_PALETTE.warning,
+  },
+  warningText: { fontSize: TYPOGRAPHY.captionSize, color: '#92400E', fontWeight: '600' },
+  inlineEditBox: {
+    marginTop: SPACING.xs,
+    paddingTop: SPACING.xs,
+    borderTopWidth: 1,
+    borderTopColor: LIGHT_PALETTE.border,
+    gap: SPACING.xs,
+  },
+  personEventsList: {
+    marginTop: SPACING.xs,
+    paddingTop: SPACING.xs,
+    borderTopWidth: 1,
+    borderTopColor: LIGHT_PALETTE.border,
+    gap: 2,
+  },
+  confirmStrip: {
+    padding: SPACING.xs + 2,
+    borderRadius: RADIUS.sm,
+    backgroundColor: LIGHT_PALETTE.financeSoft,
+  },
+  pickerTriggerBtn: {
+    minHeight: TOUCH_TARGET_MIN_DP,
+    borderWidth: 1,
+    borderColor: LIGHT_PALETTE.border,
+    borderRadius: RADIUS.md,
+    backgroundColor: LIGHT_PALETTE.background,
+    paddingHorizontal: SPACING.sm + 2,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  pickerTriggerText: {
+    flex: 1,
+    fontSize: TYPOGRAPHY.bodySize,
+    fontWeight: '600',
+    color: LIGHT_PALETTE.textPrimary,
+  },
+  swatch: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  swatchActive: {
+    borderColor: LIGHT_PALETTE.textPrimary,
+  },
   block: { gap: SPACING.xs },
   refundBox: {
     padding: SPACING.sm,
