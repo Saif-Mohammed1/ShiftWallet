@@ -246,6 +246,11 @@ Every defect discovered in ShiftWallet is recorded with: description, impact, re
 ### B-028 (fixed & verified on Android 36, run 52462494906) BiDi date reversal and untranslated "Opening balance" label (R09)
 - **Fix:** Dates rendered through isolated LTR runs / `DatePickerField`; label localized; commit `3599f5a`.
 
-### B-029 (fixed & verified on Android 36, runs 52476783681, 52478412791) Legacy Maestro flows tapped the opening-balance field before it was scrolled into view
+### B-029 (fixed & verified on Android 36, run 52476783681) Legacy Maestro flows tapped the opening-balance field before it was scrolled into view
 - **Impact:** Run `52475631404` (`phase41`) failed: `finance-opening-balance-input` hidden behind the keyboard/new Group and Currency sections of the account modal.
 - **Fix:** Legacy flows now `hideKeyboard` + `scrollUntilVisible` first (commit `afeffb6`). App code unchanged.
+
+### B-030 (fixed & verified on Android 36, run 52481297134) Phase 4 Maestro flow failed to scroll past input/button rows on longer v0.4.2 Work screen
+- **Impact:** Runs `52478412791` (`work-receipt-key-input`) and `52479782974` (`work-reminder-item`) failed on `phase4-integrated` when Maestro `scrollUntilVisible` started its swipe gesture on an interactive field/button.
+- **Fix:** Added explicit non-interactive swipe gestures (`50%,66% → 50%,30%` / `25%`) and matched visible `.*PERMISSION_DENIED.*` text in `.maestro/phase4-integrated.yaml` (commits `1d2fa85`, `8acb0e0`). App code unchanged.
+- **Evidence:** Both `phase4-integrated` (`4m 43s`) and `phase4-fresh-install-restore` (`52s`) passed with `0` app ANRs in run `52481297134`.

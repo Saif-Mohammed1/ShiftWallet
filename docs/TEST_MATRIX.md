@@ -53,13 +53,13 @@ Status as of **Phase 4 Ready for Owner Sign-Off (2026-12-28)**. Clearly separate
 
 ## v0.4.2 Acceptance (R01–R15)
 
-Local: 29 suites / 142 tests PASS, typecheck 0 errors. Android runs: `v042` = `52462494906`, upgrade v0.4.1→v0.4.2 = `52464780710`, `phase41` = `52476783681`, `phase4` = `52478412791` (see `docs/PHASE_REPORTS/PHASE_4_1_FIXES.md`).
+Local: `29/29` suites / `142/142` tests PASS, `tsc --noEmit` 0 errors, `expo-doctor` 20/20, `check:sdk` OK. Fast CI PASS (`52481300379`). Android 36 + SQLCipher runs (all on identical app code `2d1a3d8` = `8acb0e0`): `v042` = `52462494906`, real `v0.4.1 → v0.4.2` upgrade = `52464780710`, `phase41` = `52476783681`, `phase4` + `phase4-fresh-install-restore` = `52481297134`, `arm64-v8a` release build = `52492956101` (see `docs/PHASE_REPORTS/PHASE_4_1_FIXES.md`).
 
-| ID | Local | Android emulator | Physical phone |
+| ID | Local | Android 36 Emulator | Physical Phone |
 |---|---|---|---|
-| R01–R10 | PASS (`tests/db/v042BugfixAndGroups.test.ts`, `tests/ui/*`) | PASS (`52462494906`) | NOT RUN |
-| R11 Phase 4.1 regression | PASS | PASS (`52476783681`) | NOT RUN |
-| R12 v0.4.1→v0.4.2 upgrade | PASS (`schemaUpgradeV2ToV4`) | PASS (`52464780710`, versionCode 5→6, ciphertext) | NOT RUN |
-| R13 Phase 4 regression, swap rollback, fresh-install restore | PASS | see PHASE_4_1_FIXES.md (`52478412791`) | NOT RUN |
-| R14 PIN/biometric, SAF picker, notification delivery, third-party keyboards | n/a | NOT RUN | NOT RUN |
-| R15 ARM64 release build, diagnostics off, signing | n/a | see PHASE_4_1_FIXES.md | NOT RUN |
+| **R01–R10** (SafeArea modals, People/Work selection stability, salary history, overnight template, categories/tags cascade unarchive, Account Groups F02, duplicate-name disambiguation, 40 currencies + exact 3-decimal KWD isolation, DatePicker + localization, search/keyboard) | **PASS** (`tests/db/v042BugfixAndGroups.test.ts`, `tests/ui/*`) | **PASS** (`52462494906`, `1/1 Flow Passed in 6m 50s`, `CIPHERTEXT`, `0` ANRs) | **NOT RUN** |
+| **R11** Phase 4.1 regression (`U01–U23`, monthly register, analytics, budgets, obligations) | **PASS** | **PASS** (`52476783681` `phase41` + `52481297134` `phase4`, `0` ANRs) | **NOT RUN** |
+| **R12** Real `v0.4.1 → v0.4.2` in-place upgrade (`adb install -r` from `phase-4.1-v0.4.1-baseline`) | **PASS** (`tests/db/schemaUpgradeV2ToV4.test.ts`) | **PASS** (`52464780710`, `versionCode 5 → 6`, `CIPHERTEXT`, cold restart verified, `0` ANRs) | **NOT RUN** |
+| **R13** Encrypted backup/restore (same + fresh install), wrong-password/corrupt refusal, mid-swap rollback | **PASS** (`tests/security/backupRestoreAndLock.test.ts`) | **PASS** (`52481297134`: `phase4-integrated` `SWAP ROLLBACK OK` + `phase4-fresh-install-restore` cross-Keystore `86,812 B` `.swbak`, distinct DB SHA-256, `0` ANRs) | **NOT RUN** |
+| **R14** App Lock PIN/biometrics, Android SAF external picker, GRANTED OS notification delivery, third-party keyboards | Local service/UI unit only | **NOT RUN** (emulator lacks real biometric/SAF/granted-notification/third-party IME matrix) | **NOT RUN** |
+| **R15** Zero app ANRs/crashes, `arm64-v8a` build, compatible V2 signing, `test_diagnostics_enabled=0`, no secret leaks | **PASS** (`tests/config/workflowRules.test.ts`) | **PASS** (`52492956101`: `versionCode=6`, `arm64-v8a`, `test_diagnostics_enabled=0`, V2 cert `fac61745...3b9c`, SHA-256 `7bf0b858...6273`, `0` ANRs across all E2E runs) | **NOT RUN** (awaiting sideload) |

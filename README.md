@@ -3,7 +3,7 @@
 **Offline-first personal finance & shift/payroll application for Android**, built with **Expo SDK 58**, **React Native 0.88**, **strict TypeScript**, **immutable double-entry accounting**, and **SQLCipher at-rest encryption**.
 
 > **License & Status Notice:** ShiftWallet is **Source-Available (All Rights Reserved)** — *not* open source. See [`LICENSE`](./LICENSE) and [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md).  
-> **Active Engineering Preview (`v0.4.1`):** Phases 0–4.1 are verified locally (`27` Jest suites / `133` tests) and on Android 36 + SQLCipher (including full `U01–U23` UX acceptance, real in-place `v0.4.0 → v0.4.1` upgrade without data loss, integrated regression, cross-Keystore `.swbak` fresh-install restore, and `arm64-v8a` APK build); Phases 5–8 are planned and not yet started.
+> **Active Engineering Preview (`v0.4.2`):** Phases 0–4.1 + `v0.4.2` consolidated fixes are verified locally (`29` Jest suites / `142` tests) and on Android 36 + SQLCipher (including `R01–R15` acceptance, custom Account Groups `F02` / schema `v5`, 40 currencies with strict foreign-currency isolation & exact 3-decimal minor units, real in-place `v0.4.1 → v0.4.2` upgrade without data loss, Phase 4.1 & Phase 4 regression, cross-Keystore `.swbak` fresh-install restore, and `arm64-v8a` APK build with `0` app ANRs); Phases 5–8 are planned and not yet started.
 
 ---
 
@@ -35,20 +35,20 @@ app/                         Thin Expo Router tab wrappers (Home, Finance, Work,
 src/
  ├── core/                   Clock, deterministic IDs, single-flight concurrency, shift/payroll/rotation engines
  ├── domain/                 Integer minor-unit money math, balanced double-entry builders, invariants, Arabic/Latin search normalization
- ├── data/                   Forward-only SQLite migrations (v1 -> v4), official non-financial category/tag seed pack
+ ├── data/                   Forward-only SQLite migrations (v1 -> v5), official non-financial category/tag seed pack
  ├── platform/               Single-sourced DB paths, serialized SQLCipher driver (ExpoSqliteDriver), Android Keystore wrapper, SAF backup I/O
  ├── services/               Ledger, People/IOUs, Budgets, Refunds/Holds, Reconciliation, Work Core, Payroll,
  │                           Recurring Bills, Egyptian Gameya, Installments/Goals, Work Expenses, Forecast, Integrated Reports,
  │                           Encrypted .swbak Backup & Atomic Restore-to-New-File, App Lock
  ├── i18n/                   Explicit Arabic RTL / English LTR directionality & BiDi-isolated currency/date formatters
- └── features/ & ui/         Testable ScreenRoute modules, ActionSheetModal, LabeledField, keyboard-safe ScreenShell, ErrorBoundary
+ └── features/ & ui/         Testable ScreenRoute modules, ActionSheetModal (SafeArea), DatePickerField, CurrencyPickerModal, LabeledField, ScreenShell, ErrorBoundary
 ```
 
-### Key Implemented Features (`Phases 0–4.1`)
-- **Finance Core & Monthly Register:** Multi-account types (`Cash`, `Bank`, `E-Wallet`, `Savings`, `Card`) & multi-currency FX exchange (`postFxExchange`), expense/income/transfer + transfer fees, split categories, mixed-funding expenses, shared bills (`personal expense + receivable`), linked refunds, pending holds, append-only reversals (`Undo`), day-grouped monthly register with search/filters, and official bilingual parent/subcategory + tag management (`16` expense + `8` income parent trees).
-- **People, IOUs & Mutual Offset:** Per-person statements separating receivables and payables, plus explicit-consent mutual debt offset.
+### Key Implemented Features (`Phases 0–4.2`)
+- **Finance Core, Account Groups (`F02`) & Multi-Currency Ledger:** Custom collapsible Account Groups (organizational moves without journal mutation), multi-account types (`Cash`, `Bank`, `E-Wallet`, `Savings`, `Card`), searchable 40-currency picker with exact minor units (including 3-decimal `KWD` strictly isolated from book-currency totals), `account_id`-based disambiguation for identically named accounts, FX exchange (`postFxExchange`), expense/income/transfer + transfer fees, split categories, mixed-funding expenses, shared bills (`personal expense + receivable`), linked refunds, pending holds, append-only reversals (`Undo`), day-grouped monthly register with `DatePickerField` and search/filters, and official bilingual parent/subcategory + tag management (`16` expense + `8` income parent trees) with cascade unarchive.
+- **People, IOUs & Mutual Offset:** Per-person statements separating receivables and payables, race-free selection stability across multiple people, plus explicit-consent mutual debt offset.
 - **Obligations, Budgets & Egyptian Gameya:** Parent-category budget rollup (counting subcategories once), balance reconciliation sessions, idempotent recurring bills/subscriptions, savings goals, installment plans, and **Egyptian Gameya** (correctly modeling contributions as receivable before payout and remaining turns as liability after payout — never fake income/expense).
-- **Work Shifts & Payroll Subledger:** Multi-job employers, effective-dated pay rules (hourly / daily / monthly / mixed), overnight shifts crossing midnight with unpaid breaks, repeating shift rotations, leave balances, payroll finalization, advances/partial payouts with idempotent ledger linking, and a true 7-column weekday-aligned calendar with configurable week start (`Sat`/`Sun`/`Mon`).
+- **Work Shifts & Payroll Subledger:** Multi-job employers with stable selection across jobs, effective-dated pay rules (hourly / daily / monthly / mixed), overnight shifts crossing midnight with unpaid breaks, repeating shift rotations, leave balances, payroll finalization, advances/partial payouts with idempotent ledger linking, and a true 7-column weekday-aligned calendar with configurable week start (`Sat`/`Sun`/`Mon`).
 - **Integrated Reports & Non-Posting Cashflow Forecast:** Monthly/Yearly spending breakdown with horizontal bar charts, expandable subcategories, ledger drill-down, calendar-aware previous-period comparison, true net work profit & effective net hourly rate (flagging incomplete fixed-salary months transparently), and What-If cashflow scenarios that write zero ledger entries.
 
 ---
@@ -59,7 +59,7 @@ src/
 - **OS Keystore & App Lock:** 256-bit DB key and PIN hashes live strictly in Android Keystore (`expo-secure-store`), never inside SQLite `app_settings`. `android.allowBackup = false` disables silent cloud DB copies.
 - **Encrypted Portable Backups (`.swbak`):** `PBKDF2-HMAC-SHA256` + `AES-256-GCM` (`@noble/hashes`, `@noble/ciphers`) with SHA-256 manifest verification, Android SAF external folder export/import, and atomic restore-to-new-file with automatic `.previous` rollback on swap failure.
 - **Strict Real vs. Synthetic Isolation:** Separate `shiftwallet_real.db` (`REAL`) and `shiftwallet_demo.db` (`SYNTHETIC`) databases protected by immutable `database_identity` checks.
-- **Preview Signing Notice:** Preview APKs built in Phases 1–4.1 use the standard Android debug keystore for reproducible synthetic testing only — **do not store real financial data in debug-signed preview APKs** (see [`SECURITY.md`](./SECURITY.md)).
+- **Preview Signing Notice:** Preview APKs built in Phases 1–4.2 use the standard Android debug keystore for reproducible synthetic testing only — **do not store real financial data in debug-signed preview APKs** (see [`SECURITY.md`](./SECURITY.md)).
 
 ---
 
@@ -79,14 +79,14 @@ src/
 
 ShiftWallet enforces **real-database verification** (never shallow mocks of the accounting engine):
 
-- **Local Suite (`27` test suites / `133` tests):**
+- **Local Suite (`29` test suites / `142` tests):**
   - Domain math, double-entry invariants, shift/overnight/rotation & payroll engines
-  - Real SQLite persistence, forward migrations (`v1 → v2 → v3 → v4`), enum/FK enforcement, shared bills, FX, Gameya, recurring dedup, & mid-swap restore rollback fault injection
-  - UI route integration tests wired to real in-memory SQLite (`ScreenRoute` pattern), RTL/BiDi & keyboard regression tests
+  - Real SQLite persistence, forward migrations (`v1 → v2 → v3 → v4 → v5`), enum/FK enforcement, Account Groups, multi-currency isolation, shared bills, FX, Gameya, recurring dedup, & mid-swap restore rollback fault injection
+  - UI route integration tests wired to real in-memory SQLite (`ScreenRoute` pattern), RTL/BiDi, SafeArea modal, & keyboard regression tests
   - Static guards (`noNetwork.test.ts`, `maestroFlowIds.test.ts`, `workflowRules.test.ts`)
 - **Android Native + SQLCipher E2E (GitHub Actions Standard `ubuntu-latest` + KVM):**
   - Release APK build with R8 minification (`x86_64` for emulator, `arm64-v8a` for physical device verification), `apksigner` + `aapt2` + `libexpo-sqlite.so` checks
-  - Isolated Maestro E2E flows with cold-restart persistence, fresh-install cross-Keystore `.swbak` restore, on-device SQLCipher ciphertext verification (`check-encrypted-db.py`), and strict `logcat` ANR auditing
+  - Isolated Maestro E2E flows with cold-restart persistence, real in-place APK upgrade testing (`v0.4.1 → v0.4.2`), fresh-install cross-Keystore `.swbak` restore, on-device SQLCipher ciphertext verification (`check-encrypted-db.py`), and strict `logcat` ANR auditing
 
 ### Run Locally
 ```bash
@@ -108,7 +108,8 @@ npm run test:ci
 | **Phase 2** | Finance Core, People/IOUs, Budgets, SQLCipher, `.swbak` Backup & Fresh-Install Restore | PASS | **PASS** (4 isolated flows + cross-Keystore restore) | Completed (`phase-2-verified`) |
 | **Phase 3** | Work Core, Overnight Shifts, Rotations, Payroll Subledger, `arm64-v8a` Build | PASS | **PASS** (Payroll + idempotency + ARM64 verified) | Completed (`phase-3-verified`) |
 | **Phase 4** | Unified Home, Recurring Bills, Gameya, Work Profit, Forecast, Mid-Swap Rollback | PASS | **PASS** (Integrated + fresh restore + `v0.4.0` ARM64 APK) | Completed (`phase-4-verified`) |
-| **Phase 4.1** | RTL/BiDi Polish, Monthly Register, Categories/Tags Manager, Spending Charts & Drill-Down, True Calendar, App Lock Gate, Keyboard & Accounting Fixes (`B-018`–`B-022`) | **PASS (`133/133`)** | **PASS** (`U01–U23`, real `v0.4.0 → v0.4.1` in-place upgrade, integrated regression, cross-Keystore restore, `v0.4.1` ARM64 APK) | Verified (`v0.4.1` awaiting owner approval for Phase 5) |
+| **Phase 4.1** | RTL/BiDi Polish, Monthly Register, Categories/Tags Manager, Spending Charts & Drill-Down, True Calendar, App Lock Gate, Keyboard & Accounting Fixes (`B-018`–`B-022`) | **PASS (`133/133`)** | **PASS** (`U01–U23`, `v0.4.0 → v0.4.1` upgrade, regression, `v0.4.1` ARM64 APK) | Baseline (`phase-4.1-v0.4.1-baseline`) |
+| **Phase 4.2 (`v0.4.2`)** | Consolidated Bugfix & UX (`R01–R15`, Schema v5 Account Groups `F02`, SafeArea Modals, Stable People/Work Selection, 40 Currencies & 3-Decimal KWD Isolation, Cascade Unarchive, `DatePickerField`, `B-023`–`B-030`) | **PASS (`142/142`)** | **PASS** (`R01–R13/R15`, real `v0.4.1 → v0.4.2` upgrade, `phase41` + `phase4` + fresh restore, `v0.4.2` ARM64 APK, `0` ANRs; `R14` phone-only items tracked as `NOT RUN`) | Verified (`phase-4.2-v0.4.2-verified`, awaiting owner approval for Phase 5) |
 | **Phase 5** | Multi-Books, Bulk Edit/Rules, Encrypted Attachments, PDF/XLSX Export, `.ics`, 10k+ Perf | Not started | Not started | Planned ([`PHASE_5_TO_8_PLAN.md`](./docs/PHASE_5_TO_8_PLAN.md)) |
 | **Phase 6** | Money Manager `.mmbak` Read-Only Inspector, Dry-Run & Atomic Idempotent Importer | Not started | Not started | Planned (gated on owner approval) |
 | **Phase 7** | Optional Opt-In Cloud Backup, Calendar Sync, Conflict Queue, Smart Inbox/OCR | Not started | Not started | Planned |
@@ -120,7 +121,8 @@ npm run test:ci
 - [`SECURITY.md`](./SECURITY.md) — Threat model, cryptography, debug-keystore notice, vulnerability reporting
 - [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) — Open-source dependency licenses (including SQLCipher BSD-3-Clause)
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) & [`docs/DATABASE_SCHEMA.md`](./docs/DATABASE_SCHEMA.md) — System architecture and schema
-- [`docs/ENGINEERING_LESSONS.md`](./docs/ENGINEERING_LESSONS.md) & [`docs/BUGS.md`](./docs/BUGS.md) — Root-cause engineering log (`B-001`–`B-022`)
+- [`docs/ENGINEERING_LESSONS.md`](./docs/ENGINEERING_LESSONS.md) & [`docs/BUGS.md`](./docs/BUGS.md) — Root-cause engineering log (`B-001`–`B-030`)
+- [`docs/PHASE_REPORTS/PHASE_4_1_FIXES.md`](./docs/PHASE_REPORTS/PHASE_4_1_FIXES.md) — `v0.4.2` consolidated bugfix & UX report (`R01–R15`)
 - [`docs/UPGRADE_TEST_PLAN_0_4_0_TO_0_4_1.md`](./docs/UPGRADE_TEST_PLAN_0_4_0_TO_0_4_1.md) — Zero-data-loss upgrade verification plan
 - [`docs/PHASE_5_TO_8_PLAN.md`](./docs/PHASE_5_TO_8_PLAN.md) — Future phases planning roadmap
 
