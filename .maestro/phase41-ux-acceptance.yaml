@@ -531,9 +531,10 @@ appId: com.shiftwallet.app
     timeout: 15000
 - tapOn:
     id: diag-run-security-check
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: diag-verdict-pass
+    direction: DOWN
     timeout: 25000
 - scrollUntilVisible:
     element:

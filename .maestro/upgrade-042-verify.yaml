@@ -120,10 +120,11 @@ appId: com.shiftwallet.app
 - assertVisible: ".*0\\.4\\.3.*"
 - tapOn:
     id: diag-run-security-check
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       id: diag-verdict-pass
-    timeout: 20000
+    direction: DOWN
+    timeout: 25000
 - scrollUntilVisible:
     element:
       id: diag-ledger-balanced-pass
