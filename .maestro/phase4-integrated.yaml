@@ -278,11 +278,15 @@ appId: com.shiftwallet.app
     timeout: 15000
 - tapOn:
     id: work-add-reminder-btn
+# Swipe from a non-interactive text area (the shift summary row) so the page scrolls past the reminder button
+- swipe:
+    start: 50%, 66%
+    end: 50%, 25%
 - scrollUntilVisible:
-    element:
-      id: work-reminder-item
+    element: ".*PERMISSION_DENIED.*"
     direction: DOWN
     timeout: 15000
+    centerElement: true
 - assertVisible: ".*PERMISSION_DENIED.*"
 
 - scrollUntilVisible:
