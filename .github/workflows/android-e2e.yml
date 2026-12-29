@@ -173,13 +173,9 @@ jobs:
           log=artifacts/apk-reuse.txt
           : > "$log"
           reuse=no
-          auth_b64="$(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)"
-          remote="https://github.com/${GITHUB_REPOSITORY}.git"
           pointer_ref="refs/remotes/apk-pointer/tip"
 
-          if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
-            fetch --depth=1 \
-            "$remote" "+refs/heads/apk-pointer:${pointer_ref}" > artifacts/apk-pointer-fetch.log 2>&1; then
+          if git fetch --depth=1 origin "+refs/heads/apk-pointer:${pointer_ref}" > artifacts/apk-pointer-fetch.log 2>&1; then
             echo "pointer_ref=present" | tee -a "$log"
           else
             fetch_exit=$?
