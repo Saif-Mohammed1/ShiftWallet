@@ -26,6 +26,8 @@ export default function FinanceTab(): React.JSX.Element {
       obligationsGoals={context.obligationsGoals}
       workExpenses={context.workExpenses}
       workCore={context.workCore}
+      rulesAndBulk={context.rulesAndBulk}
+      attachments={context.attachments}
       bookId={context.bookId}
       locale={locale}
       revision={revision}

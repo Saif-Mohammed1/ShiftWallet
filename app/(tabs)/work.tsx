@@ -11,6 +11,8 @@ export default function WorkTab(): React.JSX.Element {
       payroll={context.payroll}
       ledger={context.ledger}
       reminders={context.reminders}
+      calendarIcs={context.calendarIcs}
+      onExportBytes={context.exportBytesToExternalDirectory}
       bookId={context.bookId}
       locale={locale}
       weekStartsOn={weekStartsOn}

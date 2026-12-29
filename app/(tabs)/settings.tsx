@@ -13,6 +13,7 @@ export default function SettingsTab(): React.JSX.Element {
     weekStartsOn,
     setWeekStartsOn,
     setPendingQuickAction,
+    switchActiveBook,
     reloadRuntime,
   } = useAppRuntime();
 
@@ -29,6 +30,7 @@ export default function SettingsTab(): React.JSX.Element {
       weekStartsOn={weekStartsOn}
       onChangeWeekStartsOn={setWeekStartsOn}
       onOpenCategories={handleOpenCategories}
+      onSwitchBook={switchActiveBook}
       onRestored={reloadRuntime}
     />
   );

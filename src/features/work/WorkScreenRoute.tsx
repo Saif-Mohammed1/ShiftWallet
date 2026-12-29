@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { strToU8 } from 'fflate';
 
 import {
   buildFourOnFourOffSequence,
@@ -29,6 +30,7 @@ import {
 import { formatMoneyDisplay } from '../../i18n/formatMoney';
 import type { AccountGroupRecord, AccountRecord, LedgerService } from '../../services/ledgerService';
 import type { ReminderRecord, ReminderService } from '../../services/phase4/reminderService';
+import type { CalendarIcsService } from '../../services/phase5/calendarIcsService';
 import type {
   PayAdjustmentKind,
   PayPeriodRecord,
@@ -63,6 +65,12 @@ export interface WorkScreenRouteProps {
   readonly payroll: PayrollService;
   readonly ledger: LedgerService;
   readonly reminders?: ReminderService;
+  readonly calendarIcs?: CalendarIcsService;
+  readonly onExportBytes?: (
+    fileName: string,
+    mimeType: string,
+    bytes: Uint8Array,
+  ) => Promise<{ readonly uri: string; readonly fileName: string } | null>;
   readonly bookId: string;
   readonly locale?: AppLocale;
   readonly weekStartsOn?: WeekStartDay;
@@ -111,6 +119,8 @@ export function WorkScreenRoute({
   payroll,
   ledger,
   reminders,
+  calendarIcs,
+  onExportBytes,
   bookId,
   locale = 'ar',
   weekStartsOn = 6,
@@ -254,6 +264,12 @@ export function WorkScreenRoute({
   const [editingShiftBreakId, setEditingShiftBreakId] = useState<string | null>(null);
   const [editShiftBreakInput, setEditShiftBreakInput] = useState('60');
   const [editShiftBreakIsPaid, setEditShiftBreakIsPaid] = useState(false);
+  const [shiftNoteInput, setShiftNoteInput] = useState('');
+  const [dayNoteInput, setDayNoteInput] = useState('');
+  const [sharePreviewText, setSharePreviewText] = useState<string | null>(null);
+  const [icsStatusText, setIcsStatusText] = useState<string | null>(null);
+  const [showIcsImport, setShowIcsImport] = useState(false);
+  const [icsImportInput, setIcsImportInput] = useState('');
 
   // Payroll period + receipt forms
   const [periodStartInput, setPeriodStartInput] = useState('2026-12-01');
@@ -433,6 +449,10 @@ export function WorkScreenRoute({
     [currency, currencyMinorUnit, locale],
   );
   const selectedDayCell = calendarCells.find((c) => c.localDate === selectedDate) ?? null;
+
+  useEffect(() => {
+    setDayNoteInput(selectedDayCell?.dayNote ?? '');
+  }, [selectedDate, selectedDayCell?.dayNote]);
 
   const notifyOk = (text: string) => setFeedback({ ok: true, text });
   const notifyErr = (err: unknown) => setFeedback({ ok: false, text: toUserErrorSentence(err, locale) });
@@ -909,7 +929,9 @@ export function WorkScreenRoute({
           plannedPaidBreakMin: shiftBreakSummary.paidBreakMin,
           allowOverlap: true,
           overlapReason: 'User scheduled shift',
+          note: shiftNoteInput.trim() || undefined,
         });
+        setShiftNoteInput('');
         await loadSelectedJobDetails(jobId);
         onDataChanged?.();
         notifyOk(
@@ -1036,6 +1058,141 @@ export function WorkScreenRoute({
         await loadSelectedJobDetails(jobId);
         onDataChanged?.();
         notifyOk(locale === 'ar' ? 'تم إلغاء سجل الإجازة / الغياب.' : 'Leave / absence cancelled.');
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleSaveDayNote = () =>
+    runExclusive(async () => {
+      const jobId = selectedJobIdRef.current;
+      if (!jobId) return;
+      try {
+        await workCore.upsertWorkDayNote({
+          bookId,
+          jobId,
+          localDate: selectedDate,
+          note: dayNoteInput,
+        });
+        await loadSelectedJobDetails(jobId);
+        onDataChanged?.();
+        notifyOk(
+          dayNoteInput.trim().length > 0
+            ? locale === 'ar'
+              ? 'تم حفظ ملاحظة اليوم.'
+              : 'Day note saved.'
+            : locale === 'ar'
+              ? 'تم مسح ملاحظة اليوم.'
+              : 'Day note cleared.',
+        );
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleClearDayNote = () =>
+    runExclusive(async () => {
+      const jobId = selectedJobIdRef.current;
+      if (!jobId) return;
+      try {
+        await workCore.deleteWorkDayNote(bookId, jobId, selectedDate);
+        setDayNoteInput('');
+        await loadSelectedJobDetails(jobId);
+        onDataChanged?.();
+        notifyOk(locale === 'ar' ? 'تم مسح ملاحظة اليوم.' : 'Day note cleared.');
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleSharePrivacySchedule = () =>
+    runExclusive(async () => {
+      const jobId = selectedJobIdRef.current;
+      if (!calendarIcs || !jobId) return;
+      try {
+        const res = await calendarIcs.buildPrivacySafeShareSchedule({
+          bookId,
+          jobId,
+          year: calYear,
+          month: calMonth,
+          locale,
+        });
+        setSharePreviewText(res.plainText);
+        try {
+          await Share.share({ message: res.plainText });
+        } catch {
+          // Non-fatal in headless/test environments
+        }
+        notifyOk(
+          locale === 'ar'
+            ? `تم تجهيز جدول مشاركة آمن بدون بيانات مالية (${res.shiftCount} وردية • ${res.leaveCount} إجازة).`
+            : `Privacy-safe schedule ready (${res.shiftCount} shifts • ${res.leaveCount} leaves, zero wage data).`,
+        );
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleExportIcs = () =>
+    runExclusive(async () => {
+      const jobId = selectedJobIdRef.current;
+      if (!calendarIcs) return;
+      try {
+        const lastDay = daysInMonth(calYear, calMonth);
+        const res = await calendarIcs.exportShiftsToIcs({
+          bookId,
+          jobId: jobId ?? undefined,
+          startDate: formatLocalDate(calYear, calMonth, 1),
+          endDate: formatLocalDate(calYear, calMonth, lastDay),
+        });
+        let savedPath = res.fileName;
+        if (onExportBytes) {
+          const picked = await onExportBytes(res.fileName, 'text/calendar', strToU8(res.icsText)).catch(
+            () => null,
+          );
+          if (picked) {
+            savedPath = picked.fileName;
+          }
+        }
+        setIcsStatusText(
+          locale === 'ar'
+            ? `تم تصدير ${res.eventCount} وردية بصيغة .ics (${savedPath}) بدون بيانات أجر.`
+            : `Exported ${res.eventCount} shift(s) to ${savedPath} (privacy-filtered).`,
+        );
+        notifyOk(
+          locale === 'ar'
+            ? `تم تجهيز ملف التقويم .ics (${res.eventCount} وردية).`
+            : `Prepared .ics calendar (${res.eventCount} shifts).`,
+        );
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleImportIcs = () =>
+    runExclusive(async () => {
+      const jobId = selectedJobIdRef.current;
+      if (!calendarIcs || !jobId || !icsImportInput.trim()) return;
+      try {
+        const res = await calendarIcs.importShiftsFromIcs({
+          bookId,
+          jobId,
+          icsText: icsImportInput,
+        });
+        await loadSelectedJobDetails(jobId);
+        onDataChanged?.();
+        setIcsImportInput('');
+        setShowIcsImport(false);
+        setIcsStatusText(
+          locale === 'ar'
+            ? `استيراد .ics: تمت إضافة ${res.importedCount} وردية • تم تخطي ${res.skippedDuplicateCount} مكررة.`
+            : `ICS Import: ${res.importedCount} added • ${res.skippedDuplicateCount} duplicates skipped.`,
+        );
+        notifyOk(
+          locale === 'ar'
+            ? `تم استيراد ${res.importedCount} وردية من .ics ومنع تكرار ${res.skippedDuplicateCount}.`
+            : `Imported ${res.importedCount} shift(s) from .ics (${res.skippedDuplicateCount} deduped).`,
+        );
       } catch (err) {
         notifyErr(err);
       }
@@ -1335,7 +1492,7 @@ export function WorkScreenRoute({
               ))}
             </View>
 
-            {/* True 7-Column Calendar Grid with exact leading blank cells */}
+            {/* True 7-Column Calendar Grid with color-coded Shift / Paid Leave / Sick / Unpaid Absence badges & Note dot */}
             <View
               testID="work-calendar-grid"
               style={[styles.calendarGrid, { flexDirection: rowDir }]}
@@ -1350,13 +1507,39 @@ export function WorkScreenRoute({
               {calendarCells.map((cell) => {
                 const isSelected = cell.localDate === selectedDate;
                 const isToday = cell.localDate === todayLocal;
-                const firstShift = cell.shifts[0];
-                const badgeColor = firstShift?.customColorHex ?? activeJob?.colorHex ?? '#6D28D9';
-                const badgeText = firstShift
-                  ? firstShift.customLabel ?? (firstShift.status === 'COMPLETED' ? '✓' : 'W')
-                  : cell.leaves.length > 0
-                    ? 'L'
-                    : '';
+                const firstShift = cell.shifts.find((s) => s.status !== 'CANCELLED');
+                const activeLeaves = cell.leaves.filter((l) => l.status !== 'CANCELLED');
+                const firstLeave = activeLeaves[0];
+                const firstLeaveType = firstLeave
+                  ? leaveBalances.find((lb) => lb.leaveType.id === firstLeave.leaveTypeId)
+                      ?.leaveType
+                  : undefined;
+
+                let badgeColor = activeJob?.colorHex ?? '#6D28D9';
+                let badgeText = '';
+                if (firstShift) {
+                  badgeColor =
+                    firstShift.status === 'COMPLETED'
+                      ? '#15803D'
+                      : (firstShift.customColorHex ?? activeJob?.colorHex ?? '#6D28D9');
+                  badgeText =
+                    firstShift.customLabel ?? (firstShift.status === 'COMPLETED' ? '✓' : 'W');
+                } else if (firstLeave) {
+                  if (firstLeaveType && !firstLeaveType.isPaid) {
+                    badgeColor = '#DC2626'; // Red: unpaid absence (deducted)
+                    badgeText = locale === 'ar' ? 'غ' : 'A';
+                  } else if (firstLeaveType?.code === 'SICK') {
+                    badgeColor = '#D97706'; // Amber: sick leave (paid)
+                    badgeText = locale === 'ar' ? 'م' : 'S';
+                  } else {
+                    badgeColor = '#0284C7'; // Blue: monthly rest / annual paid leave
+                    badgeText = locale === 'ar' ? 'إ' : 'L';
+                  }
+                }
+                const hasNote =
+                  Boolean(cell.dayNote && cell.dayNote.trim().length > 0) ||
+                  cell.shifts.some((s) => Boolean(s.note && s.note.trim().length > 0)) ||
+                  activeLeaves.some((l) => Boolean(l.note && l.note.trim().length > 0));
                 const extraCount = cell.shifts.length > 1 ? cell.shifts.length - 1 : 0;
                 return (
                   <View key={cell.localDate} style={styles.daySlot}>
@@ -1378,6 +1561,7 @@ export function WorkScreenRoute({
                         ]}
                       >
                         {cell.dayOfMonth}
+                        {hasNote ? '•' : ''}
                       </Text>
                       {badgeText !== '' && (
                         <View style={[styles.dayBadge, { backgroundColor: badgeColor }]}>
@@ -1392,12 +1576,12 @@ export function WorkScreenRoute({
               })}
             </View>
 
-            {/* Compact Legend */}
+            {/* Compact Color-Coded Legend */}
             <View style={[styles.legendRow, { flexDirection: rowDir }]}>
               <Text style={styles.legendText}>
                 {locale === 'ar'
-                  ? '● إطار أخضر: اليوم  •  بنفسجي: محدد  •  W: وردية  •  ✓: مكتملة  •  L: إجازة'
-                  : '● Teal border: Today  •  Purple: Selected  •  W: Shift  •  ✓: Done  •  L: Leave'}
+                  ? '● W: وردية  •  ✓ أخضر: مكتملة  •  إ أزرق: إجازة/راحة مدفوعة  •  م برتقالي: مرضية  •  غ أحمر: غياب بخصم  •  •: ملاحظة'
+                  : '● W: Shift  •  ✓ Green: Done  •  L Blue: Paid Leave  •  S Amber: Sick  •  A Red: Unpaid Absence  •  •: Note'}
               </Text>
             </View>
           </View>
@@ -1495,6 +1679,15 @@ export function WorkScreenRoute({
               </View>
             )}
 
+            <LabeledField
+              label={locale === 'ar' ? 'ملاحظة الوردية (اختياري)' : 'Shift Note (optional)'}
+              value={shiftNoteInput}
+              onChangeText={setShiftNoteInput}
+              placeholder={locale === 'ar' ? 'مثال: تبديل مع زميل / تكليف إضافي' : 'e.g. Shift swap / site note'}
+              locale={locale}
+              testID="work-shift-note-input"
+            />
+
             <View testID="work-add-shift-btn">
               <Pressable
                 accessibilityRole="button"
@@ -1541,6 +1734,11 @@ export function WorkScreenRoute({
                           ? `إجمالي ${(totalMin / 60).toFixed(1)} س • استراحة ${totalBreakMin} د (${paidBreakMin > 0 && unpaidMin === 0 ? 'مدفوعة' : 'غير مدفوعة'}) • عمل فعلي ${(actualWorkMin / 60).toFixed(1)} س`
                           : `Total ${(totalMin / 60).toFixed(1)}h • Break ${totalBreakMin}m (${paidBreakMin > 0 && unpaidMin === 0 ? 'Paid' : 'Unpaid'}) • Work ${(actualWorkMin / 60).toFixed(1)}h`}
                       </Text>
+                      {sh.note && sh.note.trim().length > 0 ? (
+                        <Text testID={`work-shift-note-text-${sh.id}`} style={[styles.caption, { textAlign: align }]}>
+                          {locale === 'ar' ? `ملاحظة: ${sh.note}` : `Note: ${sh.note}`}
+                        </Text>
+                      ) : null}
 
                       {isEditingThisBreak ? (
                         <View style={styles.listGap}>
@@ -1709,7 +1907,7 @@ export function WorkScreenRoute({
                   );
                 })}
 
-                {/* Day's recorded leaves/absences with 1-tap paid <-> unpaid conversion */}
+                {/* Day's recorded leaves/absences with 1-tap 4-way reclassification (Monthly Rest / Annual / Sick / Unpaid) */}
                 {selectedDayCell &&
                   selectedDayCell.leaves.filter((ev) => ev.status !== 'CANCELLED').length > 0 && (
                     <View style={styles.listGap}>
@@ -1728,6 +1926,9 @@ export function WorkScreenRoute({
                           const unpaidTarget = leaveBalances.find(
                             (lb) => !lb.leaveType.isPaid,
                           )?.leaveType;
+                          const otherLeaveTypes = leaveBalances
+                            .map((lb) => lb.leaveType)
+                            .filter((candidate) => candidate.id !== ev.leaveTypeId);
                           return (
                             <View key={ev.id} style={styles.infoBox}>
                               <Text style={[styles.detail, { textAlign: align }]}>
@@ -1735,6 +1936,11 @@ export function WorkScreenRoute({
                                   ? `${locale === 'ar' ? lt.nameAr : lt.nameEn} (${lt.isPaid ? (locale === 'ar' ? 'بلا خصم' : 'Paid') : locale === 'ar' ? 'بخصم' : 'Unpaid'})`
                                   : ev.status}
                               </Text>
+                              {ev.note && ev.note.trim().length > 0 ? (
+                                <Text style={[styles.caption, { textAlign: align }]}>
+                                  {locale === 'ar' ? `ملاحظة: ${ev.note}` : `Note: ${ev.note}`}
+                                </Text>
+                              ) : null}
                               <View style={[styles.row, { flexDirection: rowDir }]}>
                                 {lt && !lt.isPaid && paidTarget && (
                                   <Pressable
@@ -1771,11 +1977,73 @@ export function WorkScreenRoute({
                                   </Text>
                                 </Pressable>
                               </View>
+                              {otherLeaveTypes.length > 0 && (
+                                <View style={[styles.chipRow, { flexDirection: rowDir }]}>
+                                  {otherLeaveTypes.map((cand) => (
+                                    <Pressable
+                                      key={cand.id}
+                                      testID={`work-reclassify-to-${cand.code.toLowerCase()}-${ev.id}`}
+                                      disabled={busy}
+                                      onPress={() => void handleReclassifyLeave(ev.id, cand.id)}
+                                      style={styles.smallBtn}
+                                    >
+                                      <Text style={styles.smallBtnText}>
+                                        {locale === 'ar' ? `→ ${cand.nameAr}` : `→ ${cand.nameEn}`}
+                                      </Text>
+                                    </Pressable>
+                                  ))}
+                                </View>
+                              )}
                             </View>
                           );
                         })}
                     </View>
                   )}
+              </View>
+            )}
+
+            {/* Per-Day Freeform Note (works on ANY date: shift, leave, or empty off-day) */}
+            {selectedJobId && (
+              <View testID="work-day-note-card" style={styles.listGap}>
+                <Text style={[styles.subHeading, { textAlign: align }]}>
+                  {locale === 'ar'
+                    ? `ملاحظة يوم \u2066${selectedDate}\u2069`
+                    : `Day Note (${selectedDate})`}
+                </Text>
+                <LabeledField
+                  label={locale === 'ar' ? 'اكتب ملاحظة لهذا اليوم (تعمل حتى في أيام الراحة)' : 'Note for this day (works even on off days)'}
+                  value={dayNoteInput}
+                  onChangeText={setDayNoteInput}
+                  placeholder={locale === 'ar' ? 'مثال: غياب بعذر طبي / تسليم وردية / إذن خروج' : 'e.g. Excused absence / handover note'}
+                  locale={locale}
+                  testID="work-day-note-input"
+                />
+                <View style={[styles.row, { flexDirection: rowDir }]}>
+                  <Pressable
+                    testID="work-day-note-save-btn"
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={() => void handleSaveDayNote()}
+                    style={[styles.half, styles.secondaryBtn, busy && styles.buttonDisabled]}
+                  >
+                    <Text style={styles.secondaryBtnText}>
+                      {locale === 'ar' ? 'حفظ ملاحظة اليوم' : 'Save Day Note'}
+                    </Text>
+                  </Pressable>
+                  {selectedDayCell?.dayNote ? (
+                    <Pressable
+                      testID="work-day-note-clear-btn"
+                      accessibilityRole="button"
+                      disabled={busy}
+                      onPress={() => void handleClearDayNote()}
+                      style={styles.smallBtn}
+                    >
+                      <Text style={styles.smallBtnText}>
+                        {locale === 'ar' ? 'مسح' : 'Clear'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
               </View>
             )}
 
@@ -1818,6 +2086,93 @@ export function WorkScreenRoute({
                     </Pressable>
                   </View>
                 ))}
+              </View>
+            )}
+
+            {/* Phase 5: Privacy-Filtered Schedule Sharing (T43) & .ics Interoperability (T41) */}
+            {calendarIcs !== undefined && selectedJobId && (
+              <View testID="work-ics-share-card" style={styles.listGap}>
+                <Text style={[styles.subHeading, { textAlign: align }]}>
+                  {locale === 'ar'
+                    ? 'مشاركة الجدول وتقويم .ics (بدون بيانات مالية)'
+                    : 'Share Schedule & .ics Calendar (Privacy-Filtered)'}
+                </Text>
+                <View style={[styles.row, { flexDirection: rowDir }]}>
+                  <Pressable
+                    testID="work-share-privacy-btn"
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={() => void handleSharePrivacySchedule()}
+                    style={[styles.half, styles.secondaryBtn]}
+                  >
+                    <Text style={styles.secondaryBtnText}>
+                      {locale === 'ar' ? 'مشاركة جدول آمن' : 'Share Safe Schedule'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    testID="work-export-ics-btn"
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={() => void handleExportIcs()}
+                    style={[styles.half, styles.secondaryBtn]}
+                  >
+                    <Text style={styles.secondaryBtnText}>
+                      {locale === 'ar' ? 'تصدير .ics' : 'Export .ics'}
+                    </Text>
+                  </Pressable>
+                </View>
+                <Pressable
+                  testID="work-import-ics-toggle-btn"
+                  accessibilityRole="button"
+                  onPress={() => setShowIcsImport((v) => !v)}
+                  style={styles.smallBtn}
+                >
+                  <Text style={styles.smallBtnText}>
+                    {showIcsImport
+                      ? locale === 'ar'
+                        ? 'إخفاء استيراد .ics'
+                        : 'Hide .ics Import'
+                      : locale === 'ar'
+                        ? 'استيراد ورديات من نص .ics (بلا تكرار)'
+                        : 'Import Shifts from .ics Text (Deduped)'}
+                  </Text>
+                </Pressable>
+                {showIcsImport && (
+                  <View style={styles.listGap}>
+                    <LabeledField
+                      label={locale === 'ar' ? 'الصق محتوى ملف .ics هنا' : 'Paste .ics VCALENDAR content'}
+                      value={icsImportInput}
+                      onChangeText={setIcsImportInput}
+                      placeholder="BEGIN:VCALENDAR..."
+                      locale={locale}
+                      testID="work-import-ics-input"
+                    />
+                    <Pressable
+                      testID="work-import-ics-submit-btn"
+                      accessibilityRole="button"
+                      disabled={busy || !icsImportInput.trim()}
+                      onPress={() => void handleImportIcs()}
+                      style={[
+                        styles.button,
+                        (busy || !icsImportInput.trim()) && styles.buttonDisabled,
+                      ]}
+                    >
+                      <Text style={styles.buttonText}>
+                        {locale === 'ar' ? 'استيراد الورديات' : 'Import Shifts'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                )}
+                {icsStatusText && (
+                  <Text testID="work-ics-status" style={[styles.caption, { textAlign: align }]}>
+                    {icsStatusText}
+                  </Text>
+                )}
+                {sharePreviewText && (
+                  <View testID="work-share-preview" style={styles.infoBox}>
+                    <Text style={[styles.caption, { textAlign: align }]}>{sharePreviewText}</Text>
+                  </View>
+                )}
               </View>
             )}
           </View>

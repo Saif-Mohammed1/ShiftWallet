@@ -1,0 +1,363 @@
+appId: com.shiftwallet.app
+---
+# Phase 5 (v0.5.0) Android Native + SQLCipher E2E Acceptance Flow:
+# Verifies on real Android API 34 + SQLCipher:
+# 1. Finance: Create account + expense, open Auto-Categorization Rules Modal, create & apply rule,
+#    and Encrypted Attachment Vault save inside Transaction Detail!
+# 2. Work: Create Monthly Salary job, save per-day freeform note on calendar, generate
+#    Privacy-Safe Shareable Schedule (zero wage/salary leak), and export .ics calendar!
+# 3. Settings: Encrypted .swbak v2 backup creation (bundling encrypted attachments),
+#    Multi-Book create & switch isolation (0.00 USD), SQLCipher + Balanced Ledger check (v0.5.0),
+#    and cold restart persistence!
+
+- launchApp:
+    clearState: true
+    stopApp: true
+- tapOn:
+    text: "Close app"
+    optional: true
+
+# Wait for Unified Home
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 30000
+
+# =========================================================
+# 1. FINANCE: Account + Expense + Auto Rules + Encrypted Attachment
+# =========================================================
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: finance-available-liquid
+    timeout: 15000
+
+# Create Cash Account with 2000 EGP opening balance
+- tapOn:
+    id: finance-add-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-account-modal
+    timeout: 10000
+- tapOn:
+    id: finance-account-name-input
+- inputText: "CashP5"
+- scrollUntilVisible:
+    element:
+      id: finance-opening-balance-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-opening-balance-input
+- inputText: "2000"
+- tapOn:
+    id: finance-create-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+- assertVisible: ".*2,000\\.00 EGP.*"
+
+# Post an expense with note "UberClientTrip"
+- tapOn:
+    id: finance-add-txn-btn
+- extendedWaitUntil:
+    visible:
+      id: txn-form-modal
+    timeout: 10000
+- tapOn:
+    id: txn-amount-input
+- inputText: "75"
+- scrollUntilVisible:
+    element:
+      id: txn-note-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-note-input
+- inputText: "UberClientTrip"
+- tapOn:
+    id: txn-save-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+
+# Open Auto-Categorization Rules Manager, create rule, preview & apply retroactively
+- scrollUntilVisible:
+    element:
+      id: finance-open-rules-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-open-rules-btn
+- extendedWaitUntil:
+    visible:
+      id: rules-manager-modal
+    timeout: 10000
+- tapOn:
+    id: rule-name-input
+- inputText: "UberRule"
+- tapOn:
+    id: rule-pattern-input
+- inputText: "UberClient"
+- scrollUntilVisible:
+    element:
+      id: rule-create-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: rule-create-btn
+- extendedWaitUntil:
+    visible:
+      id: rules-feedback-ok
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: rule-preview-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: rule-preview-btn
+- extendedWaitUntil:
+    visible:
+      id: rule-preview-box
+    timeout: 10000
+- tapOn:
+    id: rule-apply-all-btn
+- extendedWaitUntil:
+    visible:
+      id: rules-feedback-ok
+    timeout: 10000
+- tapOn:
+    id: modal-close-btn
+
+# Open Transaction Detail & attach an encrypted receipt into the AES-256-GCM vault
+- scrollUntilVisible:
+    element: ".*UberClientTrip.*"
+    direction: DOWN
+    timeout: 10000
+- tapOn: ".*UberClientTrip.*"
+- extendedWaitUntil:
+    visible:
+      id: finance-txn-detail-modal
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: txn-attach-receipt-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-attach-receipt-input
+- inputText: "Receipt#75EGP-Encrypted"
+- scrollUntilVisible:
+    element:
+      id: txn-attach-receipt-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: txn-attach-receipt-btn
+- extendedWaitUntil:
+    visible: ".*receipt_.*"
+    timeout: 10000
+- tapOn:
+    id: modal-close-btn
+
+# =========================================================
+# 2. WORK: Job + Per-Day Calendar Note + Privacy Share + .ics Export
+# =========================================================
+- tapOn:
+    id: tab-work
+- extendedWaitUntil:
+    visible:
+      id: work-section-jobs
+    timeout: 15000
+- tapOn:
+    id: work-section-jobs
+- extendedWaitUntil:
+    visible:
+      id: work-open-create-job-btn
+    timeout: 10000
+- tapOn:
+    id: work-open-create-job-btn
+- extendedWaitUntil:
+    visible:
+      id: work-create-job-modal
+    timeout: 10000
+- tapOn:
+    id: work-job-title-input
+- inputText: "OpsTeamP5"
+- tapOn:
+    id: work-job-employer-input
+- inputText: "CairoOps"
+- tapOn:
+    id: work-wage-monthly
+- scrollUntilVisible:
+    element:
+      id: work-job-rate-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-job-rate-input
+- inputText: "6000"
+- tapOn:
+    id: work-create-job-btn
+- extendedWaitUntil:
+    visible:
+      id: work-feedback-ok
+    timeout: 15000
+
+# Switch to Calendar, save per-day note, generate Privacy Share & export .ics
+- tapOn:
+    id: work-section-calendar
+- extendedWaitUntil:
+    visible:
+      id: work-calendar-weekdays
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: work-day-note-input
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: work-day-note-input
+- inputText: "DailyHandoverNote"
+- scrollUntilVisible:
+    element:
+      id: work-day-note-save-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-day-note-save-btn
+- extendedWaitUntil:
+    visible:
+      id: work-feedback-ok
+    timeout: 10000
+
+- scrollUntilVisible:
+    element:
+      id: work-share-privacy-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: work-share-privacy-btn
+- extendedWaitUntil:
+    visible:
+      id: work-ics-status
+    timeout: 10000
+- tapOn:
+    id: work-export-ics-btn
+- extendedWaitUntil:
+    visible:
+      id: work-ics-status
+    timeout: 10000
+
+# =========================================================
+# 3. SETTINGS: Encrypted .swbak v2 Backup + Multi-Book Isolation + SQLCipher Check
+# =========================================================
+- tapOn:
+    id: tab-settings
+- extendedWaitUntil:
+    visible:
+      id: settings-books-toggle-btn
+    timeout: 15000
+
+# Create .swbak v2 backup bundling the encrypted attachment
+- scrollUntilVisible:
+    element:
+      id: backup-password-input
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: backup-password-input
+- inputText: "Phase5Pass#2026"
+- scrollUntilVisible:
+    element:
+      id: backup-create-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: backup-create-btn
+- extendedWaitUntil:
+    visible:
+      id: backup-create-status-ok
+    timeout: 20000
+
+# Multi-Book: create an isolated USD book & switch to it
+- scrollUntilVisible:
+    element:
+      id: settings-books-toggle-btn
+    direction: UP
+    timeout: 15000
+- tapOn:
+    id: settings-books-toggle-btn
+- scrollUntilVisible:
+    element:
+      id: settings-new-book-name-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: settings-new-book-name-input
+- inputText: "SideBookP5"
+- tapOn: "USD"
+- scrollUntilVisible:
+    element:
+      id: settings-create-book-btn
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: settings-create-book-btn
+- extendedWaitUntil:
+    visible:
+      id: settings-book-feedback
+    timeout: 10000
+
+# Verify isolated new book starts at 0.00 USD on Home!
+- tapOn:
+    id: tab-home
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 15000
+- assertVisible: ".*0\\.00 USD.*"
+
+# Run SQLCipher + Balanced Ledger security check on Settings (v0.5.0)
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: diag-run-security-check
+    direction: DOWN
+    timeout: 15000
+- assertVisible: ".*0\\.5\\.0.*"
+- tapOn:
+    id: diag-run-security-check
+- scrollUntilVisible:
+    element:
+      id: diag-verdict-pass
+    direction: DOWN
+    timeout: 25000
+- scrollUntilVisible:
+    element:
+      id: diag-ledger-balanced-pass
+    direction: DOWN
+    timeout: 10000
+- assertVisible:
+    id: diag-header-encrypted
+- assertVisible:
+    id: diag-wrong-key-pass
+- assertVisible:
+    id: diag-isolation-pass
+- assertVisible:
+    id: diag-ledger-balanced-pass
+
+# Cold restart -> active isolated USD book persists!
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 30000
+- assertVisible: ".*0\\.00 USD.*"

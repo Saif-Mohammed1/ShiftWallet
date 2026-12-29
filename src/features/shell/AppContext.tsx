@@ -44,6 +44,7 @@ export interface AppRuntimeState {
   readonly consumePendingQuickAction: () => PendingQuickAction | null;
   readonly revision: number;
   readonly notifyDataChanged: () => void;
+  readonly switchActiveBook?: (nextBookId: string) => Promise<void>;
   readonly reloadRuntime: () => void;
 }
 
@@ -89,6 +90,7 @@ export function AppBootstrapProvider({
   const [pendingQuickAction, setPendingQuickAction] = useState<PendingQuickAction | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [bootCtx, setBootCtx] = useState<BootstrappedAppContext | null>(null);
+  const [activeBookId, setActiveBookId] = useState<string | null>(null);
   const [bootError, setBootError] = useState<unknown>(null);
   const [revision, setRevision] = useState(0);
 
@@ -109,6 +111,16 @@ export function AppBootstrapProvider({
   const appStateRef = useRef<string>(AppState.currentState ?? 'active');
 
   const notifyDataChanged = useCallback(() => {
+    setRevision((n) => n + 1);
+  }, []);
+
+  const switchActiveBook = useCallback(async (nextBookId: string) => {
+    const ctx = currentCtxRef.current;
+    if (ctx?.books) {
+      await ctx.books.setPersistedActiveBookId(nextBookId);
+    }
+    setActiveBookId(nextBookId);
+    setLedgerNavFilter(null);
     setRevision((n) => n + 1);
   }, []);
 
@@ -171,6 +183,7 @@ export function AppBootstrapProvider({
         }
         currentCtxRef.current = result;
         setBootCtx(result);
+        setActiveBookId(result.bookId);
         setRevision((n) => n + 1);
         await checkLockState(result);
         if (!mountedRef.current || activeRunIdRef.current !== runId) return;
@@ -350,10 +363,15 @@ export function AppBootstrapProvider({
     );
   }
 
+  const effectiveContext: BootstrappedAppContext =
+    activeBookId && activeBookId !== bootCtx.bookId
+      ? { ...bootCtx, bookId: activeBookId }
+      : bootCtx;
+
   return (
     <AppRuntimeContext.Provider
       value={{
-        context: bootCtx,
+        context: effectiveContext,
         locale,
         setLocale,
         weekStartsOn,
@@ -366,6 +384,7 @@ export function AppBootstrapProvider({
         consumePendingQuickAction,
         revision,
         notifyDataChanged,
+        switchActiveBook,
         reloadRuntime: startBootstrap,
       }}
     >

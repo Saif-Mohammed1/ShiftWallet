@@ -6,6 +6,7 @@ import { UuidGenerator } from '../../core/domain/ids';
 import { ensureDatabaseIdentity, runMigrations } from '../../data/db/migrator';
 import { LATEST_SCHEMA_VERSION, MIGRATIONS } from '../../data/migrations';
 import {
+  base64ToBytes,
   createDatabaseSnapshot,
   inspectSwbakManifest,
   openEncryptedSwbak,
@@ -32,6 +33,11 @@ import {
 } from '../../services/phase4/reminderService';
 import { ScheduleService } from '../../services/phase4/scheduleService';
 import { WorkExpenseService } from '../../services/phase4/workExpenseService';
+import { AttachmentVaultService } from '../../services/phase5/attachmentVaultService';
+import { BookService } from '../../services/phase5/bookService';
+import { CalendarIcsService } from '../../services/phase5/calendarIcsService';
+import { RichExportService } from '../../services/phase5/richExportService';
+import { RulesAndBulkService } from '../../services/phase5/rulesAndBulkService';
 import { ReconciliationService } from '../../services/reconciliationService';
 import { RefundHoldService } from '../../services/refundHoldService';
 import { AppLockService } from '../../services/security/appLockService';
@@ -43,6 +49,7 @@ import {
 } from '../../services/security/encryptionKeyManager';
 import { PayrollService } from '../../services/work/payrollService';
 import { WorkCoreService } from '../../services/work/workCoreService';
+import { nativeAttachmentStorageGateway } from './attachmentFiles';
 import {
   deviceRestoreFileGateway,
   listSwbakFiles,
@@ -112,6 +119,12 @@ export interface BootstrappedAppContext {
   readonly forecast: ForecastService;
   readonly reports: IntegratedReportsService;
   readonly reminders: ReminderService;
+  // Phase 5 Power Services (optional on interface to preserve older test fixtures)
+  readonly books?: BookService;
+  readonly rulesAndBulk?: RulesAndBulkService;
+  readonly attachments?: AttachmentVaultService;
+  readonly richExporter?: RichExportService;
+  readonly calendarIcs?: CalendarIcsService;
   readonly bookId: string;
   readonly verifyEncryptionAtRest: () => Promise<EncryptionVerificationReport>;
   readonly runSwapRollbackSelfTest: () => Promise<SwapRollbackSelfTestReport>;
@@ -123,6 +136,11 @@ export interface BootstrappedAppContext {
     password: string,
     label?: string,
   ) => Promise<{ readonly uri: string; readonly fileName: string; readonly manifest: SwbakManifest; readonly bytesLength: number } | null>;
+  readonly exportBytesToExternalDirectory?: (
+    fileName: string,
+    mimeType: string,
+    bytes: Uint8Array,
+  ) => Promise<{ readonly uri: string; readonly fileName: string } | null>;
   readonly pickExternalBackupFile: () => Promise<{ readonly uri: string; readonly fileName: string } | null>;
   readonly listBackups: () => readonly BackupFileInfo[];
   readonly inspectBackupFile: (uri: string) => Promise<SwbakManifest>;
@@ -233,10 +251,25 @@ export async function bootstrapEncryptedDatabase(
       reminders,
     );
 
+    // Phase 5 Power Services
+    const books = new BookService(driver, clock, ids);
+    const rulesAndBulk = new RulesAndBulkService(driver, ledger, clock, ids);
+    const attachments = new AttachmentVaultService(
+      driver,
+      nativeAttachmentStorageGateway,
+      () => encryptionKeyHex,
+      nativeRandomBytes,
+      clock,
+      ids,
+    );
+    const richExporter = new RichExportService(driver, ledger, budgets, reports, clock);
+    const calendarIcs = new CalendarIcsService(driver, workCore, clock, ids);
+
     const book = await ledger.bootstrapBook();
     // Phase 4.1 (UX-13): Auto-seed official non-financial categories & tags idempotently.
     // Strictly ZERO accounts and ZERO transactions are created.
     await ledger.applyMoneyManagerSeedPack(book.id, 'EGP', { includeStarterAccounts: false });
+    const activeBookId = await books.getPersistedActiveBookId(book.id);
     await driver.execute('PRAGMA wal_checkpoint(TRUNCATE);');
 
     const verifyEncryptionAtRest = async (): Promise<EncryptionVerificationReport> => {
@@ -415,7 +448,10 @@ export async function bootstrapEncryptedDatabase(
 
     const createEncryptedBackup = async (password: string, label = 'shiftwallet') => {
       const createdAtUtc = clock.nowIso();
-      const snapshot = await createDatabaseSnapshot(driver, createdAtUtc);
+      const portableAttachments = await attachments.exportAllForPortableBackup().catch(() => []);
+      const snapshot = await createDatabaseSnapshot(driver, createdAtUtc, {
+        attachments: portableAttachments,
+      });
       const sealed = await sealEncryptedSwbak(snapshot, password, nativeRandomBytes);
       const targetUri = swbakFilePath(createdAtUtc, label);
       const writtenUri = writeSwbakFile(sealed.bytes, targetUri);
@@ -428,7 +464,10 @@ export async function bootstrapEncryptedDatabase(
 
     const exportBackupToExternalDirectory = async (password: string, label = 'shiftwallet') => {
       const createdAtUtc = clock.nowIso();
-      const snapshot = await createDatabaseSnapshot(driver, createdAtUtc);
+      const portableAttachments = await attachments.exportAllForPortableBackup().catch(() => []);
+      const snapshot = await createDatabaseSnapshot(driver, createdAtUtc, {
+        attachments: portableAttachments,
+      });
       const sealed = await sealEncryptedSwbak(snapshot, password, nativeRandomBytes);
       const pickedDir = await Directory.pickDirectoryAsync();
       if (!pickedDir || !pickedDir.uri) {
@@ -443,6 +482,23 @@ export async function bootstrapEncryptedDatabase(
         fileName,
         manifest: sealed.manifest,
         bytesLength: sealed.bytes.byteLength,
+      };
+    };
+
+    const exportBytesToExternalDirectory = async (
+      fileName: string,
+      mimeType: string,
+      bytes: Uint8Array,
+    ) => {
+      const pickedDir = await Directory.pickDirectoryAsync();
+      if (!pickedDir || !pickedDir.uri) {
+        return null;
+      }
+      const targetFile = pickedDir.createFile(fileName, mimeType);
+      targetFile.writeSync(bytes);
+      return {
+        uri: targetFile.uri,
+        fileName,
       };
     };
 
@@ -483,7 +539,7 @@ export async function bootstrapEncryptedDatabase(
       const newPath = `${dbPath}.restore-new`;
       const previousPath = `${dbPath}.previous`;
 
-      return restoreSnapshotToNewDatabase(snapshot, dbPath, newPath, previousPath, {
+      const restoreResult = await restoreSnapshotToNewDatabase(snapshot, dbPath, newPath, previousPath, {
         files: deviceRestoreFileGateway,
         expectedVersion: LATEST_SCHEMA_VERSION,
         now: () => clock.nowIso(),
@@ -497,6 +553,37 @@ export async function bootstrapEncryptedDatabase(
           return new ExpoSqliteDriver(h.db);
         },
       });
+
+      // 3. Re-encrypt portable `.swbak` v2 attachments under this device's Keystore master key
+      if (snapshot.attachments && snapshot.attachments.length > 0) {
+        const reopened = await openDatabaseAtPath(dbPath, {
+          encryptionKeyHex,
+          requireSqlCipher: true,
+          useNewConnection: true,
+        });
+        const reopenedDriver = new ExpoSqliteDriver(reopened.db);
+        try {
+          const vault = new AttachmentVaultService(
+            reopenedDriver,
+            nativeAttachmentStorageGateway,
+            () => encryptionKeyHex,
+            nativeRandomBytes,
+            clock,
+            ids,
+          );
+          await vault.importFromPortableBackup(
+            snapshot.attachments.map((a) => ({
+              id: a.id,
+              sha256: a.sha256,
+              plaintextBytes: base64ToBytes(a.contentBase64),
+            })),
+          );
+        } finally {
+          await reopenedDriver.close().catch(() => undefined);
+        }
+      }
+
+      return restoreResult;
     };
 
     return {
@@ -523,11 +610,17 @@ export async function bootstrapEncryptedDatabase(
       forecast,
       reports,
       reminders,
-      bookId: book.id,
+      books,
+      rulesAndBulk,
+      attachments,
+      richExporter,
+      calendarIcs,
+      bookId: activeBookId,
       verifyEncryptionAtRest,
       runSwapRollbackSelfTest,
       createEncryptedBackup,
       exportBackupToExternalDirectory,
+      exportBytesToExternalDirectory,
       pickExternalBackupFile,
       listBackups: listSwbakFiles,
       inspectBackupFile,

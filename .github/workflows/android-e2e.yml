@@ -28,6 +28,7 @@ on:
         default: 'phase41'
         type: choice
         options:
+          - phase5
           - v042
           - upgrade-041-to-042
           - phase41
@@ -63,10 +64,10 @@ env:
   APP_ID: com.shiftwallet.app
   APK_PATH: android/app/build/outputs/apk/release/app-release.apk
   GRADLE_USER_HOME: /home/runner/.gradle
-  DEFAULT_FLOW: v042
+  DEFAULT_FLOW: phase5
   TARGET_ABI: ${{ inputs.abi || 'x86_64' }}
   INPUT_MODE: ${{ inputs.mode || 'full-e2e' }}
-  INPUT_FLOW: ${{ inputs.flow || 'v042' }}
+  INPUT_FLOW: ${{ inputs.flow || 'phase5' }}
 
 concurrency:
   group: android-e2e-${{ github.ref }}
@@ -98,7 +99,7 @@ jobs:
             *) echo "FAIL: unsupported INPUT_MODE=${INPUT_MODE}"; exit 1 ;;
           esac
           case "${INPUT_FLOW}" in
-            v042|upgrade-041-to-042|phase41|phase4|phase3|all|upgrade-040-to-041|phase2-sqlcipher-smoke|phase2-finance-people-budgets|phase2-backup-restore) ;;
+            phase5|v042|upgrade-041-to-042|phase41|phase4|phase3|all|upgrade-040-to-041|phase2-sqlcipher-smoke|phase2-finance-people-budgets|phase2-backup-restore) ;;
             *) echo "FAIL: unsupported INPUT_FLOW=${INPUT_FLOW}"; exit 1 ;;
           esac
 
@@ -614,6 +615,9 @@ jobs:
           }
 
           case "$target_flow" in
+            phase5)
+              run_isolated ".maestro/phase5-power-features.yaml"
+              ;;
             v042)
               run_isolated ".maestro/v042-bugfix-acceptance.yaml"
               ;;

@@ -109,7 +109,7 @@ appId: com.shiftwallet.app
 - assertVisible: ".*1,000\\.00 EGP.*"
 - assertVisible: ".*5,000\\.00 EGP.*"
 
-# 5. Settings SQLCipher security & balanced ledger check after upgrade (v0.4.3)
+# 5. Settings SQLCipher security & balanced ledger check after upgrade (v0.5.0)
 - tapOn:
     id: tab-settings
 - scrollUntilVisible:
@@ -117,7 +117,7 @@ appId: com.shiftwallet.app
       id: diag-run-security-check
     direction: DOWN
     timeout: 15000
-- assertVisible: ".*0\\.4\\.3.*"
+- assertVisible: ".*0\\.5\\.0.*"
 - tapOn:
     id: diag-run-security-check
 - scrollUntilVisible:

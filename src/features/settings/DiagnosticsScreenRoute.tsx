@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import appConfig from '../../../app.json';
 import { rowDirectionForLocale, textAlignForLocale, writingDirectionForLocale } from '../../i18n/direction';
-import type { AppLocale, WeekStartDay } from '../../i18n/formatDate';
+import { getTodayLocalDate, type AppLocale, type WeekStartDay } from '../../i18n/formatDate';
 import type { BackupFileInfo } from '../../platform/native/backupFiles';
 import type {
   BootstrappedAppContext,
@@ -11,6 +11,7 @@ import type {
   SwapRollbackSelfTestReport,
 } from '../../platform/native/bootstrap';
 import type { SwbakManifest } from '../../services/backup/backupPackage';
+import type { BookRecord } from '../../services/phase5/bookService';
 import { LabeledField } from '../../ui/components/LabeledField';
 import { ScreenShell } from '../../ui/components/ScreenShell';
 import { safeDiagnosticCode, toUserErrorSentence } from '../../ui/errors/errorSentence';
@@ -24,14 +25,15 @@ export interface DiagnosticsScreenRouteProps {
   readonly weekStartsOn?: WeekStartDay;
   readonly onChangeWeekStartsOn?: (next: WeekStartDay) => void;
   readonly onOpenCategories?: () => void;
+  readonly onSwitchBook?: (bookId: string) => Promise<void>;
   readonly onRestored?: () => void;
   /** Optional explicit override for tests; defaults to `runtime.showTestDiagnostics`. */
   readonly showTestDiagnostics?: boolean;
 }
 
 /**
- * Phase 4.1 User-Friendly Settings, Preferences, App Lock, Encrypted `.swbak` Backup/Restore,
- * CSV/JSON Export, and Bottom Diagnostics (§9 / U10 / U11).
+ * Phase 4.1–5 User-Friendly Settings, Multi-Book Manager, Preferences, App Lock,
+ * Encrypted `.swbak` v2 Backup/Restore, Rich Export (CSV/JSON/Excel .xlsx/PDF), and Bottom Diagnostics.
  *
  * Diagnostic key fingerprints and fault-injection self-tests remain strictly gated to test builds.
  */
@@ -42,6 +44,7 @@ export function DiagnosticsScreenRoute({
   weekStartsOn = 6,
   onChangeWeekStartsOn,
   onOpenCategories,
+  onSwitchBook,
   onRestored,
   showTestDiagnostics,
 }: DiagnosticsScreenRouteProps): React.JSX.Element {
@@ -50,6 +53,15 @@ export function DiagnosticsScreenRoute({
   const [swapSelfTest, setSwapSelfTest] = useState<SwapRollbackSelfTestReport | null>(null);
   const [ledgerBalanced, setLedgerBalanced] = useState<boolean | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+
+  // Phase 5 Multi-Book state
+  const [bookList, setBookList] = useState<readonly BookRecord[]>([]);
+  const [booksExpanded, setBooksExpanded] = useState(false);
+  const [newBookName, setNewBookName] = useState('');
+  const [newBookCurrency, setNewBookCurrency] = useState('EGP');
+  const [bookFeedback, setBookFeedback] = useState<{ readonly ok: boolean; readonly text: string } | null>(
+    null,
+  );
 
   // Encrypted .swbak Backup & Restore state
   const [backupPassword, setBackupPassword] = useState('');
@@ -86,13 +98,24 @@ export function DiagnosticsScreenRoute({
     }
   }, [runtime]);
 
+  const refreshBooks = useCallback(async () => {
+    if (!runtime.books) return;
+    try {
+      const list = await runtime.books.listBooks(false);
+      setBookList(list);
+    } catch {
+      setBookList([]);
+    }
+  }, [runtime.books]);
+
   useEffect(() => {
     refreshBackups();
+    void refreshBooks();
     void runtime.appLock.isLockEnabled().then(setLockEnabled).catch(() => setLockEnabled(false));
     if (typeof runtime.appLock.isBiometricEnabled === 'function') {
       void runtime.appLock.isBiometricEnabled().then(setBiometricWanted).catch(() => setBiometricWanted(false));
     }
-  }, [refreshBackups, runtime]);
+  }, [refreshBackups, refreshBooks, runtime]);
 
   const activeBackupTargetUri = pickedExternalFile?.uri ?? backups[0]?.uri ?? null;
   const activeBackupTargetLabel =
@@ -291,6 +314,148 @@ export function DiagnosticsScreenRoute({
     [locale, runExclusive, runtime],
   );
 
+  const handleExportXlsx = useCallback(
+    () =>
+      runExclusive(async () => {
+        if (!runtime.richExporter) return;
+        try {
+          const xlsx = await runtime.richExporter.exportBookXlsx(runtime.bookId);
+          let savedLabel = xlsx.fileName;
+          if (runtime.exportBytesToExternalDirectory) {
+            const picked = await runtime
+              .exportBytesToExternalDirectory(
+                xlsx.fileName,
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                xlsx.bytes,
+              )
+              .catch(() => null);
+            if (picked) savedLabel = picked.fileName;
+          }
+          setExportStatus(
+            locale === 'ar'
+              ? `تم تجهيز Excel (.xlsx): ${savedLabel} (${xlsx.sheetNames.length} أوراق • ${xlsx.bytes.byteLength} بايت).`
+              : `Excel (.xlsx) ready: ${savedLabel} (${xlsx.sheetNames.length} sheets • ${xlsx.bytes.byteLength} B).`,
+          );
+        } catch (err) {
+          setExportStatus(`${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`);
+        }
+      }),
+    [locale, runExclusive, runtime],
+  );
+
+  const handleExportPdf = useCallback(
+    () =>
+      runExclusive(async () => {
+        if (!runtime.richExporter) return;
+        try {
+          const today = getTodayLocalDate();
+          const ym = today.slice(0, 7);
+          const [y, m] = ym.split('-').map(Number);
+          const lastDay = new Date(Date.UTC(y || 2026, m || 12, 0)).getUTCDate();
+          const startDate = `${ym}-01`;
+          const endDate = `${ym}-${String(lastDay).padStart(2, '0')}`;
+          const pdf = await runtime.richExporter.exportMonthlyStatementPdf({
+            bookId: runtime.bookId,
+            startDate,
+            endDate,
+            locale,
+          });
+          let savedLabel = pdf.pdfFileName;
+          if (runtime.exportBytesToExternalDirectory) {
+            const picked = await runtime
+              .exportBytesToExternalDirectory(pdf.pdfFileName, 'application/pdf', pdf.pdfBytes)
+              .catch(() => null);
+            if (picked) savedLabel = picked.fileName;
+          }
+          setExportStatus(
+            locale === 'ar'
+              ? `تم تجهيز كشف الحساب PDF: ${savedLabel} (${pdf.pageCount} صفحة • ${pdf.pdfBytes.byteLength} بايت).`
+              : `PDF Statement ready: ${savedLabel} (${pdf.pageCount} page(s) • ${pdf.pdfBytes.byteLength} B).`,
+          );
+        } catch (err) {
+          setExportStatus(`${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`);
+        }
+      }),
+    [locale, runExclusive, runtime],
+  );
+
+  const handleCreateBook = useCallback(
+    () =>
+      runExclusive(async () => {
+        if (!runtime.books) return;
+        setBookFeedback(null);
+        try {
+          const created = await runtime.books.createBook({
+            name: newBookName,
+            reportingCurrency: newBookCurrency,
+          });
+          setNewBookName('');
+          await refreshBooks();
+          if (onSwitchBook) {
+            await onSwitchBook(created.id);
+          }
+          setBookFeedback({
+            ok: true,
+            text:
+              locale === 'ar'
+                ? `تم إنشاء الدفتر «${created.name}» (${created.reportingCurrency}) وتفعيله.`
+                : `Created and activated book "${created.name}" (${created.reportingCurrency}).`,
+          });
+        } catch (err) {
+          setBookFeedback({
+            ok: false,
+            text: `${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`,
+          });
+        }
+      }),
+    [locale, newBookCurrency, newBookName, onSwitchBook, refreshBooks, runExclusive, runtime.books],
+  );
+
+  const handleSelectBook = useCallback(
+    (targetBookId: string) =>
+      runExclusive(async () => {
+        if (!onSwitchBook || targetBookId === runtime.bookId) return;
+        try {
+          await onSwitchBook(targetBookId);
+          setBookFeedback({
+            ok: true,
+            text: locale === 'ar' ? 'تم التبديل إلى الدفتر المحدد بعزل كامل.' : 'Switched active book (strictly isolated).',
+          });
+        } catch (err) {
+          setBookFeedback({
+            ok: false,
+            text: `${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`,
+          });
+        }
+      }),
+    [locale, onSwitchBook, runExclusive, runtime.bookId],
+  );
+
+  const handleArchiveBook = useCallback(
+    (targetBookId: string) =>
+      runExclusive(async () => {
+        if (!runtime.books) return;
+        try {
+          await runtime.books.archiveBook(targetBookId);
+          const remaining = await runtime.books.listBooks(false);
+          setBookList(remaining);
+          if (targetBookId === runtime.bookId && remaining[0] && onSwitchBook) {
+            await onSwitchBook(remaining[0].id);
+          }
+          setBookFeedback({
+            ok: true,
+            text: locale === 'ar' ? 'تمت أرشفة الدفتر مع حفظ بياناته.' : 'Book archived (data preserved).',
+          });
+        } catch (err) {
+          setBookFeedback({
+            ok: false,
+            text: `${toUserErrorSentence(err, locale)} (${safeDiagnosticCode(err)})`,
+          });
+        }
+      }),
+    [locale, onSwitchBook, runExclusive, runtime.bookId, runtime.books],
+  );
+
   const handleEnablePin = useCallback(
     () =>
       runExclusive(async () => {
@@ -430,6 +595,114 @@ export function DiagnosticsScreenRoute({
               {locale === 'ar' ? 'إدارة التصنيفات والوسوم' : 'Manage Categories & Tags'}
             </Text>
           </Pressable>
+        )}
+
+        {runtime.books && (
+          <View testID="settings-books-card" style={{ gap: SPACING.xs }}>
+            <Pressable
+              testID="settings-books-toggle-btn"
+              accessibilityRole="button"
+              onPress={() => setBooksExpanded((v) => !v)}
+              style={styles.secondaryBtn}
+            >
+              <Text style={styles.secondaryBtnText}>
+                {(() => {
+                  const active = bookList.find((b) => b.id === runtime.bookId);
+                  const activeLabel = active
+                    ? `${active.name} (${active.reportingCurrency})`
+                    : runtime.bookId;
+                  return locale === 'ar'
+                    ? `الدفتر النشط: ${activeLabel} • إدارة الدفاتر (${bookList.length || 1}) ${booksExpanded ? '▲' : '▼'}`
+                    : `Active Book: ${activeLabel} • Manage Books (${bookList.length || 1}) ${booksExpanded ? '▲' : '▼'}`;
+                })()}
+              </Text>
+            </Pressable>
+            {booksExpanded && (
+              <View style={styles.reportBox}>
+                {bookList.map((b) => {
+                  const isActive = b.id === runtime.bookId;
+                  return (
+                    <View key={b.id} style={[styles.kvRow, { flexDirection: rowDir, alignItems: 'center' }]}>
+                      <Pressable
+                        testID={`settings-book-select-${b.id}`}
+                        onPress={() => void handleSelectBook(b.id)}
+                        style={{ flex: 1 }}
+                      >
+                        <Text style={[styles.value, { textAlign: align }]}>
+                          {isActive ? '● ' : '○ '}
+                          {b.name} ({b.reportingCurrency})
+                        </Text>
+                      </Pressable>
+                      {bookList.length > 1 && (
+                        <Pressable
+                          testID={`settings-book-archive-${b.id}`}
+                          disabled={busy}
+                          onPress={() => void handleArchiveBook(b.id)}
+                          style={[styles.secondaryBtn, { paddingHorizontal: SPACING.sm, minHeight: 34 }]}
+                        >
+                          <Text style={styles.secondaryBtnText}>
+                            {locale === 'ar' ? 'أرشفة' : 'Archive'}
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  );
+                })}
+                <LabeledField
+                  label={locale === 'ar' ? 'إنشاء دفتر جديد معزول (عمل / عائلة / مشروع)' : 'Create New Isolated Book'}
+                  value={newBookName}
+                  onChangeText={setNewBookName}
+                  placeholder={locale === 'ar' ? 'مثال: دفتر المشروع الجانبي' : 'e.g. Side Project'}
+                  locale={locale}
+                  testID="settings-new-book-name-input"
+                />
+                <View style={[styles.actionRow, { flexDirection: rowDir }]}>
+                  {(['EGP', 'USD', 'SAR', 'EUR'] as const).map((cur) => (
+                    <Pressable
+                      key={cur}
+                      testID={`settings-new-book-cur-${cur}`}
+                      onPress={() => setNewBookCurrency(cur)}
+                      style={[
+                        styles.toggleChip,
+                        newBookCurrency === cur && styles.toggleChipActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.toggleChipText,
+                          newBookCurrency === cur && styles.toggleChipTextActive,
+                        ]}
+                      >
+                        {cur}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <Pressable
+                  testID="settings-create-book-btn"
+                  accessibilityRole="button"
+                  disabled={busy || !newBookName.trim()}
+                  onPress={() => void handleCreateBook()}
+                  style={[
+                    styles.button,
+                    (busy || !newBookName.trim()) && styles.buttonDisabled,
+                  ]}
+                >
+                  <Text style={styles.buttonText}>
+                    {locale === 'ar' ? '+ إنشاء وتفعيل الدفتر' : '+ Create & Switch Book'}
+                  </Text>
+                </Pressable>
+                {bookFeedback && (
+                  <Text
+                    testID="settings-book-feedback"
+                    style={[styles.detail, { textAlign: align, color: bookFeedback.ok ? LIGHT_PALETTE.financePrimary : LIGHT_PALETTE.negative }]}
+                  >
+                    {bookFeedback.text}
+                  </Text>
+                )}
+              </View>
+            )}
+          </View>
         )}
       </View>
 
@@ -670,15 +943,15 @@ export function DiagnosticsScreenRoute({
         )}
       </View>
 
-      {/* 4. CSV / JSON Export */}
+      {/* 4. Rich Data Export (CSV / JSON / Excel .xlsx / PDF Statement) */}
       <View style={styles.card}>
         <Text style={[styles.heading, { textAlign: align }]}>
-          {locale === 'ar' ? 'تصدير البيانات (CSV و JSON)' : 'Data Export (CSV & JSON)'}
+          {locale === 'ar' ? 'تصدير البيانات (CSV / JSON / Excel / PDF)' : 'Data Export (CSV / JSON / Excel / PDF)'}
         </Text>
         <Text style={[styles.label, { textAlign: align, writingDirection: writingDir }]}>
           {locale === 'ar'
             ? 'ملفات التصدير غير مشفّرة ومخصصة للمراجعة أو الجداول — احتفظ بها في مكان آمن.'
-            : 'Exported CSV/JSON files are unencrypted for spreadsheet review — store them safely.'}
+            : 'Exported files are unencrypted for spreadsheet/statement review — store them safely.'}
         </Text>
         <View testID="export-run-btn">
           <Pressable
@@ -692,6 +965,34 @@ export function DiagnosticsScreenRoute({
             </Text>
           </Pressable>
         </View>
+        {runtime.richExporter && (
+          <View style={[styles.actionRow, { flexDirection: rowDir }]}>
+            <View testID="export-xlsx-btn" style={styles.half}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => void handleExportXlsx()}
+                style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+              >
+                <Text style={styles.secondaryBtnText}>
+                  {locale === 'ar' ? 'تصدير Excel (.xlsx)' : 'Export Excel (.xlsx)'}
+                </Text>
+              </Pressable>
+            </View>
+            <View testID="export-pdf-btn" style={styles.half}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => void handleExportPdf()}
+                style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+              >
+                <Text style={styles.secondaryBtnText}>
+                  {locale === 'ar' ? 'كشف حساب PDF' : 'PDF Statement'}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
         {exportStatus !== null && (
           <Text testID="export-status-ok" style={[styles.detail, { textAlign: align }]}>
             {exportStatus}

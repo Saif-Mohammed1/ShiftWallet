@@ -11,8 +11,8 @@ import { LATEST_SCHEMA_VERSION } from '../../data/migrations';
 import type { DatabaseKind } from '../../platform/native/databaseNames';
 import type { RandomBytesPort } from '../security/encryptionKeyManager';
 
-export const SWBAK_FORMAT_VERSION = 1;
-export const SWBAK_APP_VERSION = '0.1.0';
+export const SWBAK_FORMAT_VERSION = 2;
+export const SWBAK_APP_VERSION = '0.5.0';
 export const SWBAK_KDF_ITERATIONS = 100_000;
 const SALT_BYTES = 16;
 const NONCE_BYTES = 12;
@@ -23,12 +23,19 @@ export interface SnapshotTable {
   readonly rows: readonly Readonly<Record<string, SqlValue>>[];
 }
 
+export interface SnapshotAttachmentEntry {
+  readonly id: string;
+  readonly sha256: string;
+  readonly contentBase64: string;
+}
+
 export interface DatabaseSnapshot {
   readonly formatVersion: number;
   readonly schemaVersion: number;
   readonly createdAtUtc: string;
   readonly kind: DatabaseKind;
   readonly tables: readonly SnapshotTable[];
+  readonly attachments?: readonly SnapshotAttachmentEntry[];
   readonly checksumSha256: string;
 }
 
@@ -40,6 +47,7 @@ export interface SwbakManifest {
   readonly createdAtUtc: string;
   readonly tableCount: number;
   readonly rowCount: number;
+  readonly attachmentCount?: number;
   readonly kdf: {
     readonly algorithm: 'PBKDF2-HMAC-SHA256';
     readonly iterations: number;
@@ -93,13 +101,57 @@ function buildAad(manifest: {
   );
 }
 
+export function bytesToBase64(bytes: Uint8Array): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i]!;
+    const b = i + 1 < bytes.length ? bytes[i + 1]! : 0;
+    const c = i + 2 < bytes.length ? bytes[i + 2]! : 0;
+    const triple = (a << 16) | (b << 8) | c;
+    out += alphabet[(triple >> 18) & 63];
+    out += alphabet[(triple >> 12) & 63];
+    out += i + 1 < bytes.length ? alphabet[(triple >> 6) & 63] : '=';
+    out += i + 2 < bytes.length ? alphabet[triple & 63] : '=';
+  }
+  return out;
+}
+
+export function base64ToBytes(base64: string): Uint8Array {
+  const clean = base64.replace(/[^A-Za-z0-9+/=]/g, '');
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const lookup = new Uint8Array(128).fill(255);
+  for (let i = 0; i < alphabet.length; i += 1) {
+    lookup[alphabet.charCodeAt(i)] = i;
+  }
+  const padLen = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  const outLen = Math.floor((clean.length * 3) / 4) - padLen;
+  const out = new Uint8Array(outLen);
+  let pos = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const v0 = lookup[clean.charCodeAt(i)] ?? 0;
+    const v1 = lookup[clean.charCodeAt(i + 1)] ?? 0;
+    const v2 = clean[i + 2] === '=' ? 0 : (lookup[clean.charCodeAt(i + 2)] ?? 0);
+    const v3 = clean[i + 3] === '=' ? 0 : (lookup[clean.charCodeAt(i + 3)] ?? 0);
+    const triple = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+    if (pos < outLen) out[pos++] = (triple >> 16) & 0xff;
+    if (pos < outLen) out[pos++] = (triple >> 8) & 0xff;
+    if (pos < outLen) out[pos++] = triple & 0xff;
+  }
+  return out;
+}
+
 /**
- * Exports a consistent logical snapshot of every user data table (flushing WAL first).
+ * Exports a consistent logical snapshot of every user data table (flushing WAL first),
+ * optionally including decrypted portable attachment blobs (`.swbak` formatVersion 2).
  * Works identically on encrypted SQLCipher on Android and `better-sqlite3` in Jest.
  */
 export async function createDatabaseSnapshot(
   driver: SqlDriver,
   createdAtUtc: string,
+  options?: {
+    readonly attachments?: readonly { readonly id: string; readonly sha256: string; readonly plaintextBytes: Uint8Array }[];
+  },
 ): Promise<DatabaseSnapshot> {
   const kind = await readDatabaseKind(driver);
   if (kind === null) {
@@ -135,12 +187,22 @@ export async function createDatabaseSnapshot(
     });
   }
 
+  const attachments: SnapshotAttachmentEntry[] | undefined =
+    options?.attachments && options.attachments.length > 0
+      ? options.attachments.map((a) => ({
+          id: a.id,
+          sha256: a.sha256,
+          contentBase64: bytesToBase64(a.plaintextBytes),
+        }))
+      : undefined;
+
   return {
     formatVersion: SWBAK_FORMAT_VERSION,
     schemaVersion,
     createdAtUtc,
     kind,
     tables,
+    ...(attachments ? { attachments } : {}),
     checksumSha256: computeTablesChecksumSha256(tables),
   };
 }
@@ -161,6 +223,17 @@ export function assertValidSnapshot(snapshot: DatabaseSnapshot): void {
       'BACKUP_CHECKSUM_MISMATCH',
       'Backup table checksum does not match snapshot contents',
     );
+  }
+  if (snapshot.attachments) {
+    for (const att of snapshot.attachments) {
+      const decoded = base64ToBytes(att.contentBase64);
+      if (computeBytesSha256Hex(decoded) !== att.sha256) {
+        throw new PersistenceError(
+          'BACKUP_ATTACHMENT_CHECKSUM_MISMATCH',
+          `Backup attachment ${att.id} checksum does not match payload`,
+        );
+      }
+    }
   }
 }
 
@@ -197,8 +270,9 @@ export async function sealEncryptedSwbak(
     dkLen: KEY_BYTES,
   });
 
+  const formatVersion = snapshot.formatVersion || SWBAK_FORMAT_VERSION;
   const aad = buildAad({
-    formatVersion: SWBAK_FORMAT_VERSION,
+    formatVersion,
     schemaVersion: snapshot.schemaVersion,
     databaseKind: snapshot.kind,
     createdAtUtc: snapshot.createdAtUtc,
@@ -210,14 +284,16 @@ export async function sealEncryptedSwbak(
   const payloadSha256 = computeBytesSha256Hex(ciphertext);
 
   const rowCount = snapshot.tables.reduce((sum, t) => sum + t.rows.length, 0);
+  const attachmentCount = snapshot.attachments?.length ?? 0;
   const manifest: SwbakManifest = {
-    formatVersion: SWBAK_FORMAT_VERSION,
+    formatVersion,
     appVersion: SWBAK_APP_VERSION,
     schemaVersion: snapshot.schemaVersion,
     databaseKind: snapshot.kind,
     createdAtUtc: snapshot.createdAtUtc,
     tableCount: snapshot.tables.length,
     rowCount,
+    attachmentCount,
     kdf: {
       algorithm: 'PBKDF2-HMAC-SHA256',
       iterations,

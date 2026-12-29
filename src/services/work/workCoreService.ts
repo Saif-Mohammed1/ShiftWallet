@@ -134,11 +134,21 @@ export interface LeaveBalanceSummary {
   readonly remainingMinutes: number;
 }
 
+export interface WorkDayNoteRecord {
+  readonly id: string;
+  readonly bookId: string;
+  readonly jobId: string;
+  readonly localDate: string;
+  readonly note: string;
+  readonly updatedAtUtc: string;
+}
+
 export interface CalendarDayCell {
   readonly localDate: string;
   readonly dayOfMonth: number;
   readonly shifts: readonly ShiftRecord[];
   readonly leaves: readonly LeaveEventRecord[];
+  readonly dayNote?: string | null;
   readonly totalPlannedPaidMin: number;
   readonly totalActualPaidMin: number;
 }
@@ -1748,6 +1758,28 @@ export class WorkCoreService {
       shiftsByDate.set(sh.localDate, list);
     }
 
+    const dayNotesByDate = new Map<string, string>();
+    const hasDayNotesTable = await this.driver.get<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'work_day_notes'",
+    );
+    if (hasDayNotesTable) {
+      const noteRows = params.jobId
+        ? await this.driver.all<{ local_date: string; note: string }>(
+            'SELECT local_date, note FROM work_day_notes WHERE book_id = ? AND job_id = ? AND local_date >= ? AND local_date <= ?',
+            [params.bookId, params.jobId, startDate, endDate],
+          )
+        : await this.driver.all<{ local_date: string; note: string }>(
+            'SELECT local_date, note FROM work_day_notes WHERE book_id = ? AND local_date >= ? AND local_date <= ?',
+            [params.bookId, startDate, endDate],
+          );
+      for (const nr of noteRows) {
+        if (nr.note.trim().length > 0) {
+          const prev = dayNotesByDate.get(nr.local_date);
+          dayNotesByDate.set(nr.local_date, prev ? `${prev}\n${nr.note}` : nr.note);
+        }
+      }
+    }
+
     const cells: CalendarDayCell[] = [];
     for (let day = 1; day <= totalDays; day += 1) {
       const localDate = formatLocalDate(params.year, params.month, day);
@@ -1769,12 +1801,105 @@ export class WorkCoreService {
         dayOfMonth: day,
         shifts: dayShifts,
         leaves: dayLeaves,
+        dayNote: dayNotesByDate.get(localDate) ?? null,
         totalPlannedPaidMin,
         totalActualPaidMin,
       });
     }
 
     return cells;
+  }
+
+  /** Creates, updates, or clears (when blank) a freeform note for any calendar day. */
+  async upsertWorkDayNote(params: {
+    readonly bookId: string;
+    readonly jobId: string;
+    readonly localDate: string;
+    readonly note: string;
+  }): Promise<WorkDayNoteRecord | null> {
+    const trimmed = params.note.trim();
+    if (trimmed.length === 0) {
+      await this.deleteWorkDayNote(params.bookId, params.jobId, params.localDate);
+      return null;
+    }
+    const now = this.clock.nowIso();
+    const existing = await this.driver.get<{ id: string }>(
+      'SELECT id FROM work_day_notes WHERE book_id = ? AND job_id = ? AND local_date = ?',
+      [params.bookId, params.jobId, params.localDate],
+    );
+    if (existing) {
+      await this.driver.run(
+        'UPDATE work_day_notes SET note = ?, updated_at_utc = ? WHERE id = ?',
+        [trimmed, now, existing.id],
+      );
+      return {
+        id: existing.id,
+        bookId: params.bookId,
+        jobId: params.jobId,
+        localDate: params.localDate,
+        note: trimmed,
+        updatedAtUtc: now,
+      };
+    }
+    const id = this.ids.next('wdn');
+    await this.driver.run(
+      `INSERT INTO work_day_notes (id, book_id, job_id, local_date, note, created_at_utc, updated_at_utc)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [id, params.bookId, params.jobId, params.localDate, trimmed, now, now],
+    );
+    return {
+      id,
+      bookId: params.bookId,
+      jobId: params.jobId,
+      localDate: params.localDate,
+      note: trimmed,
+      updatedAtUtc: now,
+    };
+  }
+
+  async deleteWorkDayNote(bookId: string, jobId: string, localDate: string): Promise<void> {
+    await this.driver.run(
+      'DELETE FROM work_day_notes WHERE book_id = ? AND job_id = ? AND local_date = ?',
+      [bookId, jobId, localDate],
+    );
+  }
+
+  async updateShiftNote(shiftId: string, note: string | null): Promise<ShiftRecord> {
+    const trimmed = note !== null && note.trim().length > 0 ? note.trim() : null;
+    const now = this.clock.nowIso();
+    await this.driver.run(
+      'UPDATE shifts SET note = ?, updated_at_utc = ? WHERE id = ?',
+      [trimmed, now, shiftId],
+    );
+    return this.getShiftOrThrow(shiftId);
+  }
+
+  async updateLeaveEventNote(eventId: string, note: string | null): Promise<LeaveEventRecord> {
+    const trimmed = note !== null && note.trim().length > 0 ? note.trim() : null;
+    await this.driver.run('UPDATE leave_events SET note = ? WHERE id = ?', [trimmed, eventId]);
+    const r = await this.driver.get<{
+      id: string;
+      book_id: string;
+      job_id: string;
+      leave_type_id: string;
+      local_date: string;
+      minutes: number;
+      status: LeaveEventStatus;
+      note: string | null;
+    }>('SELECT * FROM leave_events WHERE id = ?', [eventId]);
+    if (!r) {
+      throw new DomainError('LEAVE_EVENT_NOT_FOUND', `Leave event not found: ${eventId}`);
+    }
+    return {
+      id: r.id,
+      bookId: r.book_id,
+      jobId: r.job_id,
+      leaveTypeId: r.leave_type_id,
+      localDate: r.local_date,
+      minutes: r.minutes,
+      status: r.status,
+      note: r.note,
+    };
   }
 
   /** Helper used by PayrollService to compute exact night minutes for a shift. */

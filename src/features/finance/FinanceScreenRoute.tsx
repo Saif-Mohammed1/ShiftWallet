@@ -55,6 +55,10 @@ import {
   type AccountWithBalance,
   type TransactionFormMode,
 } from './TransactionFormModal';
+import { RulesManagerModal } from './RulesManagerModal';
+import { strToU8 } from 'fflate';
+import type { AttachmentRecord, AttachmentVaultService } from '../../services/phase5/attachmentVaultService';
+import type { RulesAndBulkService } from '../../services/phase5/rulesAndBulkService';
 
 export interface FinanceScreenRouteProps {
   readonly ledger: LedgerService;
@@ -67,6 +71,8 @@ export interface FinanceScreenRouteProps {
   readonly obligationsGoals?: ObligationsAndGoalsService;
   readonly workExpenses?: WorkExpenseService;
   readonly workCore?: WorkCoreService;
+  readonly rulesAndBulk?: RulesAndBulkService;
+  readonly attachments?: AttachmentVaultService;
   readonly bookId: string;
   readonly locale?: AppLocale;
   readonly revision?: number;
@@ -151,6 +157,8 @@ export function FinanceScreenRoute({
   obligationsGoals,
   workExpenses,
   workCore,
+  rulesAndBulk,
+  attachments,
   bookId,
   locale = 'ar',
   revision = 0,
@@ -189,14 +197,19 @@ export function FinanceScreenRoute({
   const [activeHolds, setActiveHolds] = useState<readonly HoldRecord[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
 
-  // Modals
+  // Modals & Phase 5 Bulk Edit / Attachments state
   const [txnModalVisible, setTxnModalVisible] = useState(false);
   const [txnModalMode, setTxnModalMode] = useState<TransactionFormMode>('EXPENSE');
   const [accountModalVisible, setAccountModalVisible] = useState(false);
   const [groupsModalVisible, setGroupsModalVisible] = useState(false);
   const [currencyPickerVisible, setCurrencyPickerVisible] = useState(false);
   const [catManagerVisible, setCatManagerVisible] = useState(false);
+  const [rulesModalVisible, setRulesModalVisible] = useState(false);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<readonly string[]>([]);
   const [detailTxn, setDetailTxn] = useState<RegisterRow | null>(null);
+  const [detailAttachments, setDetailAttachments] = useState<readonly AttachmentRecord[]>([]);
+  const [attReceiptInput, setAttReceiptInput] = useState('');
   const [refundAmountInput, setRefundAmountInput] = useState('');
 
   // Add Account form state (STRICTLY separated from Edit Account state!)
@@ -787,6 +800,133 @@ export function FinanceScreenRoute({
         }
       }),
     [bookId, ledger, loadState, locale, onDataChanged, reportError, runExclusive],
+  );
+
+  useEffect(() => {
+    if (!detailTxn || !attachments) {
+      setDetailAttachments([]);
+      return;
+    }
+    void attachments
+      .listAttachmentsForOwner(bookId, 'TXN', detailTxn.id)
+      .then(setDetailAttachments)
+      .catch(() => setDetailAttachments([]));
+  }, [attachments, bookId, detailTxn]);
+
+  const toggleBulkSelect = useCallback((txnId: string) => {
+    setBulkSelectedIds((prev) =>
+      prev.includes(txnId) ? prev.filter((id) => id !== txnId) : [...prev, txnId],
+    );
+  }, []);
+
+  const handleBulkMarkReconciled = useCallback(
+    () =>
+      runExclusive(async () => {
+        if (!rulesAndBulk || bulkSelectedIds.length === 0) return;
+        setFeedback(null);
+        try {
+          const res = await rulesAndBulk.bulkUpdateTransactionMetadata({
+            bookId,
+            transactionIds: bulkSelectedIds,
+            setReconciled: true,
+            reason: 'User bulk review confirmation',
+          });
+          setBulkSelectedIds([]);
+          setBulkMode(false);
+          await loadState();
+          onDataChanged?.();
+          setFeedback({
+            ok: true,
+            text:
+              locale === 'ar'
+                ? `تمت مراجعة ${res.updatedCount} معاملة وتوثيق التعديل في سجل التدقيق.`
+                : `Marked ${res.updatedCount} transaction(s) reviewed (audited).`,
+          });
+        } catch (err) {
+          reportError(err);
+        }
+      }),
+    [bookId, bulkSelectedIds, loadState, locale, onDataChanged, reportError, rulesAndBulk, runExclusive],
+  );
+
+  const handleBulkApplyTag = useCallback(
+    (tagId: string) =>
+      runExclusive(async () => {
+        if (!rulesAndBulk || bulkSelectedIds.length === 0) return;
+        setFeedback(null);
+        try {
+          const res = await rulesAndBulk.bulkUpdateTransactionMetadata({
+            bookId,
+            transactionIds: bulkSelectedIds,
+            addTagIds: [tagId],
+            reason: 'User bulk tag assignment',
+          });
+          setBulkSelectedIds([]);
+          setBulkMode(false);
+          await loadState();
+          onDataChanged?.();
+          setFeedback({
+            ok: true,
+            text:
+              locale === 'ar'
+                ? `تم إضافة الوسم إلى ${res.updatedCount} معاملة بنجاح.`
+                : `Added tag to ${res.updatedCount} transaction(s).`,
+          });
+        } catch (err) {
+          reportError(err);
+        }
+      }),
+    [bookId, bulkSelectedIds, loadState, locale, onDataChanged, reportError, rulesAndBulk, runExclusive],
+  );
+
+  const handleAttachReceiptNote = useCallback(
+    (txn: RegisterRow) =>
+      runExclusive(async () => {
+        if (!attachments || !attReceiptInput.trim()) return;
+        setFeedback(null);
+        try {
+          const content = attReceiptInput.trim();
+          const safeStamp = txn.localDate.replace(/[^0-9]/g, '');
+          await attachments.attachFile({
+            bookId,
+            ownerType: 'TXN',
+            ownerId: txn.id,
+            fileName: `receipt_${safeStamp}_${detailAttachments.length + 1}.txt`,
+            mimeType: 'text/plain',
+            bytes: strToU8(content),
+          });
+          setAttReceiptInput('');
+          const list = await attachments.listAttachmentsForOwner(bookId, 'TXN', txn.id);
+          setDetailAttachments(list);
+          onDataChanged?.();
+          setFeedback({
+            ok: true,
+            text:
+              locale === 'ar'
+                ? 'تم تشفير وحفظ المرفق داخل الخزنة المشفرة (AES-256-GCM).'
+                : 'Encrypted attachment saved to private vault (AES-256-GCM).',
+          });
+        } catch (err) {
+          reportError(err);
+        }
+      }),
+    [attReceiptInput, attachments, bookId, detailAttachments.length, locale, onDataChanged, reportError, runExclusive],
+  );
+
+  const handleDeleteAttachment = useCallback(
+    (attId: string, txnId: string) =>
+      runExclusive(async () => {
+        if (!attachments) return;
+        try {
+          await attachments.deleteAttachment(attId);
+          const list = await attachments.listAttachmentsForOwner(bookId, 'TXN', txnId);
+          setDetailAttachments(list);
+          onDataChanged?.();
+        } catch (err) {
+          reportError(err);
+        }
+      }),
+    [attachments, bookId, onDataChanged, reportError, runExclusive],
   );
 
   const handlePostRefund = useCallback(
@@ -1412,6 +1552,80 @@ export function FinanceScreenRoute({
             </Pressable>
           </View>
 
+          {rulesAndBulk && accounts.length > 0 && (
+            <View style={[styles.actionBar, { flexDirection: rowDir }]}>
+              <Pressable
+                testID="finance-open-rules-btn"
+                accessibilityRole="button"
+                onPress={() => setRulesModalVisible(true)}
+                style={styles.secondaryActionBtn}
+              >
+                <Text style={styles.secondaryBtnText}>
+                  {locale === 'ar' ? 'قواعد التصنيف' : 'Auto Rules'}
+                </Text>
+              </Pressable>
+              <Pressable
+                testID="finance-bulk-mode-btn"
+                accessibilityRole="button"
+                onPress={() => {
+                  setBulkMode((prev) => !prev);
+                  setBulkSelectedIds([]);
+                }}
+                style={[styles.secondaryActionBtn, bulkMode && styles.primaryActionBtn]}
+              >
+                <Text style={bulkMode ? styles.buttonText : styles.secondaryBtnText}>
+                  {bulkMode
+                    ? locale === 'ar'
+                      ? `إلغاء التحديد (${bulkSelectedIds.length})`
+                      : `Cancel Bulk (${bulkSelectedIds.length})`
+                    : locale === 'ar'
+                      ? 'تعديل جماعي'
+                      : 'Bulk Edit'}
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
+          {bulkMode && rulesAndBulk && (
+            <View testID="finance-bulk-bar" style={styles.refundBox}>
+              <Text style={[styles.caption, { textAlign: align }]}>
+                {locale === 'ar'
+                  ? `اضغط على المعاملات لتحديدها (${bulkSelectedIds.length} محدد):`
+                  : `Tap transactions to select (${bulkSelectedIds.length} selected):`}
+              </Text>
+              <View style={[styles.actionBar, { flexDirection: rowDir }]}>
+                <Pressable
+                  testID="finance-bulk-reconcile-btn"
+                  disabled={busy || bulkSelectedIds.length === 0}
+                  onPress={() => void handleBulkMarkReconciled()}
+                  style={[
+                    styles.primaryActionBtn,
+                    (busy || bulkSelectedIds.length === 0) && styles.buttonDisabled,
+                  ]}
+                >
+                  <Text style={styles.buttonText}>
+                    {locale === 'ar' ? 'تمت المراجعة ✓' : 'Mark Reviewed ✓'}
+                  </Text>
+                </Pressable>
+                {tags[0] && (
+                  <Pressable
+                    testID="finance-bulk-tag-btn"
+                    disabled={busy || bulkSelectedIds.length === 0}
+                    onPress={() => void handleBulkApplyTag(tags[0]!.id)}
+                    style={[
+                      styles.secondaryActionBtn,
+                      (busy || bulkSelectedIds.length === 0) && styles.buttonDisabled,
+                    ]}
+                  >
+                    <Text style={styles.secondaryBtnText}>
+                      {locale === 'ar' ? `+ #${tags[0]!.nameAr}` : `+ #${tags[0]!.nameEn}`}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            </View>
+          )}
+
           {accounts.length === 0 ? (
             <View testID="finance-empty-onboarding" style={styles.emptyCard}>
               <Text style={[styles.heading, { textAlign: align, writingDirection: writingDir }]}>
@@ -1689,22 +1903,35 @@ export function FinanceScreenRoute({
                         const displayNote = localizeSystemNote(item.note, locale);
                         const rowMinorUnit = getDefaultCurrencyMinorUnit(item.primaryCurrency);
 
+                        const isBulkSelected = bulkMode && bulkSelectedIds.includes(item.id);
                         return (
                           <Pressable
                             key={item.id}
                             testID={`finance-txn-row-${item.id}`}
                             accessibilityRole="button"
                             onPress={() => {
+                              if (bulkMode && item.status === 'POSTED') {
+                                toggleBulkSelect(item.id);
+                                return;
+                              }
                               setDetailTxn(item);
                               setRefundAmountInput('');
+                              setAttReceiptInput('');
                             }}
-                            style={styles.txnRow}
+                            style={[
+                              styles.txnRow,
+                              isBulkSelected && {
+                                borderColor: LIGHT_PALETTE.financePrimary,
+                                backgroundColor: '#ECFDF5',
+                              },
+                            ]}
                           >
                             <View style={[styles.txnTopRow, { flexDirection: rowDir }]}>
                               <View style={styles.txnMainCol}>
                                 <Text
                                   style={[styles.txnTitle, { textAlign: align, writingDirection: writingDir }]}
                                 >
+                                  {bulkMode ? (isBulkSelected ? '☑ ' : '☐ ') : ''}
                                   {catLabel}
                                   {item.isSplit ? (locale === 'ar' ? ' (مقسّم)' : ' (Split)') : ''}
                                 </Text>
@@ -2987,6 +3214,55 @@ export function FinanceScreenRoute({
               </View>
             )}
 
+            {attachments && (
+              <View testID="txn-detail-attachments" style={styles.refundBox}>
+                <Text style={[styles.txnTitle, { textAlign: align }]}>
+                  {locale === 'ar'
+                    ? `المرفقات المشفّرة (${detailAttachments.length})`
+                    : `Encrypted Attachments (${detailAttachments.length})`}
+                </Text>
+                {detailAttachments.map((att) => (
+                  <View key={att.id} style={[styles.txnTopRow, { flexDirection: rowDir }]}>
+                    <Text style={[styles.caption, { flex: 1, textAlign: align }]}>
+                      🔒 {att.fileName} ({att.sizeBytes} B)
+                    </Text>
+                    <Pressable
+                      testID={`txn-att-delete-${att.id}`}
+                      disabled={busy}
+                      onPress={() => void handleDeleteAttachment(att.id, detailTxn.id)}
+                      style={styles.secondaryActionBtn}
+                    >
+                      <Text style={styles.secondaryBtnText}>
+                        {locale === 'ar' ? 'حذف' : 'Delete'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ))}
+                <LabeledField
+                  label={locale === 'ar' ? 'إرفاق إيصال / مرجع مشفّر (AES-256-GCM)' : 'Attach Encrypted Receipt / Note'}
+                  value={attReceiptInput}
+                  onChangeText={setAttReceiptInput}
+                  placeholder={locale === 'ar' ? 'مثال: رقم الفاتورة #4821 أو تفاصيل الإيصال' : 'e.g. Receipt #4821 details'}
+                  locale={locale}
+                  testID="txn-attach-receipt-input"
+                />
+                <Pressable
+                  testID="txn-attach-receipt-btn"
+                  accessibilityRole="button"
+                  disabled={busy || !attReceiptInput.trim()}
+                  onPress={() => void handleAttachReceiptNote(detailTxn)}
+                  style={[
+                    styles.secondaryBtn,
+                    (busy || !attReceiptInput.trim()) && styles.buttonDisabled,
+                  ]}
+                >
+                  <Text style={styles.secondaryBtnText}>
+                    {locale === 'ar' ? 'تشفير وحفظ المرفق' : 'Encrypt & Attach'}
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+
             {detailTxn.status === 'POSTED' && (
               <Pressable
                 testID="finance-detail-reverse-btn"
@@ -3003,6 +3279,21 @@ export function FinanceScreenRoute({
           </>
         )}
       </ActionSheetModal>
+
+      {rulesAndBulk && (
+        <RulesManagerModal
+          visible={rulesModalVisible}
+          onClose={() => setRulesModalVisible(false)}
+          rulesAndBulk={rulesAndBulk}
+          ledger={ledger}
+          bookId={bookId}
+          locale={locale}
+          onApplied={() => {
+            void loadState();
+            onDataChanged?.();
+          }}
+        />
+      )}
     </ScreenShell>
   );
 }
