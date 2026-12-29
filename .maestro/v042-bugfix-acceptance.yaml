@@ -320,10 +320,13 @@ appId: com.shiftwallet.app
 - tapOn:
     id: finance-search-input
 - inputText: "V042Meal"
-# Swipe strictly in the upper viewport (above Gboard toolbar) so the result rises cleanly above the open keyboard
+# Swipe strictly along the 4% left margin above Gboard so drag never hits finance-search-input while keyboard stays open
 - swipe:
-    start: 50%, 42%
-    end: 50%, 14%
+    start: 4%, 55%
+    end: 4%, 15%
+- swipe:
+    start: 4%, 55%
+    end: 4%, 15%
 - extendedWaitUntil:
     visible: ".*طعام ومشروبات / إفطار.*"
     timeout: 10000
