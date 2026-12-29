@@ -3,7 +3,7 @@
 **Offline-first personal finance & shift/payroll application for Android**, built with **Expo SDK 58**, **React Native 0.88**, **strict TypeScript**, **immutable double-entry accounting**, and **SQLCipher at-rest encryption**.
 
 > **License & Status Notice:** ShiftWallet is **Source-Available (All Rights Reserved)** — *not* open source. See [`LICENSE`](./LICENSE) and [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md).  
-> **Active Engineering Preview (`v0.4.1`):** Phases 0–4 are verified on Android 36 + SQLCipher; Phase 4.1 UX/accounting upgrades are verified locally (`27` Jest suites / `133` tests) with full Android E2E re-verification pending; Phases 5–8 are planned and not yet started.
+> **Active Engineering Preview (`v0.4.1`):** Phases 0–4.1 are verified locally (`27` Jest suites / `133` tests) and on Android 36 + SQLCipher (including full `U01–U23` UX acceptance, real in-place `v0.4.0 → v0.4.1` upgrade without data loss, integrated regression, cross-Keystore `.swbak` fresh-install restore, and `arm64-v8a` APK build); Phases 5–8 are planned and not yet started.
 
 ---
 
@@ -108,7 +108,7 @@ npm run test:ci
 | **Phase 2** | Finance Core, People/IOUs, Budgets, SQLCipher, `.swbak` Backup & Fresh-Install Restore | PASS | **PASS** (4 isolated flows + cross-Keystore restore) | Completed (`phase-2-verified`) |
 | **Phase 3** | Work Core, Overnight Shifts, Rotations, Payroll Subledger, `arm64-v8a` Build | PASS | **PASS** (Payroll + idempotency + ARM64 verified) | Completed (`phase-3-verified`) |
 | **Phase 4** | Unified Home, Recurring Bills, Gameya, Work Profit, Forecast, Mid-Swap Rollback | PASS | **PASS** (Integrated + fresh restore + `v0.4.0` ARM64 APK) | Completed (`phase-4-verified`) |
-| **Phase 4.1** | RTL/BiDi Polish, Monthly Register, Categories/Tags Manager, Spending Charts & Drill-Down, True Calendar, App Lock Gate, Keyboard & Accounting Fixes (`B-018`–`B-021`) | **PASS (`133/133`)** | **Pending Full Re-Run** (partial Android proof in run `52277247124`; full re-run + `v0.4.1` ARM64 build next) | Code Complete (`phase-4.1-code-complete` + audit fixes) |
+| **Phase 4.1** | RTL/BiDi Polish, Monthly Register, Categories/Tags Manager, Spending Charts & Drill-Down, True Calendar, App Lock Gate, Keyboard & Accounting Fixes (`B-018`–`B-022`) | **PASS (`133/133`)** | **PASS** (`U01–U23`, real `v0.4.0 → v0.4.1` in-place upgrade, integrated regression, cross-Keystore restore, `v0.4.1` ARM64 APK) | Verified (`v0.4.1` awaiting owner approval for Phase 5) |
 | **Phase 5** | Multi-Books, Bulk Edit/Rules, Encrypted Attachments, PDF/XLSX Export, `.ics`, 10k+ Perf | Not started | Not started | Planned ([`PHASE_5_TO_8_PLAN.md`](./docs/PHASE_5_TO_8_PLAN.md)) |
 | **Phase 6** | Money Manager `.mmbak` Read-Only Inspector, Dry-Run & Atomic Idempotent Importer | Not started | Not started | Planned (gated on owner approval) |
 | **Phase 7** | Optional Opt-In Cloud Backup, Calendar Sync, Conflict Queue, Smart Inbox/OCR | Not started | Not started | Planned |
@@ -120,7 +120,7 @@ npm run test:ci
 - [`SECURITY.md`](./SECURITY.md) — Threat model, cryptography, debug-keystore notice, vulnerability reporting
 - [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) — Open-source dependency licenses (including SQLCipher BSD-3-Clause)
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) & [`docs/DATABASE_SCHEMA.md`](./docs/DATABASE_SCHEMA.md) — System architecture and schema
-- [`docs/ENGINEERING_LESSONS.md`](./docs/ENGINEERING_LESSONS.md) & [`docs/BUGS.md`](./docs/BUGS.md) — Root-cause engineering log (`B-001`–`B-021`)
+- [`docs/ENGINEERING_LESSONS.md`](./docs/ENGINEERING_LESSONS.md) & [`docs/BUGS.md`](./docs/BUGS.md) — Root-cause engineering log (`B-001`–`B-022`)
 - [`docs/UPGRADE_TEST_PLAN_0_4_0_TO_0_4_1.md`](./docs/UPGRADE_TEST_PLAN_0_4_0_TO_0_4_1.md) — Zero-data-loss upgrade verification plan
 - [`docs/PHASE_5_TO_8_PLAN.md`](./docs/PHASE_5_TO_8_PLAN.md) — Future phases planning roadmap
 

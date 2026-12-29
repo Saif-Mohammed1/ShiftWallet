@@ -190,10 +190,19 @@ Every defect discovered in ShiftWallet is recorded with: description, impact, re
 
 ---
 
-### B-021 (fixed & verified locally) Legacy Maestro flows still targeted inline `finance-account-name-input` & top-of-Settings `diag-status-ready` after Phase 4.1 progressive disclosure
+### B-021 (fixed & verified on Android 36) Legacy Maestro flows still targeted inline `finance-account-name-input` & top-of-Settings `diag-status-ready` after Phase 4.1 progressive disclosure
 - **Date:** 2026-12-28
 - **Impact:** `.maestro/phase2-finance-people-budgets.yaml`, `.maestro/phase3-work-payroll.yaml`, and `.maestro/phase4-integrated.yaml` did not tap `finance-add-account-btn` before typing into `finance-account-name-input`, and `.maestro/phase2-sqlcipher-smoke.yaml` / `.maestro/phase4-integrated.yaml` did not scroll down past Preferences in Settings before interacting with SQLCipher diagnostics.
-- **Fix:** Updated all affected `.maestro/*.yaml` flows locally to open the Add Account modal via `finance-add-account-btn` and scroll cleanly to Settings diagnostics rows, verified with `tests/config/maestroFlowIds.test.ts` (0 CI minutes consumed).
+- **Fix:** Updated all affected `.maestro/*.yaml` flows to open the Add Account modal via `finance-add-account-btn` and align scroll directions with the Phase 4.1 Settings layout (`backup` card above `security` card, `centerElement: true`, `extendedWaitUntil` during PBKDF2 backup creation), verified on Android 36 in runs [52430970249](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52430970249) and [52432564091](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52432564091).
+
+---
+
+### B-022 (fixed & verified on Android 36 in run 52423919936) Maestro regex `tapOn: ".*إفطار.*"` collided with Note input placeholder (`مثال: إفطار قبل الوردية`)
+- **Date:** 2026-12-29
+- **Impact:** In run [52419114011](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52419114011), `.maestro/phase41-ux-acceptance.yaml` ran `tapOn: ".*إفطار.*"` after filtering categories by `"Breakfast"`. Because `txn-note-input`'s Arabic placeholder (`مثال: إفطار قبل الوردية`) also contains `إفطار`, Maestro tapped the wrong element instead of the category chip, saving `DecBreakfast` uncategorized (`مصروف`).
+- **Fix:** Updated `.maestro/phase41-ux-acceptance.yaml` (commits `4c4a33c`, `63d9da6`) to `scrollUntilVisible` + `tapOn` exact parent/child chip labels (`"طعام ومشروبات / إفطار"`, `"مواصلات وتنقل / تاكسي وتطبيقات توصيل"`, `"راتب / صرف راتب"`, `"طعام ومشروبات / عشاء"`) and scroll to `finance-available-liquid` before asserting post-mutation balances.
+- **Evidence:** 100% PASS on Android 36 + SQLCipher in run [52423919936](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52423919936) (`1/1 Flow Passed in 5m 9s`, `encrypted-db-verdict=PASS`).
+
 
 
 
