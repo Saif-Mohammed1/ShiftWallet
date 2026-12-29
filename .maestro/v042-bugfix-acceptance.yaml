@@ -672,6 +672,9 @@ appId: com.shiftwallet.app
 - assertVisible: ".*11\\.0.*"
 - tapOn:
     id: work-add-shift-btn
+- swipe:
+    start: 50%, 82%
+    end: 50%, 20%
 - scrollUntilVisible:
     element: ".*720m.*"
     direction: DOWN
