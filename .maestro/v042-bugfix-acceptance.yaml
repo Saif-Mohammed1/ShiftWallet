@@ -302,13 +302,17 @@ appId: com.shiftwallet.app
     element:
       id: finance-search-input
     direction: DOWN
+    centerElement: true
     timeout: 10000
 - tapOn:
     id: finance-search-input
 - inputText: "V042Meal"
-- scrollUntilVisible:
-    element: ".*طعام ومشروبات / إفطار.*"
-    direction: DOWN
+# Swipe strictly in the upper viewport (above Gboard toolbar) so the result rises cleanly above the open keyboard
+- swipe:
+    start: 50%, 42%
+    end: 50%, 14%
+- extendedWaitUntil:
+    visible: ".*طعام ومشروبات / إفطار.*"
     timeout: 10000
 - tapOn: ".*طعام ومشروبات / إفطار.*"
 - extendedWaitUntil:
