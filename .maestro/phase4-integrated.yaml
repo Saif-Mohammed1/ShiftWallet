@@ -322,11 +322,16 @@ appId: com.shiftwallet.app
     id: work-receipt-amount-input
 - inputText: "1000"
 - hideKeyboard
+# Touch-down on the section title (not a TextInput) so the swipe scrolls instead of focusing a field
+- swipe:
+    start: 50%, 66%
+    end: 50%, 30%
 - scrollUntilVisible:
     element:
       id: work-receipt-key-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
 - tapOn:
     id: work-receipt-key-input
 - inputText: "p4-adv-1"

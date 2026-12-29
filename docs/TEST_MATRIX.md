@@ -50,3 +50,16 @@ Status as of **Phase 4 Ready for Owner Sign-Off (2026-12-28)**. Clearly separate
 | **T62** | F22 | CSV (UTF-8 BOM) & JSON exports match exact ledger balances | **PASS** | Local only | `tests/db/phase2FinanceServices.test.ts` |
 | **T63** | Lesson 42 | Every `liquidity_class` enum value actively honored without leakage | **PASS** | Local only | `tests/db/enumEnforcement.test.ts` |
 | **T64** | QA Rules / S01–S04 / v2→v4 | SQLCipher ciphertext (`753,664` B), test-gated `Key FP`, wrong-key refusal, `REAL`/`SYNTHETIC` isolation, SafeArea tabs, `0` app ANRs, 23 append-only triggers, `v2 → v3 → v4` upgrade, & on-device swap rollback | **PASS** | **PASS** (run `52239413452` x86_64 E2E + `52227318852` Phase 3 `arm64-v8a` APK; `v2→v3→v4` upgrade & `showTestDiagnostics=false` hiding verified locally) | `tests/db/schemaUpgradeV2ToV4.test.ts`, `tests/ui/phase4Screens.test.tsx`, `.ci/check-encrypted-db.py`, `.ci/verify-artifacts.sh` |
+
+## v0.4.2 Acceptance (R01–R15)
+
+Local: 29 suites / 142 tests PASS, typecheck 0 errors. Android runs: `v042` = `52462494906`, upgrade v0.4.1→v0.4.2 = `52464780710`, `phase41` = `52476783681`, `phase4` = `52478412791` (see `docs/PHASE_REPORTS/PHASE_4_1_FIXES.md`).
+
+| ID | Local | Android emulator | Physical phone |
+|---|---|---|---|
+| R01–R10 | PASS (`tests/db/v042BugfixAndGroups.test.ts`, `tests/ui/*`) | PASS (`52462494906`) | NOT RUN |
+| R11 Phase 4.1 regression | PASS | PASS (`52476783681`) | NOT RUN |
+| R12 v0.4.1→v0.4.2 upgrade | PASS (`schemaUpgradeV2ToV4`) | PASS (`52464780710`, versionCode 5→6, ciphertext) | NOT RUN |
+| R13 Phase 4 regression, swap rollback, fresh-install restore | PASS | see PHASE_4_1_FIXES.md (`52478412791`) | NOT RUN |
+| R14 PIN/biometric, SAF picker, notification delivery, third-party keyboards | n/a | NOT RUN | NOT RUN |
+| R15 ARM64 release build, diagnostics off, signing | n/a | see PHASE_4_1_FIXES.md | NOT RUN |

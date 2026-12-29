@@ -208,3 +208,44 @@ Every defect discovered in ShiftWallet is recorded with: description, impact, re
 
 
 
+
+---
+
+## v0.4.2 — Consolidated Bugfix & UX (R01–R15)
+
+### B-023 (fixed & verified on Android 36, run 52462494906) Modals/ActionSheets overlapped the Android system navigation bar (R01)
+- **Date:** 2026-12-29
+- **Impact:** Save/close buttons in bottom-sheet modals could sit under the 3-button/gesture navigation bar.
+- **Root cause:** `ActionSheetModal` rendered inside `Modal` outside the app `SafeAreaProvider` context, so insets were zero.
+- **Fix:** `ActionSheetModal` wraps content in its own safe-area context with `FALLBACK_INSETS_CONTEXT` and bottom padding; commit `3599f5a`.
+- **Regression:** `tests/ui/shellScreens.test.tsx`; Maestro `v042-bugfix-acceptance.yaml`.
+
+### B-024 (fixed & verified on Android 36, run 52462494906) People / Work selection snapped back or acted on a stale entity after archive / create (R02, R03)
+- **Impact:** After archiving a person/job or creating a new one the UI re-selected the previous entity; Work job layout forced awkward scrolling and manual 960-minute template entry.
+- **Root cause:** Async callbacks captured stale `useState` closures (`personSelectionLost`, `jobSelectionLost`).
+- **Fix:** Selection state tracked through `personSelectionLostRef`/`jobSelectionLostRef` (race-free refs); Work job/shift layout and duration entry reworked; commit `3599f5a`.
+- **Regression:** `tests/ui/workScreenRoute.test.tsx`, `tests/db/v042BugfixAndGroups.test.ts`.
+
+### B-025 (fixed & verified on Android 36, run 52462494906) Sub-categories: tiny × target and archived parent did not reactivate cascade-archived children (R06)
+- **Root cause:** `unarchiveCategory(parent)` restored only the parent row; children archived by the cascade kept `archived_at`.
+- **Fix:** Parent unarchive reactivates only children whose archive timestamp matches the cascade; larger touch target; commits `3599f5a`, `3275f58`.
+- **Regression:** `tests/db/v042BugfixAndGroups.test.ts`.
+- **Found by:** Android run `52451795738` (Maestro could not find the child chip).
+
+### B-026 (fixed & verified on Android 36) Duplicate account names ambiguous & no Account Groups (R07, R08, F02)
+- **Fix:** Schema `v5` / migration `005_account_groups` (`account_groups`, `accounts.group_id`), optional groups in the account modal, transactions identify accounts by `account_id`; 40 supported currencies with a searchable `CurrencyPickerModal`; `DatePickerField` replaces free-text dates; commit `3599f5a`.
+- **Regression:** `tests/db/schemaUpgradeV2ToV4.test.ts`, `tests/db/v042BugfixAndGroups.test.ts`; real v0.4.1→v0.4.2 upgrade in run `52464780710`.
+
+### B-027 (fixed & verified on Android 36, run 52462494906) Multi-currency: non-book-currency balances were raw-summed into EGP totals and KWD (3 decimals) shown with 2 decimals
+- **Impact:** `10.500 KWD` appeared as `105.00 KWD`; EGP `allocatedSavings`/`netWorth` were polluted by foreign balances.
+- **Root cause:** `getBookBalancesSummary` summed `balance_minor` of all accounts regardless of currency; screens hardcoded minor unit `2`.
+- **Fix:** Per-currency `foreignBalances` (using `native_amount_minor` and the exact `getDefaultCurrencyMinorUnit`) kept out of book-currency totals; Home shows `home-foreign-balances`; commit `2d1a3d8`.
+- **Regression:** `tests/db/v042BugfixAndGroups.test.ts`; Maestro asserts `10.500 KWD` after cold restart (run `52462494906`).
+- **Found by:** Android screenshot of failed run `52455757130`.
+
+### B-028 (fixed & verified on Android 36, run 52462494906) BiDi date reversal and untranslated "Opening balance" label (R09)
+- **Fix:** Dates rendered through isolated LTR runs / `DatePickerField`; label localized; commit `3599f5a`.
+
+### B-029 (fixed & verified on Android 36, runs 52476783681, 52478412791) Legacy Maestro flows tapped the opening-balance field before it was scrolled into view
+- **Impact:** Run `52475631404` (`phase41`) failed: `finance-opening-balance-input` hidden behind the keyboard/new Group and Currency sections of the account modal.
+- **Fix:** Legacy flows now `hideKeyboard` + `scrollUntilVisible` first (commit `afeffb6`). App code unchanged.
