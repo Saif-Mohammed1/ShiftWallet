@@ -36,6 +36,11 @@ ShiftWallet is **Source-Available (All Rights Reserved)** (see [`LICENSE`](./LIC
 - **License:** MIT License
 - **Copyright:** Copyright (c) 2020–present Arjun Barrett
 
+### 8. Google Noto Sans & Noto Sans Arabic (embedded compact subsets in `src/services/phase5/pdf/notoFonts.ts`)
+- **License:** SIL Open Font License 1.1 (OFL-1.1)
+- **Copyright:** Copyright 2012–2026 Google LLC (https://fonts.google.com/noto)
+- **Notice:** Compact Latin and Arabic/Presentation-Forms TrueType subsets are embedded strictly for offline Unicode PDF generation with full Arabic shaping and BiDi support under the SIL OFL-1.1 license.
+
 ---
 
 ## Notable Build & Test Dependencies

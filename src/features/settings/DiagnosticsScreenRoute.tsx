@@ -18,6 +18,8 @@ import { safeDiagnosticCode, toUserErrorSentence } from '../../ui/errors/errorSe
 import { useActionLock } from '../../ui/hooks/useActionLock';
 import { LIGHT_PALETTE, RADIUS, SPACING, TOUCH_TARGET_MIN_DP, TYPOGRAPHY } from '../../ui/theme/tokens';
 
+import { ExportCenterModal } from '../export/ExportCenterModal';
+
 export interface DiagnosticsScreenRouteProps {
   readonly runtime: BootstrappedAppContext;
   readonly locale?: AppLocale;
@@ -32,8 +34,8 @@ export interface DiagnosticsScreenRouteProps {
 }
 
 /**
- * Phase 4.1–5 User-Friendly Settings, Multi-Book Manager, Preferences, App Lock,
- * Encrypted `.swbak` v2 Backup/Restore, Rich Export (CSV/JSON/Excel .xlsx/PDF), and Bottom Diagnostics.
+ * Phase 4.1–5.1 User-Friendly Settings, Multi-Book Manager, Preferences, App Lock,
+ * Encrypted `.swbak` v2 Backup/Restore, Unified Export Center, and Bottom Diagnostics.
  *
  * Diagnostic key fingerprints and fault-injection self-tests remain strictly gated to test builds.
  */
@@ -79,6 +81,7 @@ export function DiagnosticsScreenRoute({
 
   // Export & App Lock state
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [exportCenterVisible, setExportCenterVisible] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinConfirmInput, setPinConfirmInput] = useState('');
   const [biometricWanted, setBiometricWanted] = useState(false);
@@ -966,32 +969,61 @@ export function DiagnosticsScreenRoute({
           </Pressable>
         </View>
         {runtime.richExporter && (
-          <View style={[styles.actionRow, { flexDirection: rowDir }]}>
-            <View testID="export-xlsx-btn" style={styles.half}>
+          <>
+            <View testID="settings-open-export-center-btn">
               <Pressable
                 accessibilityRole="button"
                 disabled={busy}
-                onPress={() => void handleExportXlsx()}
-                style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+                onPress={() => setExportCenterVisible(true)}
+                style={[styles.button, busy && styles.buttonDisabled]}
               >
-                <Text style={styles.secondaryBtnText}>
-                  {locale === 'ar' ? 'تصدير Excel (.xlsx)' : 'Export Excel (.xlsx)'}
+                <Text style={styles.buttonText}>
+                  {locale === 'ar'
+                    ? 'فتح مركز التصدير الموحد (PDF / Excel / CSV / ICS)'
+                    : 'Open Unified Export Center (PDF / Excel / CSV / ICS)'}
                 </Text>
               </Pressable>
             </View>
-            <View testID="export-pdf-btn" style={styles.half}>
-              <Pressable
-                accessibilityRole="button"
-                disabled={busy}
-                onPress={() => void handleExportPdf()}
-                style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
-              >
-                <Text style={styles.secondaryBtnText}>
-                  {locale === 'ar' ? 'كشف حساب PDF' : 'PDF Statement'}
-                </Text>
-              </Pressable>
+            <View style={[styles.actionRow, { flexDirection: rowDir }]}>
+              <View testID="export-xlsx-btn" style={styles.half}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => void handleExportXlsx()}
+                  style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+                >
+                  <Text style={styles.secondaryBtnText}>
+                    {locale === 'ar' ? 'تصدير Excel (.xlsx)' : 'Export Excel (.xlsx)'}
+                  </Text>
+                </Pressable>
+              </View>
+              <View testID="export-pdf-btn" style={styles.half}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => void handleExportPdf()}
+                  style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+                >
+                  <Text style={styles.secondaryBtnText}>
+                    {locale === 'ar' ? 'كشف حساب PDF' : 'PDF Statement'}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
-          </View>
+            <ExportCenterModal
+              visible={exportCenterVisible}
+              onClose={() => setExportCenterVisible(false)}
+              locale={locale}
+              richExporter={runtime.richExporter}
+              currentBookId={runtime.bookId}
+              books={bookList.map((b) => ({
+                id: b.id,
+                name: b.name,
+                currency: b.reportingCurrency,
+              }))}
+              exportBytesToExternalDirectory={runtime.exportBytesToExternalDirectory}
+            />
+          </>
         )}
         {exportStatus !== null && (
           <Text testID="export-status-ok" style={[styles.detail, { textAlign: align }]}>

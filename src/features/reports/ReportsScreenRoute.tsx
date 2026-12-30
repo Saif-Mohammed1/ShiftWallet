@@ -23,11 +23,13 @@ import type {
   IntegratedReportsService,
   MonthlySpendingAnalytics,
 } from '../../services/phase4/integratedReportsService';
+import type { RichExportService } from '../../services/phase5/richExportService';
 import { LabeledField } from '../../ui/components/LabeledField';
 import { ScreenShell } from '../../ui/components/ScreenShell';
 import { safeDiagnosticCode, toUserErrorSentence } from '../../ui/errors/errorSentence';
 import { useActionLock } from '../../ui/hooks/useActionLock';
 import { LIGHT_PALETTE, RADIUS, SPACING, TOUCH_TARGET_MIN_DP, TYPOGRAPHY } from '../../ui/theme/tokens';
+import { ExportCenterModal } from '../export/ExportCenterModal';
 import type { LedgerNavFilter } from '../shell/AppContext';
 
 export interface ReportsScreenRouteProps {
@@ -35,6 +37,12 @@ export interface ReportsScreenRouteProps {
   readonly forecast: ForecastService;
   readonly ledger?: LedgerService;
   readonly budgets?: BudgetService;
+  readonly richExporter?: RichExportService;
+  readonly exportBytesToExternalDirectory?: (
+    fileName: string,
+    mimeType: string,
+    bytes: Uint8Array,
+  ) => Promise<{ readonly uri: string; readonly fileName: string } | null>;
   readonly bookId: string;
   readonly locale?: AppLocale;
   readonly revision?: number;
@@ -56,19 +64,15 @@ const BAR_COLORS = [
 ] as const;
 
 /**
- * Phase 4.2 Integrated Reports, Monthly Spending Analytics & Forecast:
- * - Real Month / Year period switcher + Account Group & disambiguated Account filters (F02)
- * - Race-free scenario selection via ref + monotonic sequence token
- * - Income / Expense / Net / Daily Avg / Savings Rate (localized empty labels — zero `N/A` in Arabic)
- * - Visual horizontal bar chart of Expenses by Parent Category with expandable Subcategories
- *   and direct drill-down into Finance Ledger filtered to that exact month + category
- * - Work Profit & Non-posting Cashflow Forecast with What-If scenarios
+ * Phase 4.2–5.1 Integrated Reports, Monthly Spending Analytics, Forecast & Unified Export Center.
  */
 export function ReportsScreenRoute({
   reports,
   forecast,
   ledger,
   budgets,
+  richExporter,
+  exportBytesToExternalDirectory,
   bookId,
   locale = 'ar',
   revision = 0,
@@ -84,6 +88,7 @@ export function ReportsScreenRoute({
   const [filterAccountId, setFilterAccountId] = useState<string | null>(null);
   const [filterGroupId, setFilterGroupId] = useState<string | null>(null);
   const [expandedParentKey, setExpandedParentKey] = useState<string | null>(null);
+  const [exportCenterVisible, setExportCenterVisible] = useState(false);
 
   const [accounts, setAccounts] = useState<readonly AccountRecord[]>([]);
   const [accountGroups, setAccountGroups] = useState<readonly AccountGroupRecord[]>([]);
@@ -329,6 +334,18 @@ export function ReportsScreenRoute({
           >
             <Text style={styles.todayChipText}>{locale === 'ar' ? 'الحالي' : 'Current'}</Text>
           </Pressable>
+          {richExporter ? (
+            <Pressable
+              testID="reports-open-export-center-btn"
+              accessibilityRole="button"
+              onPress={() => setExportCenterVisible(true)}
+              style={styles.todayChip}
+            >
+              <Text style={styles.todayChipText}>
+                {locale === 'ar' ? 'تصدير' : 'Export'}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
 
         <View style={[styles.monthNavRow, { flexDirection: rowDir }]}>
@@ -900,6 +917,21 @@ export function ReportsScreenRoute({
           )}
         </View>
       )}
+      {richExporter ? (
+        <ExportCenterModal
+          visible={exportCenterVisible}
+          onClose={() => setExportCenterVisible(false)}
+          locale={locale}
+          richExporter={richExporter}
+          currentBookId={bookId}
+          accounts={accounts.map((a) => ({
+            id: a.id,
+            label: locale === 'ar' ? a.nameAr : a.nameEn,
+          }))}
+          defaultFormat="PDF"
+          exportBytesToExternalDirectory={exportBytesToExternalDirectory}
+        />
+      ) : null}
     </ScreenShell>
   );
 }

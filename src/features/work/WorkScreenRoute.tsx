@@ -46,6 +46,7 @@ import type {
   ShiftTemplateRecord,
   WorkCoreService,
 } from '../../services/work/workCoreService';
+import type { RichExportService } from '../../services/phase5/richExportService';
 import { AccountPickerField } from '../../ui/components/AccountPickerField';
 import { ActionSheetModal } from '../../ui/components/ActionSheetModal';
 import {
@@ -59,6 +60,7 @@ import { TimePickerField } from '../../ui/components/TimePickerField';
 import { toUserErrorSentence } from '../../ui/errors/errorSentence';
 import { useActionLock } from '../../ui/hooks/useActionLock';
 import { LIGHT_PALETTE, RADIUS, SPACING, TOUCH_TARGET_MIN_DP, TYPOGRAPHY } from '../../ui/theme/tokens';
+import { ExportCenterModal } from '../export/ExportCenterModal';
 
 export interface WorkScreenRouteProps {
   readonly workCore: WorkCoreService;
@@ -66,6 +68,7 @@ export interface WorkScreenRouteProps {
   readonly ledger: LedgerService;
   readonly reminders?: ReminderService;
   readonly calendarIcs?: CalendarIcsService;
+  readonly richExporter?: RichExportService;
   readonly onExportBytes?: (
     fileName: string,
     mimeType: string,
@@ -120,6 +123,7 @@ export function WorkScreenRoute({
   ledger,
   reminders,
   calendarIcs,
+  richExporter,
   onExportBytes,
   bookId,
   locale = 'ar',
@@ -134,6 +138,7 @@ export function WorkScreenRoute({
 
   const [section, setSection] = useState<WorkSection>('calendar');
   const [openJobPanel, setOpenJobPanel] = useState<JobDetailPanel>('salary');
+  const [exportCenterVisible, setExportCenterVisible] = useState(false);
   const [feedback, setFeedback] = useState<{ readonly ok: boolean; readonly text: string } | null>(
     null,
   );
@@ -2121,6 +2126,21 @@ export function WorkScreenRoute({
                     </Text>
                   </Pressable>
                 </View>
+                {richExporter ? (
+                  <Pressable
+                    testID="work-open-export-center-btn"
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={() => setExportCenterVisible(true)}
+                    style={styles.secondaryBtn}
+                  >
+                    <Text style={styles.secondaryBtnText}>
+                      {locale === 'ar'
+                        ? 'مركز التصدير الموحد (Excel / PDF / ICS)'
+                        : 'Unified Export Center (Excel / PDF / ICS)'}
+                    </Text>
+                  </Pressable>
+                ) : null}
                 <Pressable
                   testID="work-import-ics-toggle-btn"
                   accessibilityRole="button"
@@ -3318,6 +3338,22 @@ export function WorkScreenRoute({
           previewTestID="work-edit-tpl-preview"
         />
       </ActionSheetModal>
+      {richExporter ? (
+        <ExportCenterModal
+          visible={exportCenterVisible}
+          onClose={() => setExportCenterVisible(false)}
+          locale={locale}
+          richExporter={richExporter}
+          currentBookId={bookId}
+          jobs={jobs.map((j) => ({
+            id: j.id,
+            label: locale === 'ar' ? j.titleAr : j.titleEn,
+          }))}
+          defaultFormat="XLSX"
+          defaultSections={['work', 'overtime', 'payroll', 'leavesAndNotes']}
+          exportBytesToExternalDirectory={onExportBytes}
+        />
+      ) : null}
     </ScreenShell>
   );
 }

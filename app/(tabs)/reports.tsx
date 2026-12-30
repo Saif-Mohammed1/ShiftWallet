@@ -19,6 +19,8 @@ export default function ReportsTab(): React.JSX.Element {
       forecast={context.forecast}
       ledger={context.ledger}
       budgets={context.budgets}
+      richExporter={context.richExporter}
+      exportBytesToExternalDirectory={context.exportBytesToExternalDirectory}
       bookId={context.bookId}
       locale={locale}
       revision={revision}

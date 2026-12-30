@@ -579,7 +579,14 @@ describe('Phase 5 — Multi-Book, Work Day Notes, Rules & Audited Bulk Edit, Enc
       });
 
       const xlsx = await h.richExporter.exportBookXlsx(h.defaultBook.id);
-      expect(xlsx.sheetNames).toEqual(['Accounts', 'Transactions', 'Budgets', 'Shifts', 'Payroll']);
+      expect(xlsx.sheetNames).toEqual([
+        'Accounts',
+        'Transactions',
+        'Transaction Details',
+        'Budgets',
+        'Shifts',
+        'Payroll',
+      ]);
       expect(xlsx.rowCounts.Accounts).toBeGreaterThanOrEqual(1);
       expect(xlsx.rowCounts.Transactions).toBeGreaterThanOrEqual(2);
       expect(xlsx.rowCounts.Budgets).toBe(1);

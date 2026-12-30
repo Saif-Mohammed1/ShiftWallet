@@ -1683,15 +1683,30 @@ export class LedgerService {
    * For ASSET/EXPENSE (debit-normal): positive = balance.
    * For LIABILITY/EQUITY/INCOME (credit-normal): positive returned magnitude = -sum(debit-credit).
    */
-  async getAccountNativeBalanceMinor(bookId: string, accountId: string): Promise<MinorUnits> {
-    const row = await this.driver.get<{ account_class: AccountClass; raw_sum: number | null }>(
-      `SELECT a.account_class, COALESCE(SUM(jp.native_amount_minor), 0) AS raw_sum
-       FROM accounts a
-       LEFT JOIN journal_postings jp ON jp.account_id = a.id
-       WHERE a.id = ? AND a.book_id = ?
-       GROUP BY a.id`,
-      [accountId, bookId],
-    );
+  async getAccountNativeBalanceMinor(
+    bookId: string,
+    accountId: string,
+    asOfDate?: string,
+  ): Promise<MinorUnits> {
+    const row = asOfDate
+      ? await this.driver.get<{ account_class: AccountClass; raw_sum: number | null }>(
+          `SELECT a.account_class,
+                  COALESCE(SUM(CASE WHEN je.entry_date <= ? THEN jp.native_amount_minor ELSE 0 END), 0) AS raw_sum
+           FROM accounts a
+           LEFT JOIN journal_postings jp ON jp.account_id = a.id
+           LEFT JOIN journal_entries je ON je.id = jp.entry_id
+           WHERE a.id = ? AND a.book_id = ?
+           GROUP BY a.id`,
+          [asOfDate, accountId, bookId],
+        )
+      : await this.driver.get<{ account_class: AccountClass; raw_sum: number | null }>(
+          `SELECT a.account_class, COALESCE(SUM(jp.native_amount_minor), 0) AS raw_sum
+           FROM accounts a
+           LEFT JOIN journal_postings jp ON jp.account_id = a.id
+           WHERE a.id = ? AND a.book_id = ?
+           GROUP BY a.id`,
+          [accountId, bookId],
+        );
     if (!row) {
       throw new DomainError('ACCOUNT_NOT_FOUND', `Account not found: ${accountId}`);
     }
@@ -1705,31 +1720,55 @@ export class LedgerService {
   /**
    * Computes non-overlapping liquidity, savings, receivables, custody, restricted rewards,
    * liabilities, and net worth in book reporting currency (Master Spec §2.1).
+   * When `asOfDate` (`YYYY-MM-DD`) is provided, computes exact historical closing balances
+   * as of `entry_date <= asOfDate` (E19) without mutating any state.
    */
-  async getBookBalancesSummary(bookId: string): Promise<BookBalancesSummary> {
+  async getBookBalancesSummary(
+    bookId: string,
+    asOfDate?: string,
+  ): Promise<BookBalancesSummary> {
     const book = await this.driver.get<{ reporting_currency: string }>(
       'SELECT reporting_currency FROM books WHERE id = ?',
       [bookId],
     );
     if (!book) throw new DomainError('BOOK_NOT_FOUND', `Book not found: ${bookId}`);
 
-    const rows = await this.driver.all<{
-      currency_code: string;
-      account_class: AccountClass;
-      liquidity_class: LiquidityClass;
-      include_in_net_worth: number;
-      book_sum: number;
-      native_sum: number;
-    }>(
-      `SELECT a.currency_code, a.account_class, a.liquidity_class, a.include_in_net_worth,
-              COALESCE(SUM(jp.book_amount_minor), 0) AS book_sum,
-              COALESCE(SUM(jp.native_amount_minor), 0) AS native_sum
-       FROM accounts a
-       LEFT JOIN journal_postings jp ON jp.account_id = a.id
-       WHERE a.book_id = ? AND a.system_role IS NULL
-       GROUP BY a.id`,
-      [bookId],
-    );
+    const rows = asOfDate
+      ? await this.driver.all<{
+          currency_code: string;
+          account_class: AccountClass;
+          liquidity_class: LiquidityClass;
+          include_in_net_worth: number;
+          book_sum: number;
+          native_sum: number;
+        }>(
+          `SELECT a.currency_code, a.account_class, a.liquidity_class, a.include_in_net_worth,
+                  COALESCE(SUM(CASE WHEN je.entry_date <= ? THEN jp.book_amount_minor ELSE 0 END), 0) AS book_sum,
+                  COALESCE(SUM(CASE WHEN je.entry_date <= ? THEN jp.native_amount_minor ELSE 0 END), 0) AS native_sum
+           FROM accounts a
+           LEFT JOIN journal_postings jp ON jp.account_id = a.id
+           LEFT JOIN journal_entries je ON je.id = jp.entry_id
+           WHERE a.book_id = ? AND a.system_role IS NULL
+           GROUP BY a.id`,
+          [asOfDate, asOfDate, bookId],
+        )
+      : await this.driver.all<{
+          currency_code: string;
+          account_class: AccountClass;
+          liquidity_class: LiquidityClass;
+          include_in_net_worth: number;
+          book_sum: number;
+          native_sum: number;
+        }>(
+          `SELECT a.currency_code, a.account_class, a.liquidity_class, a.include_in_net_worth,
+                  COALESCE(SUM(jp.book_amount_minor), 0) AS book_sum,
+                  COALESCE(SUM(jp.native_amount_minor), 0) AS native_sum
+           FROM accounts a
+           LEFT JOIN journal_postings jp ON jp.account_id = a.id
+           WHERE a.book_id = ? AND a.system_role IS NULL
+           GROUP BY a.id`,
+          [bookId],
+        );
 
     let availableLiquid = 0;
     let allocatedSavings = 0;

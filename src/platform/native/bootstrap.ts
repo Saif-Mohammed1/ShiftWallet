@@ -262,8 +262,12 @@ export async function bootstrapEncryptedDatabase(
       clock,
       ids,
     );
-    const richExporter = new RichExportService(driver, ledger, budgets, reports, clock);
     const calendarIcs = new CalendarIcsService(driver, workCore, clock, ids);
+    const richExporter = new RichExportService(driver, ledger, budgets, reports, clock, {
+      payroll,
+      workCore,
+      calendarIcs,
+    });
 
     const book = await ledger.bootstrapBook();
     // Phase 4.1 (UX-13): Auto-seed official non-financial categories & tags idempotently.
