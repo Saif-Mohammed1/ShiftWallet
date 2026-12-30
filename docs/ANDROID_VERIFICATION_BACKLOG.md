@@ -82,3 +82,19 @@
 - **EXPLICITLY `NOT RUN` ON PHYSICAL DEVICE (Never Claimed PASS):**
   - Native Android 24-hour clock dialog ergonomics on physical Samsung OneUI (`TimePickerField` native trigger verified mounted/rendered on emulator; physical clock dialog interaction awaiting owner test).
   - Physical-phone `v0.4.2 → v0.4.3` in-place sideload upgrade, App Lock real biometrics (`S01`), Android SAF external picker, and GRANTED OS notification delivery (`W09 / T40`).
+
+---
+
+## 6. v0.5.0 (Phase 5 Power Features + Work Calendar Badges/Notes) Android Verification
+
+- **ANDROID 36 + SQLCIPHER VERIFIED (`5/5` E2E suites PASS, `0` app ANRs across all runs, `CIPHERTEXT` DB verified):**
+  - **`phase5` Acceptance (run [52625991665](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52625991665)):** Verified Auto-Categorization Rules create/preview/apply, AES-256-GCM Encrypted Attachment Vault, Work daily notes + Privacy-Safe Shareable Schedule (`OpsTeamP5`, zero salary leakage), Multi-Book `SideBookP5` USD isolation + cold restart, `.swbak` v2 backup, SQLCipher ciphertext, and balanced ledger.
+  - **Real `v0.4.1 → v0.5.0` In-Place Upgrade (run [52628597775](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52628597775)):** Upgraded `versionCode 5 → 8` (`schema v4 → v7`) via `adb install -r` without `pm clear`; preserved `2,780.00 EGP`, `PreUpgradeMeal`, `SaraLegacy`, `OpsEng`, dynamic `0.5.0` About version, and SQLCipher ciphertext.
+  - **`v042` + `v0.4.3` Regression (run [52634761778](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52634761778)):** `R01–R10`, Native 24h `TimePickerField`, Paid/Unpaid Breaks, Account Groups, and 3-decimal `KWD` isolation all PASS.
+  - **`phase4` Integrated + Swap-Rollback + Cross-Keystore `.swbak` v2 Fresh-Install Restore (run [52640989005](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52640989005)):** `SWAP ROLLBACK OK` + `pm clear` fresh-install cross-Keystore `.swbak` v2 restore (`55,000.00` restored under new device key).
+  - **`phase41` UX Regression (run [52644712065](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52644712065)):** `U01–U23`, keyboard-open search, Reports bar chart drill-down, and cold restart PASS.
+  - **ARM64 Personal Release APK (run [52646296391](https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/52646296391), Artifact `18196809210`):** `versionCode=8`, `versionName=0.5.0`, `arm64-v8a`, `38,535,102 B`, `test_diagnostics_enabled=0`, `allowBackup=false`, V2 cert `fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c` (100% compatible with `v0.4.0–v0.4.3`), SHA-256 `5539a384f5cd6496fb2184cfc8484d5a1e1002f58d4f6436937962d9060cfc16`.
+- **DEFERRED / EXPLICITLY `NOT RUN` ON PHYSICAL DEVICE (Never Claimed PASS):**
+  - Android Native Home-Screen `AppWidgetProvider` (optional §5.3) — deferred to **Phase 7**.
+  - Physical-phone `R14` hardware checks: real App Lock biometrics (`S01`), GRANTED OS notification delivery (`W09 / T40`), Android SAF external folder picker, physical-phone `v0.4.3 → v0.5.0` in-place sideload upgrade & cold start, and Samsung OneUI native TimePicker/keyboard ergonomics.
+
