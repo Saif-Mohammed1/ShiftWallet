@@ -4,7 +4,7 @@
 **Active Phase:** **Phase 5.1** — Export Quality, Advanced Payroll, Custom Overtime, Work Calendar & Data Integrity (`v0.5.0` → `v0.5.1`, `versionCode: 8 → 9`, `schema v7 → v8`)  
 **Branch:** `main`  
 **Baseline Tag:** `phase-5-v0.5.0-verified` (`baa9d2d` docs commit; `5764ca92f6aa49fdadfb021bb0dfa3f8edf846c4` `v0.5.0` APK code commit)  
-**Latest Saved Checkpoint Commit:** `baa9d2d` (this commit adds initial Phase 5.1 tracking docs)
+**Latest Saved Checkpoint Commit:** `db5ee8f` (W2–W4) → next commit saves W5 (`LOCAL_PASS`)
 
 ---
 
@@ -15,15 +15,15 @@
 
 ### Completed in Phase 5.1 So Far
 - **W1 (Audit & Planning — DONE, commit `1b839ed`):** Audited all 5 real v0.5.0 exports and codebase; established `PHASE_5_1_PROGRESS.md`, `AGENT_HANDOFF.md`, and `PROGRESS.md`.
-- **W2 (Arabic Unicode PDF Engine — LOCAL_PASS):** Built pure-TS Type0 CIDFontType2 PDF-1.4 engine with embedded Noto Sans + Noto Sans Arabic (`SIL OFL-1.1`, `THIRD_PARTY_NOTICES.md`), Arabic contextual shaping, Lam-Alef ligatures, BiDi reordering, `/ToUnicode` searchable extraction, A4 KPI cards, vector category charts, repeating headers, historical period-end balance snapshots (`asOfDate` in `LedgerService`), and verified visually with `pdftoppm` + `pdftotext` + `pypdf`.
-- **W3 (Numeric Styled Excel — LOCAL_PASS):** Built `xlsxBuilder.ts` with real numeric `<v>` cells, Excel 1900 serial dates, valid `Normal` default style (0 `openpyxl` warnings), EGP/USD/KWD/JPY number formats, AutoFilter, Freeze Panes, RTL, Formula Injection guard (`E15`), single-row `Transactions` + separate `Transaction Details`, live `PayrollService` summaries (`B-033` fixed), and full optional sheets.
-- **W4 (Unified Export Center — LOCAL_PASS):** Built `ExportCenterModal.tsx` (XLSX/PDF/CSV/JSON/HTML/ICS, period presets + custom `DatePickerField`, Book/All-Books/Account/Job filters, selectable sections, AR/EN/Bilingual, privacy toggles, unencrypted warning, SAF & Share) and wired into Settings (`DiagnosticsScreenRoute`), Reports (`ReportsScreenRoute`), and Work (`WorkScreenRoute`).
+- **W2 (Arabic Unicode PDF Engine — LOCAL_PASS, commit `db5ee8f`):** Built pure-TS Type0 CIDFontType2 PDF-1.4 engine with embedded Noto Sans + Noto Sans Arabic (`SIL OFL-1.1`, `THIRD_PARTY_NOTICES.md`), Arabic contextual shaping, Lam-Alef ligatures, BiDi reordering, `/ToUnicode` searchable extraction, A4 KPI cards, vector category charts, repeating headers, historical period-end balance snapshots (`asOfDate` in `LedgerService`), and verified visually with `pdftoppm` + `pdftotext` + `pypdf`.
+- **W3 (Numeric Styled Excel — LOCAL_PASS, commit `db5ee8f`):** Built `xlsxBuilder.ts` with real numeric `<v>` cells, Excel 1900 serial dates, valid `Normal` default style (0 `openpyxl` warnings), EGP/USD/KWD/JPY number formats, AutoFilter, Freeze Panes, RTL, Formula Injection guard (`E15`), single-row `Transactions` + separate `Transaction Details`, live `PayrollService` summaries (`B-033` fixed), and full optional sheets.
+- **W4 (Unified Export Center — LOCAL_PASS, commit `db5ee8f`):** Built `ExportCenterModal.tsx` (XLSX/PDF/CSV/JSON/HTML/ICS, period presets + custom `DatePickerField`, Book/All-Books/Account/Job filters, selectable sections, AR/EN/Bilingual, privacy toggles, unencrypted warning, SAF & Share) and wired into Settings (`DiagnosticsScreenRoute`), Reports (`ReportsScreenRoute`), and Work (`WorkScreenRoute`).
+- **W5 (Schema v8 + Advanced Payroll Engine + Custom Overtime — LOCAL_PASS):** Added strictly additive `008_phase51_payroll_and_overtime.ts` (`LATEST_SCHEMA_VERSION = 8`, `overtime_entries`, `comp_off_ledger`, `shifts.day_classification`/`comp_off_earned_min`, `pay_rate_versions` v8 columns), exact BigInt rational OT math in `payrollEngine.ts` (zero early rounding drift across `×1..×4`, `FIXED_HOURLY`, `FIXED_TASK`, multi-entry override/reset, independent OT vs absence divisor, `FIXED_MONTHLY` vs `ATTENDANCE_MONTHLY`, `1/15/30` min rounding `NEAREST`/`DOWN`/`UP`, holiday/rest-day policies incl. comp-off & `STACK`/`NO_STACK_USE_HIGHER`), full CRUD + overlap rejection in `WorkCoreService`, snapshot + comp-off finalization & cross-book guards in `PayrollService`, Excel `modPay` reconciliation, and verified with `tsc --noEmit` (0 errors) + `8/8` Jest suites (`31/31` tests).
 
 ### Remaining Work (In Order)
-1. **W5:** Schema v8 migration (`008_phase51_payroll_and_overtime.ts`) + Advanced Payroll Engine & Custom Overtime (`FIXED_MONTHLY` vs `ATTENDANCE_MONTHLY` / `HOURLY` / `DAILY`, independent OT divisor & absence divisor, custom decimal OT multiplier `×1..×4+`, fixed hourly OT rate, fixed task bonus, multi-entry per-shift/day OT with per-entry override & reset, holiday/rest-day work policies incl. comp-off & holiday OT stacking, `1/15/30` min rounding, effective-dated rule snapshots).
-2. **W6:** Work Calendar (`OT`/`×2`/custom multiplier badges + legend + rich day breakdown), Day Note UX (`Keyboard.dismiss()`, read card with Edit/Cancel/Delete, draft preservation & date-switch guard), organized collapsible Job Settings, shift overlap/duplication guard (remove hardcoded `allowOverlap: true`), rotation idempotency, strict `job_id`/`book_id` payroll guards, and Advanced Work Reports.
-3. **W7:** Full local test suite (`E01–E20`, `P01–P35`, `C01–C18`, `T54` 10k export perf, `v2→v8` upgrade, `.swbak` v1/v2 compatibility, `openpyxl` + `pypdf` + `pdftoppm` visual verification).
-4. **W8:** Bump to `v0.5.1` (`versionCode: 9`), Android 36 + SQLCipher E2E (`phase51`, real `v0.5.0 → v0.5.1` in-place upgrade, `phase5`, `v042`, `phase4` + cross-Keystore restore, `phase41`), clean `arm64-v8a` APK (`test_diagnostics_enabled=0`), full docs update, tag `phase-5.1-v0.5.1-verified`, and final Arabic delivery report.
+1. **W6:** Work Calendar (`OT`/`×2`/custom multiplier badges + legend + rich day breakdown), Day Note UX (`Keyboard.dismiss()`, read card with Edit/Cancel/Delete, draft preservation & date-switch guard), organized collapsible Job Settings, shift overlap/duplication guard (remove hardcoded `allowOverlap: true`), rotation idempotency, clear `selectedPeriodIdRef` on job switch, `OvertimeEntryModal.tsx`, and Advanced Work Reports.
+2. **W7:** Full local test suite (`E01–E20`, `P01–P35`, `C01–C18`, `T54` 10k export perf, `v2→v8` upgrade, `.swbak` v1/v2 compatibility, `openpyxl` + `pypdf` + `pdftoppm` visual verification).
+3. **W8:** Bump to `v0.5.1` (`versionCode: 9`), Android 36 + SQLCipher E2E (`phase51`, real `v0.5.0 → v0.5.1` in-place upgrade, `phase5`, `v042`, `phase4` + cross-Keystore restore, `phase41`), clean `arm64-v8a` APK (`test_diagnostics_enabled=0`), full docs update, tag `phase-5.1-v0.5.1-verified`, and final Arabic delivery report.
 
 ---
 
@@ -33,8 +33,8 @@
 2. **Excel String Numbers & Missing Default Style (`B-032` — P0 — FIXED locally in W3):** Replaced `inlineStr` amounts with real numeric `<v>` cells + Excel serial dates + `<cellStyles>` `Normal` default style + Formula Injection guard.
 3. **Open Pay Periods Showing `0.00` in Excel Payroll Sheet (`B-033` — FIXED locally in W3):** `RichExportService` now computes live summaries via `PayrollService.calculatePayPeriodSummary()`.
 4. **Hardcoded `allowOverlap: true` Allowing Silent Duplicate Shifts (`B-034` — P0 — FIXING in W6):** `WorkScreenRoute.tsx` lines 819 & 930 passed `allowOverlap: true` unconditionally; also `handleApplyFourOnFourOff` created a new rotation pattern on every tap.
-5. **Payroll-Job & Cross-Book Guards (`B-035` — FIXING in W5/W6):** Clear `selectedPeriodIdRef.current` on job switch and assert `bookId` ownership in `PayrollService.recordPayReceipt`.
-6. **Monthly Overtime Zeroed Out (`B-036` — P0 — FIXING in W5):** `payrollEngine.ts` lines 432–435 forced `otPayMinor = 0` for `MONTHLY` jobs.
+5. **Payroll-Job & Cross-Book Guards (`B-035` — Service layer FIXED locally in W5; UI ref guard in W6):** Cross-book/job ownership enforced in `WorkCoreService` and `PayrollService`; still clear `selectedPeriodIdRef.current` on job switch in `WorkScreenRoute.tsx`.
+6. **Monthly Overtime Zeroed Out (`B-036` — P0 — FIXED locally in W5):** Fixed in `payrollEngine.ts` via `monthlyOvertimeEnabled` and explicit `overtime_entries` using exact BigInt rational arithmetic.
 7. **Day Note Keyboard & Edit UX (`B-037` — FIXING in W6):** `handleSaveDayNote` never called `Keyboard.dismiss()` and kept `TextInput` always expanded.
 
 ---
@@ -46,4 +46,4 @@
 ---
 
 ## 4. Exact First Step for Next Agent (if resumed mid-phase)
-- Begin **W5**: Create `src/data/migrations/008_phase51_payroll_and_overtime.ts`, bump `LATEST_SCHEMA_VERSION = 8`, upgrade `src/core/domain/work/payrollEngine.ts`, `src/services/work/workCoreService.ts`, and `src/services/work/payrollService.ts` to pass every acceptance test `P01–P35`.
+- Begin **W6**: Build `src/features/work/OvertimeEntryModal.tsx`, wire calendar OT/holiday badges & legend, fix Day Note UX (`B-037`), fix shift `allowOverlap` & rotation idempotency (`B-034`), clear `selectedPeriodIdRef.current` on job switch (`B-035` UI), and organize collapsible Job Settings in `src/features/work/WorkScreenRoute.tsx`.

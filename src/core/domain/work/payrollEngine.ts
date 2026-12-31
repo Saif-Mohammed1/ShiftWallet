@@ -22,11 +22,24 @@ import { addDaysToLocalDate, dayOfWeekLocalDate, daysInMonth, parseLocalDate } f
  */
 
 export type WageMode = 'HOURLY' | 'DAILY' | 'MONTHLY' | 'MIXED';
+export type MonthlySalaryMode = 'FIXED_MONTHLY' | 'ATTENDANCE_MONTHLY';
 export type MonthlyAbsenceDivisorMode =
   | 'FIXED_30'
   | 'CALENDAR_MONTH_DAYS'
   | 'REQUIRED_WORK_DAYS'
   | 'EXPECTED_WORK_DAYS';
+export type OtDivisorMode = 'INHERIT_ABSENCE' | MonthlyAbsenceDivisorMode | 'CUSTOM_DAYS';
+export type OtRateMode = 'MULTIPLIER' | 'FIXED_HOURLY' | 'FIXED_TASK';
+export type OtRoundingMode = 'NEAREST' | 'DOWN' | 'UP';
+export type HolidayWorkPolicy =
+  | 'INCLUDED_NO_EXTRA'
+  | 'COMP_OFF_ONLY'
+  | 'EXTRA_1X_DAY'
+  | 'EXTRA_2X_DAY'
+  | 'MULTIPLIER_DAY'
+  | 'FIXED_HOLIDAY_BONUS';
+export type HolidayOtStacking = 'STACK' | 'NO_STACK_USE_HIGHER';
+export type ShiftDayClassification = 'REGULAR' | 'REST_DAY' | 'HOLIDAY' | 'WEEKEND';
 export type OvertimeMode = 'TOTAL_MULTIPLIER' | 'PREMIUM_INCREMENT';
 export type OvertimeConflictPolicy =
   | 'DAILY_FIRST_NO_DOUBLE'
@@ -57,7 +70,7 @@ export interface OvertimeAndModifierPolicy {
   readonly weekendPremiumBps: number;
   readonly holidayPremiumBps: number;
   readonly modifierStacking: ModifierStackingPolicy;
-  /** Minute rounding granularity (1 = exact minutes, 15 = nearest 15m). */
+  /** Minute rounding granularity (1 = exact minutes, 15 = nearest 15m, 30 = nearest 30m). */
   readonly roundingMinutes: number;
 }
 
@@ -95,6 +108,30 @@ export interface PayRateVersionSpec {
   readonly monthlyRestDaysQuota?: number;
   /** Divisor used ONLY when deducting explicit unpaid absences from a fixed monthly salary. */
   readonly monthlyAbsenceDivisorMode?: MonthlyAbsenceDivisorMode;
+  /** Phase 5.1: explicit monthly salary mode (FIXED_MONTHLY vs ATTENDANCE_MONTHLY). */
+  readonly monthlySalaryMode?: MonthlySalaryMode;
+  /** Phase 5.1: enable automatic shift-excess OT on MONTHLY jobs (explicit OT entries always pay). */
+  readonly monthlyOvertimeEnabled?: boolean;
+  /** Phase 5.1: independent OT day divisor (defaults to INHERIT_ABSENCE). */
+  readonly otDivisorMode?: OtDivisorMode;
+  readonly otDivisorCustomDays?: number | null;
+  /** Phase 5.1: independent OT standard day minutes (defaults to dailyStandardMin). */
+  readonly otStandardDayMin?: number | null;
+  /** Phase 5.1: default OT calculation mode for this job/rate version. */
+  readonly otRateMode?: OtRateMode;
+  readonly otFixedHourlyRateMinor?: number | null;
+  readonly otFixedTaskMinor?: number | null;
+  readonly otRoundingMode?: OtRoundingMode;
+  /** Phase 5.1: holiday & rest-day work policies and OT stacking rule. */
+  readonly holidayWorkPolicy?: HolidayWorkPolicy;
+  readonly holidayWorkMultiplierBps?: number;
+  readonly holidayFixedBonusMinor?: number;
+  readonly restDayWorkPolicy?: HolidayWorkPolicy;
+  readonly restDayWorkMultiplierBps?: number;
+  readonly restDayFixedBonusMinor?: number;
+  readonly holidayOtStacking?: HolidayOtStacking;
+  /** Phase 5.1: enable/disable automatic daily/weekly OT from shift duration exceeding thresholds. */
+  readonly autoShiftOtEnabled?: boolean;
   readonly policy: OvertimeAndModifierPolicy;
   readonly allowances: readonly PayAllowanceRule[];
   readonly deductions: readonly PayDeductionRule[];
@@ -123,6 +160,31 @@ export function resolveMonthlyAbsenceDivisorDays(
   return Math.max(1, rate.expectedWorkDaysPerPeriod);
 }
 
+/**
+ * Resolves the independent OT day divisor (used to derive exact rational hourly rate for OT).
+ */
+export function resolveOtDivisorDays(rate: PayRateVersionSpec, periodStartDate: string): number {
+  const mode = rate.otDivisorMode ?? 'INHERIT_ABSENCE';
+  if (mode === 'INHERIT_ABSENCE') {
+    return resolveMonthlyAbsenceDivisorDays(rate, periodStartDate);
+  }
+  if (mode === 'FIXED_30') return 30;
+  if (mode === 'CALENDAR_MONTH_DAYS') {
+    const { year, month } = parseLocalDate(periodStartDate);
+    return daysInMonth(year, month);
+  }
+  if (mode === 'REQUIRED_WORK_DAYS') {
+    const { year, month } = parseLocalDate(periodStartDate);
+    const totalDays = daysInMonth(year, month);
+    const restQuota = Math.max(0, Math.min(totalDays - 1, rate.monthlyRestDaysQuota ?? 4));
+    return Math.max(1, totalDays - restQuota);
+  }
+  if (mode === 'CUSTOM_DAYS') {
+    return Math.max(1, Math.floor(rate.otDivisorCustomDays ?? 30));
+  }
+  return Math.max(1, rate.expectedWorkDaysPerPeriod);
+}
+
 export interface PayrollShiftInput {
   readonly id: string;
   readonly localDate: string; // YYYY-MM-DD
@@ -131,6 +193,25 @@ export interface PayrollShiftInput {
   readonly actualPaidMin: number | null;
   readonly nightMin: number;
   readonly isHoliday: boolean;
+  readonly dayClassification?: ShiftDayClassification;
+}
+
+export interface PayrollOvertimeEntryInput {
+  readonly id: string;
+  readonly shiftId: string | null;
+  readonly localDate: string; // YYYY-MM-DD
+  readonly startMinuteOfDay?: number | null;
+  readonly endMinuteOfDay?: number | null;
+  readonly durationMin: number;
+  readonly status: 'PLANNED' | 'ACTUAL' | 'CANCELLED';
+  readonly rateMode?: OtRateMode | null;
+  /** Basis points (e.g. 10000 = 1x, 12500 = 1.25x, 17500 = 1.75x, 20000 = 2x, 30000 = 3x, 40000 = 4x). */
+  readonly multiplierBps?: number | null;
+  readonly fixedHourlyRateMinor?: number | null;
+  readonly fixedAmountMinor?: number | null;
+  readonly isOverride?: boolean;
+  readonly appliesOnHoliday?: boolean;
+  readonly note?: string | null;
 }
 
 export interface PayrollLeaveInput {
@@ -156,6 +237,20 @@ export interface PayrollAdjustmentInput {
   readonly label: string;
 }
 
+export interface OvertimeEntryPayBreakdown {
+  readonly entryId: string;
+  readonly shiftId: string | null;
+  readonly localDate: string;
+  readonly rateVersionId: string;
+  readonly rawMinutes: number;
+  readonly roundedMinutes: number;
+  readonly effectiveRateMode: OtRateMode;
+  readonly effectiveMultiplierBps: number | null;
+  readonly effectiveFixedHourlyRateMinor: number | null;
+  readonly isOverride: boolean;
+  readonly amountMinor: number;
+}
+
 export interface ShiftPayBreakdown {
   readonly shiftId: string;
   readonly localDate: string;
@@ -167,6 +262,10 @@ export interface ShiftPayBreakdown {
   readonly basePayMinor: number;
   readonly overtimePayMinor: number;
   readonly modifierPayMinor: number;
+  readonly holidayExtraPayMinor: number;
+  readonly restDayExtraPayMinor: number;
+  readonly compOffEarnedMinutes: number;
+  readonly appliedDayClassification: ShiftDayClassification;
   readonly totalShiftPayMinor: number;
 }
 
@@ -175,10 +274,16 @@ export interface PayrollBucketBreakdown {
   readonly totalPaidMinutes: number;
   readonly baseMinutes: number;
   readonly overtimeMinutes: number;
+  readonly manualOvertimeMinutes: number;
   readonly basePayMinor: number;
   readonly overtimePayMinor: number;
+  readonly manualOvertimePayMinor: number;
   readonly modifierPayMinor: number;
+  readonly holidayExtraPayMinor: number;
+  readonly restDayExtraPayMinor: number;
+  readonly compOffEarnedMinutes: number;
   readonly leavePayMinor: number;
+  readonly unpaidAbsenceDeductionMinor: number;
   readonly ruleAllowancesMinor: number;
   readonly manualAllowancesMinor: number;
   readonly bonusesMinor: number;
@@ -188,6 +293,7 @@ export interface PayrollBucketBreakdown {
   readonly deductionsMinor: number;
   readonly netMinor: number;
   readonly shifts: readonly ShiftPayBreakdown[];
+  readonly overtimeEntries: readonly OvertimeEntryPayBreakdown[];
 }
 
 export interface PayrollPeriodCalculation {
@@ -215,26 +321,93 @@ export const DEFAULT_OVERTIME_POLICY: OvertimeAndModifierPolicy = Object.freeze(
   roundingMinutes: 1,
 });
 
-/** Exact BigInt HALF_UP integer division for non-negative numerators and positive denominators. */
-export function mulDivRoundHalfUp(a: number, b: number, denom: number): number {
-  if (denom <= 0) {
-    throw new DomainError('INVALID_INPUT', `Denominator must be positive, got ${denom}`);
+/** Exact BigInt HALF_UP integer division for arbitrary signed numerators and positive denominators. */
+export function divRoundHalfUpBigInt(numerator: bigint, denominator: bigint): number {
+  if (denominator <= 0n) {
+    throw new DomainError('INVALID_INPUT', `Denominator must be positive, got ${denominator.toString()}`);
   }
-  if (a === 0 || b === 0) return 0;
-  const sign = (a < 0 ? -1 : 1) * (b < 0 ? -1 : 1);
-  const absNum = BigInt(Math.abs(a)) * BigInt(Math.abs(b));
-  const absDen = BigInt(denom);
-  const rounded = (absNum + absDen / 2n) / absDen;
-  const result = Number(rounded) * sign;
+  if (numerator === 0n) return 0;
+  const negative = numerator < 0n;
+  const absNum = negative ? -numerator : numerator;
+  const rounded = (absNum + denominator / 2n) / denominator;
+  const result = Number(negative ? -rounded : rounded);
   if (!Number.isSafeInteger(result)) {
     throw new DomainError('MONEY_OVERFLOW', 'Payroll calculation exceeded safe integer range');
   }
   return result;
 }
 
-function roundMinutes(minutes: number, granularity: number): number {
-  if (granularity <= 1) return minutes;
-  return Math.round(minutes / granularity) * granularity;
+/** Exact BigInt HALF_UP integer division for non-negative numerators and positive denominators. */
+export function mulDivRoundHalfUp(a: number, b: number, denom: number): number {
+  if (denom <= 0) {
+    throw new DomainError('INVALID_INPUT', `Denominator must be positive, got ${denom}`);
+  }
+  if (a === 0 || b === 0) return 0;
+  const sign = (a < 0 ? -1n : 1n) * (b < 0 ? -1n : 1n);
+  return divRoundHalfUpBigInt(sign * BigInt(Math.abs(a)) * BigInt(Math.abs(b)), BigInt(denom));
+}
+
+export function roundMinutesWithMode(
+  minutes: number,
+  granularity: number,
+  mode: OtRoundingMode = 'NEAREST',
+): number {
+  if (minutes <= 0) return 0;
+  const g = Math.floor(granularity);
+  if (g <= 1) return minutes;
+  if (mode === 'DOWN') {
+    return Math.floor(minutes / g) * g;
+  }
+  if (mode === 'UP') {
+    return Math.ceil(minutes / g) * g;
+  }
+  // Deterministic HALF_UP rounding to nearest granularity
+  return Math.floor((minutes + g / 2) / g) * g;
+}
+
+function roundMinutes(minutes: number, granularity: number, mode: OtRoundingMode = 'NEAREST'): number {
+  return roundMinutesWithMode(minutes, granularity, mode);
+}
+
+/** Detects overlapping timed overtime entries on the same localDate. */
+export function detectOvertimeEntryOverlaps(
+  entries: readonly Pick<
+    PayrollOvertimeEntryInput,
+    'id' | 'localDate' | 'startMinuteOfDay' | 'endMinuteOfDay' | 'status'
+  >[],
+): readonly { readonly firstId: string; readonly secondId: string; readonly localDate: string }[] {
+  const conflicts: { firstId: string; secondId: string; localDate: string }[] = [];
+  const byDate = new Map<
+    string,
+    { id: string; start: number; end: number }[]
+  >();
+  for (const e of entries) {
+    if (e.status === 'CANCELLED') continue;
+    if (
+      e.startMinuteOfDay === undefined ||
+      e.startMinuteOfDay === null ||
+      e.endMinuteOfDay === undefined ||
+      e.endMinuteOfDay === null
+    ) {
+      continue;
+    }
+    const list = byDate.get(e.localDate) ?? [];
+    list.push({ id: e.id, start: e.startMinuteOfDay, end: e.endMinuteOfDay });
+    byDate.set(e.localDate, list);
+  }
+  for (const [localDate, list] of byDate) {
+    list.sort((a, b) => a.start - b.start || a.end - b.end);
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        if (list[j]!.start < list[i]!.end) {
+          conflicts.push({ firstId: list[i]!.id, secondId: list[j]!.id, localDate });
+        } else {
+          break;
+        }
+      }
+    }
+  }
+  return conflicts;
 }
 
 function resolveRateForDate(
@@ -279,6 +452,38 @@ function resolveOvertimeBps(policy: OvertimeAndModifierPolicy): {
   return { totalMultiplierBps: 10000 + prem, premiumOnlyBps: prem };
 }
 
+/**
+ * Exact rational minor-units-per-minute base rate for OT/leave calculation.
+ * Never rounds hourly rate early (e.g. 6,000 / 30 / 12h stays 600000 / 21600 minor/min),
+ * preventing cumulative rounding drift across 1.75x / 2x / 3x / multi-entry OT.
+ */
+export function resolveOtBaseRateRational(
+  rate: PayRateVersionSpec,
+  periodStartDate: string,
+): { readonly num: bigint; readonly den: bigint } {
+  if (rate.wageMode === 'HOURLY' || rate.wageMode === 'MIXED') {
+    return { num: BigInt(rate.baseRateMinor), den: 60n };
+  }
+  const otDayMin = Math.max(1, rate.otStandardDayMin ?? rate.dailyStandardMin);
+  if (rate.wageMode === 'DAILY') {
+    return { num: BigInt(rate.baseRateMinor), den: BigInt(otDayMin) };
+  }
+  const monthly = rate.monthlySalaryMinor ?? rate.baseRateMinor;
+  const divisorDays = resolveOtDivisorDays(rate, periodStartDate);
+  return { num: BigInt(monthly), den: BigInt(divisorDays) * BigInt(otDayMin) };
+}
+
+/**
+ * Resolves the exact hourly rate rounded to minor units ONLY for display/modifiers.
+ */
+export function resolveDisplayOtHourlyRateMinor(
+  rate: PayRateVersionSpec,
+  periodStartDate: string,
+): number {
+  const { num, den } = resolveOtBaseRateRational(rate, periodStartDate);
+  return divRoundHalfUpBigInt(num * 60n, den);
+}
+
 function effectiveHourlyRateMinor(rate: PayRateVersionSpec): number {
   if (rate.wageMode === 'HOURLY' || rate.wageMode === 'MIXED') {
     return rate.baseRateMinor;
@@ -286,10 +491,140 @@ function effectiveHourlyRateMinor(rate: PayRateVersionSpec): number {
   if (rate.wageMode === 'DAILY') {
     return mulDivRoundHalfUp(rate.baseRateMinor, 60, rate.dailyStandardMin);
   }
-  // MONTHLY: derive hourly rate only for overtime/leave valuation when needed
   const monthly = rate.monthlySalaryMinor ?? rate.baseRateMinor;
   const periodMinutes = rate.expectedWorkDaysPerPeriod * rate.dailyStandardMin;
   return mulDivRoundHalfUp(monthly, 60, periodMinutes);
+}
+
+/** Exact daily base rate in minor units for holiday/rest-day extra pay computation. */
+export function resolveDailyRateMinorForHoliday(
+  rate: PayRateVersionSpec,
+  periodStartDate: string,
+): number {
+  if (rate.wageMode === 'DAILY') {
+    return rate.baseRateMinor;
+  }
+  if (rate.wageMode === 'HOURLY' || rate.wageMode === 'MIXED') {
+    return mulDivRoundHalfUp(rate.baseRateMinor, rate.dailyStandardMin, 60);
+  }
+  const monthly = rate.monthlySalaryMinor ?? rate.baseRateMinor;
+  const divisorDays = resolveMonthlyAbsenceDivisorDays(rate, periodStartDate);
+  return mulDivRoundHalfUp(monthly, 1, divisorDays);
+}
+
+export function resolveEffectiveMonthlySalaryMode(rate: PayRateVersionSpec): MonthlySalaryMode {
+  if (rate.monthlySalaryMode) return rate.monthlySalaryMode;
+  return rate.prorateFixedSalary ? 'ATTENDANCE_MONTHLY' : 'FIXED_MONTHLY';
+}
+
+/**
+ * Evaluates a single overtime entry deterministically using exact BigInt rational arithmetic.
+ * Respects per-entry override (`isOverride`) and falls back cleanly to job default when reset.
+ */
+export function evaluateOvertimeEntry(params: {
+  readonly entry: PayrollOvertimeEntryInput;
+  readonly rate: PayRateVersionSpec;
+  readonly periodStartDate: string;
+}): OvertimeEntryPayBreakdown {
+  const { entry, rate, periodStartDate } = params;
+  if (entry.durationMin < 0 || entry.durationMin > 1440) {
+    throw new DomainError('INVALID_INPUT', `Overtime durationMin must be 0..1440, got ${entry.durationMin}`);
+  }
+  const isOverride = Boolean(entry.isOverride);
+  const effectiveRateMode: OtRateMode =
+    isOverride && entry.rateMode ? entry.rateMode : (rate.otRateMode ?? 'MULTIPLIER');
+  const roundingMode: OtRoundingMode = rate.otRoundingMode ?? 'NEAREST';
+  const roundedMinutes =
+    effectiveRateMode === 'FIXED_TASK'
+      ? entry.durationMin
+      : roundMinutes(entry.durationMin, rate.policy.roundingMinutes, roundingMode);
+
+  let amountMinor = 0;
+  let effectiveMultiplierBps: number | null = null;
+  let effectiveFixedHourlyRateMinor: number | null = null;
+
+  if (effectiveRateMode === 'FIXED_TASK') {
+    const fixedAmt =
+      isOverride && entry.fixedAmountMinor !== undefined && entry.fixedAmountMinor !== null
+        ? entry.fixedAmountMinor
+        : (entry.fixedAmountMinor ?? rate.otFixedTaskMinor ?? 0);
+    if (fixedAmt < 0) {
+      throw new DomainError('INVALID_INPUT', 'Fixed OT task amount cannot be negative');
+    }
+    amountMinor = fixedAmt;
+  } else if (effectiveRateMode === 'FIXED_HOURLY') {
+    const hourlyMinor =
+      isOverride &&
+      entry.fixedHourlyRateMinor !== undefined &&
+      entry.fixedHourlyRateMinor !== null
+        ? entry.fixedHourlyRateMinor
+        : (rate.otFixedHourlyRateMinor ?? entry.fixedHourlyRateMinor ?? 0);
+    if (hourlyMinor < 0) {
+      throw new DomainError('INVALID_INPUT', 'Fixed OT hourly rate cannot be negative');
+    }
+    effectiveFixedHourlyRateMinor = hourlyMinor;
+    amountMinor = divRoundHalfUpBigInt(BigInt(hourlyMinor) * BigInt(roundedMinutes), 60n);
+  } else {
+    const { totalMultiplierBps } = resolveOvertimeBps(rate.policy);
+    const multBps =
+      isOverride && entry.multiplierBps !== undefined && entry.multiplierBps !== null
+        ? entry.multiplierBps
+        : totalMultiplierBps;
+    if (multBps < 0) {
+      throw new DomainError('INVALID_INPUT', 'Overtime multiplier cannot be negative');
+    }
+    effectiveMultiplierBps = multBps;
+    const rat = resolveOtBaseRateRational(rate, periodStartDate);
+    amountMinor = divRoundHalfUpBigInt(
+      rat.num * BigInt(roundedMinutes) * BigInt(multBps),
+      rat.den * 10000n,
+    );
+  }
+
+  return {
+    entryId: entry.id,
+    shiftId: entry.shiftId,
+    localDate: entry.localDate,
+    rateVersionId: rate.id,
+    rawMinutes: entry.durationMin,
+    roundedMinutes,
+    effectiveRateMode,
+    effectiveMultiplierBps,
+    effectiveFixedHourlyRateMinor,
+    isOverride,
+    amountMinor,
+  };
+}
+
+function evaluateDayPolicyExtra(params: {
+  readonly policyKind: HolidayWorkPolicy;
+  readonly multiplierBps: number;
+  readonly fixedBonusMinor: number;
+  readonly dailyBaseMinor: number;
+  readonly paidMinutes: number;
+  readonly standardDayMin: number;
+}): { readonly extraPayMinor: number; readonly compOffMin: number } {
+  switch (params.policyKind) {
+    case 'COMP_OFF_ONLY':
+      return {
+        extraPayMinor: 0,
+        compOffMin: params.paidMinutes > 0 ? params.paidMinutes : params.standardDayMin,
+      };
+    case 'EXTRA_1X_DAY':
+      return { extraPayMinor: params.dailyBaseMinor, compOffMin: 0 };
+    case 'EXTRA_2X_DAY':
+      return { extraPayMinor: params.dailyBaseMinor * 2, compOffMin: 0 };
+    case 'MULTIPLIER_DAY':
+      return {
+        extraPayMinor: mulDivRoundHalfUp(params.dailyBaseMinor, Math.max(0, params.multiplierBps), 10000),
+        compOffMin: 0,
+      };
+    case 'FIXED_HOLIDAY_BONUS':
+      return { extraPayMinor: Math.max(0, params.fixedBonusMinor), compOffMin: 0 };
+    case 'INCLUDED_NO_EXTRA':
+    default:
+      return { extraPayMinor: 0, compOffMin: 0 };
+  }
 }
 
 function combineModifierBps(
@@ -321,7 +656,9 @@ function calculateBucket(params: {
     readonly paidMinutes: number;
     readonly nightMin: number;
     readonly isHoliday: boolean;
+    readonly dayClassification: ShiftDayClassification;
   }[];
+  readonly overtimeEntries: readonly PayrollOvertimeEntryInput[];
   readonly leaves: readonly PayrollLeaveInput[];
   readonly rateVersions: readonly PayRateVersionSpec[];
   readonly periodAnchorDate: string;
@@ -332,6 +669,34 @@ function calculateBucket(params: {
   // Resolve primary period rate (for fixed monthly base & period-level allowances/deductions)
   const periodRate = resolveRateForDate(params.rateVersions, params.periodAnchorDate);
 
+  // Index explicit overtime entries by shiftId & localDate to prevent accidental double-counting
+  const shiftIdsWithManualOt = new Set<string>();
+  const manualOtByDate = new Map<string, OvertimeEntryPayBreakdown[]>();
+  const overtimeEntryBreakdowns: OvertimeEntryPayBreakdown[] = [];
+  let manualOvertimeMinutes = 0;
+  let manualOvertimePayMinor = 0;
+
+  const sortedOtEntries = [...params.overtimeEntries].sort((a, b) =>
+    a.localDate.localeCompare(b.localDate) || a.id.localeCompare(b.id),
+  );
+  for (const entry of sortedOtEntries) {
+    const rate = resolveRateForDate(params.rateVersions, entry.localDate);
+    const ev = evaluateOvertimeEntry({
+      entry,
+      rate,
+      periodStartDate: params.periodAnchorDate,
+    });
+    if (entry.shiftId) {
+      shiftIdsWithManualOt.add(entry.shiftId);
+    }
+    overtimeEntryBreakdowns.push(ev);
+    manualOvertimeMinutes += ev.roundedMinutes;
+    manualOvertimePayMinor += ev.amountMinor;
+    const list = manualOtByDate.get(entry.localDate) ?? [];
+    list.push(ev);
+    manualOtByDate.set(entry.localDate, list);
+  }
+
   // Track weekly accumulated regular minutes for weekly OT calculation
   const weeklyRegularAcc = new Map<string, number>();
   const weeklyTotalAcc = new Map<string, number>();
@@ -339,21 +704,34 @@ function calculateBucket(params: {
   const shiftBreakdowns: ShiftPayBreakdown[] = [];
   let totalPaidMinutes = 0;
   let totalBaseMinutes = 0;
-  let totalOvertimeMinutes = 0;
+  let totalAutoOvertimeMinutes = 0;
   let shiftBasePayTotal = 0;
-  let overtimePayTotal = 0;
+  let autoOvertimePayTotal = 0;
   let modifierPayTotal = 0;
+  let holidayExtraPayTotal = 0;
+  let restDayExtraPayTotal = 0;
+  let compOffEarnedMinutesTotal = 0;
+
+  // Track holiday/rest extra pay per date for NO_STACK_USE_HIGHER enforcement
+  const holidayPayByDate = new Map<string, { extra: number; shiftAutoOt: number; kind: 'HOLIDAY' | 'REST_DAY' }>();
 
   for (const sh of sortedShifts) {
     const rate = resolveRateForDate(params.rateVersions, sh.localDate);
     const policy = rate.policy;
-    const paidMin = roundMinutes(sh.paidMinutes, policy.roundingMinutes);
+    const roundingMode = rate.otRoundingMode ?? 'NEAREST';
+    const paidMin = roundMinutes(sh.paidMinutes, policy.roundingMinutes, roundingMode);
     const hourlyMinor = effectiveHourlyRateMinor(rate);
+    const otRat = resolveOtBaseRateRational(rate, params.periodAnchorDate);
     const { totalMultiplierBps, premiumOnlyBps } = resolveOvertimeBps(policy);
 
     const wk = weekStartKey(sh.localDate);
     const priorWeeklyRegular = weeklyRegularAcc.get(wk) ?? 0;
     const priorWeeklyTotal = weeklyTotalAcc.get(wk) ?? 0;
+
+    const autoOtAllowedForMode =
+      (rate.autoShiftOtEnabled ?? true) &&
+      !shiftIdsWithManualOt.has(sh.id) &&
+      (rate.wageMode !== 'MONTHLY' || Boolean(rate.monthlyOvertimeEnabled));
 
     // Compute daily OT vs weekly OT according to explicit conflict policy (T28, T29)
     const dailyThreshold = Math.max(0, policy.dailyThresholdMin);
@@ -365,12 +743,10 @@ function calculateBucket(params: {
 
     if (weeklyThreshold > 0) {
       if (policy.conflictPolicy === 'DAILY_FIRST_NO_DOUBLE') {
-        // Weekly OT applies ONLY to non-daily-OT regular minutes exceeding weeklyThreshold
         const newRegularAcc = priorWeeklyRegular + regularAfterDaily;
         const excessRegular = Math.max(0, newRegularAcc - weeklyThreshold);
         weeklyOtMin = Math.min(regularAfterDaily, excessRegular);
       } else if (policy.conflictPolicy === 'HIGHER_OF_DAILY_OR_WEEKLY') {
-        // Determine weekly OT from total minutes, then take max(daily, weekly) without double-counting
         const newTotalAcc = priorWeeklyTotal + paidMin;
         const priorWeeklyOt = Math.max(0, priorWeeklyTotal - weeklyThreshold);
         const cumulativeWeeklyOt = Math.max(0, newTotalAcc - weeklyThreshold);
@@ -379,7 +755,6 @@ function calculateBucket(params: {
           weeklyOtMin = shiftWeeklyOtCandidate - dailyOtMin;
         }
       } else {
-        // STACK_EXPLICIT: daily OT AND weekly OT both counted when explicitly configured
         const newTotalAcc = priorWeeklyTotal + paidMin;
         const priorWeeklyOt = Math.max(0, priorWeeklyTotal - weeklyThreshold);
         const cumulativeWeeklyOt = Math.max(0, newTotalAcc - weeklyThreshold);
@@ -390,10 +765,16 @@ function calculateBucket(params: {
     weeklyRegularAcc.set(wk, priorWeeklyRegular + regularAfterDaily);
     weeklyTotalAcc.set(wk, priorWeeklyTotal + paidMin);
 
-    const effectiveOtMin =
+    let effectiveOtMin =
       policy.conflictPolicy === 'STACK_EXPLICIT'
         ? dailyOtMin + weeklyOtMin
         : Math.min(paidMin, dailyOtMin + weeklyOtMin);
+    if (!autoOtAllowedForMode) {
+      dailyOtMin = 0;
+      weeklyOtMin = 0;
+      effectiveOtMin = 0;
+    }
+
     const baseMin =
       policy.conflictPolicy === 'STACK_EXPLICIT'
         ? Math.max(0, paidMin - dailyOtMin)
@@ -403,55 +784,112 @@ function calculateBucket(params: {
     let otPayMinor = 0;
 
     if (rate.wageMode === 'HOURLY') {
-      // Exact equivalence verified for both TOTAL_MULTIPLIER and PREMIUM_INCREMENT (T28):
-      // base = baseMin * hourly; OT = otMin * hourly * totalMultiplierBps / 10000
-      // (When STACK_EXPLICIT, base pays all non-daily-OT regular min and both OT buckets pay premium)
       if (policy.conflictPolicy === 'STACK_EXPLICIT') {
         basePayMinor = mulDivRoundHalfUp(paidMin, hourlyMinor, 60);
-        otPayMinor = mulDivRoundHalfUp(
-          effectiveOtMin,
-          mulDivRoundHalfUp(hourlyMinor, premiumOnlyBps, 10000),
-          60,
-        );
+        otPayMinor = autoOtAllowedForMode
+          ? divRoundHalfUpBigInt(
+              otRat.num * BigInt(effectiveOtMin) * BigInt(premiumOnlyBps),
+              otRat.den * 10000n,
+            )
+          : 0;
       } else {
         basePayMinor = mulDivRoundHalfUp(baseMin, hourlyMinor, 60);
-        otPayMinor = mulDivRoundHalfUp(
-          effectiveOtMin,
-          mulDivRoundHalfUp(hourlyMinor, totalMultiplierBps, 10000),
-          60,
-        );
+        otPayMinor = autoOtAllowedForMode
+          ? divRoundHalfUpBigInt(
+              otRat.num * BigInt(effectiveOtMin) * BigInt(totalMultiplierBps),
+              otRat.den * 10000n,
+            )
+          : 0;
       }
     } else if (rate.wageMode === 'DAILY') {
       basePayMinor = rate.baseRateMinor;
-      // Only overtime minutes above standard day pay OT rate
-      otPayMinor = mulDivRoundHalfUp(
-        effectiveOtMin,
-        mulDivRoundHalfUp(hourlyMinor, totalMultiplierBps, 10000),
-        60,
-      );
+      otPayMinor = autoOtAllowedForMode
+        ? divRoundHalfUpBigInt(
+            otRat.num * BigInt(effectiveOtMin) * BigInt(totalMultiplierBps),
+            otRat.den * 10000n,
+          )
+        : 0;
     } else if (rate.wageMode === 'MONTHLY') {
       // Fixed monthly salary is added ONCE at the period level (T31: NEVER double-count hours!)
+      // Automatic shift OT pays ONLY when monthlyOvertimeEnabled is true (B-036 fix).
       basePayMinor = 0;
-      otPayMinor = 0;
+      if (autoOtAllowedForMode && effectiveOtMin > 0) {
+        if ((rate.otRateMode ?? 'MULTIPLIER') === 'FIXED_HOURLY') {
+          otPayMinor = divRoundHalfUpBigInt(
+            BigInt(rate.otFixedHourlyRateMinor ?? 0) * BigInt(effectiveOtMin),
+            60n,
+          );
+        } else {
+          otPayMinor = divRoundHalfUpBigInt(
+            otRat.num * BigInt(effectiveOtMin) * BigInt(totalMultiplierBps),
+            otRat.den * 10000n,
+          );
+        }
+      }
     } else {
       // MIXED: monthly fixed salary at period level + hourly overtime for extra hours above threshold
       basePayMinor = 0;
-      otPayMinor = mulDivRoundHalfUp(
-        effectiveOtMin,
-        mulDivRoundHalfUp(hourlyMinor, totalMultiplierBps, 10000),
-        60,
-      );
+      otPayMinor = autoOtAllowedForMode
+        ? divRoundHalfUpBigInt(
+            otRat.num * BigInt(effectiveOtMin) * BigInt(totalMultiplierBps),
+            otRat.den * 10000n,
+          )
+        : 0;
     }
 
-    // Night, Weekend, and Holiday modifiers
+    // Day classification & holiday/rest-day work policies
     const isWeekend = policy.weekendDays.includes(dayOfWeekLocalDate(sh.localDate));
+    const appliedDayClassification: ShiftDayClassification =
+      sh.isHoliday || sh.dayClassification === 'HOLIDAY'
+        ? 'HOLIDAY'
+        : sh.dayClassification === 'REST_DAY'
+          ? 'REST_DAY'
+          : isWeekend || sh.dayClassification === 'WEEKEND'
+            ? 'WEEKEND'
+            : 'REGULAR';
+
+    const holidayPolicy = rate.holidayWorkPolicy ?? 'INCLUDED_NO_EXTRA';
+    const restDayPolicy = rate.restDayWorkPolicy ?? 'INCLUDED_NO_EXTRA';
+    const dailyBaseForHoliday = resolveDailyRateMinorForHoliday(rate, params.periodAnchorDate);
+
+    let holidayExtraPayMinor = 0;
+    let restDayExtraPayMinor = 0;
+    let compOffEarnedMinutes = 0;
+
+    if (appliedDayClassification === 'HOLIDAY' && holidayPolicy !== 'INCLUDED_NO_EXTRA') {
+      const ev = evaluateDayPolicyExtra({
+        policyKind: holidayPolicy,
+        multiplierBps: rate.holidayWorkMultiplierBps ?? 10000,
+        fixedBonusMinor: rate.holidayFixedBonusMinor ?? 0,
+        dailyBaseMinor: dailyBaseForHoliday,
+        paidMinutes: paidMin,
+        standardDayMin: rate.dailyStandardMin,
+      });
+      holidayExtraPayMinor = ev.extraPayMinor;
+      compOffEarnedMinutes = ev.compOffMin;
+    } else if (appliedDayClassification === 'REST_DAY' && restDayPolicy !== 'INCLUDED_NO_EXTRA') {
+      const ev = evaluateDayPolicyExtra({
+        policyKind: restDayPolicy,
+        multiplierBps: rate.restDayWorkMultiplierBps ?? 10000,
+        fixedBonusMinor: rate.restDayFixedBonusMinor ?? 0,
+        dailyBaseMinor: dailyBaseForHoliday,
+        paidMinutes: paidMin,
+        standardDayMin: rate.dailyStandardMin,
+      });
+      restDayExtraPayMinor = ev.extraPayMinor;
+      compOffEarnedMinutes = ev.compOffMin;
+    }
+
+    // Legacy Night, Weekend, and Holiday modifiers (skip holidayPremiumBps if explicit holidayWorkPolicy handled it)
     const nightBps = sh.nightMin > 0 ? policy.nightPremiumBps : 0;
     const weekendBps = isWeekend ? policy.weekendPremiumBps : 0;
-    const holidayBps = sh.isHoliday ? policy.holidayPremiumBps : 0;
+    const holidayBps =
+      appliedDayClassification === 'HOLIDAY' && holidayPolicy === 'INCLUDED_NO_EXTRA'
+        ? policy.holidayPremiumBps
+        : 0;
 
     let modifierMinor = 0;
     if (nightBps > 0 && weekendBps === 0 && holidayBps === 0) {
-      // Apply night premium ONLY to actual night minutes
       const clampedNight = Math.min(paidMin, sh.nightMin);
       modifierMinor = mulDivRoundHalfUp(
         clampedNight,
@@ -474,12 +912,25 @@ function calculateBucket(params: {
       }
     }
 
+    if (holidayExtraPayMinor > 0 || restDayExtraPayMinor > 0) {
+      const prev = holidayPayByDate.get(sh.localDate);
+      const addedExtra = holidayExtraPayMinor + restDayExtraPayMinor;
+      holidayPayByDate.set(sh.localDate, {
+        extra: (prev?.extra ?? 0) + addedExtra,
+        shiftAutoOt: (prev?.shiftAutoOt ?? 0) + otPayMinor,
+        kind: holidayExtraPayMinor > 0 ? 'HOLIDAY' : 'REST_DAY',
+      });
+    }
+
     totalPaidMinutes += paidMin;
     totalBaseMinutes += baseMin;
-    totalOvertimeMinutes += effectiveOtMin;
+    totalAutoOvertimeMinutes += effectiveOtMin;
     shiftBasePayTotal += basePayMinor;
-    overtimePayTotal += otPayMinor;
+    autoOvertimePayTotal += otPayMinor;
     modifierPayTotal += modifierMinor;
+    holidayExtraPayTotal += holidayExtraPayMinor;
+    restDayExtraPayTotal += restDayExtraPayMinor;
+    compOffEarnedMinutesTotal += compOffEarnedMinutes;
 
     shiftBreakdowns.push({
       shiftId: sh.id,
@@ -492,36 +943,67 @@ function calculateBucket(params: {
       basePayMinor,
       overtimePayMinor: otPayMinor,
       modifierPayMinor: modifierMinor,
-      totalShiftPayMinor: basePayMinor + otPayMinor + modifierMinor,
+      holidayExtraPayMinor,
+      restDayExtraPayMinor,
+      compOffEarnedMinutes,
+      appliedDayClassification,
+      totalShiftPayMinor:
+        basePayMinor + otPayMinor + modifierMinor + holidayExtraPayMinor + restDayExtraPayMinor,
     });
   }
 
-  // Fixed monthly salary component (T31: never double-counted from shift hours; prorate ONLY if enabled)
+  // Apply holidayOtStacking = NO_STACK_USE_HIGHER per date when both holiday/rest extra and OT exist
+  let stackingDeductionFromOt = 0;
+  let stackingDeductionFromHoliday = 0;
+  let stackingDeductionFromRest = 0;
+  for (const [localDate, info] of holidayPayByDate) {
+    const rate = resolveRateForDate(params.rateVersions, localDate);
+    if ((rate.holidayOtStacking ?? 'STACK') !== 'NO_STACK_USE_HIGHER') continue;
+    const dayManualOt = (manualOtByDate.get(localDate) ?? []).reduce(
+      (sum, e) => sum + e.amountMinor,
+      0,
+    );
+    const dayTotalOt = info.shiftAutoOt + dayManualOt;
+    if (info.extra > 0 && dayTotalOt > 0) {
+      if (info.extra >= dayTotalOt) {
+        stackingDeductionFromOt += dayTotalOt;
+      } else if (info.kind === 'HOLIDAY') {
+        stackingDeductionFromHoliday += info.extra;
+      } else {
+        stackingDeductionFromRest += info.extra;
+      }
+    }
+  }
+
+  const effectiveManualAndAutoOtPay = Math.max(
+    0,
+    autoOvertimePayTotal + manualOvertimePayMinor - stackingDeductionFromOt,
+  );
+  const effectiveHolidayExtraPay = Math.max(0, holidayExtraPayTotal - stackingDeductionFromHoliday);
+  const effectiveRestDayExtraPay = Math.max(0, restDayExtraPayTotal - stackingDeductionFromRest);
+  const totalOvertimeMinutes = totalAutoOvertimeMinutes + manualOvertimeMinutes;
+
+  // Fixed monthly salary component (T31: never double-counted from shift hours; prorate ONLY in ATTENDANCE_MONTHLY)
   let periodFixedBaseMinor = 0;
+  let unpaidAbsenceDeductionMinor = 0;
   if (periodRate.wageMode === 'MONTHLY' || periodRate.wageMode === 'MIXED') {
     const monthly = periodRate.monthlySalaryMinor ?? periodRate.baseRateMinor;
-    if (periodRate.prorateFixedSalary) {
+    const effectiveMode = resolveEffectiveMonthlySalaryMode(periodRate);
+    if (effectiveMode === 'ATTENDANCE_MONTHLY') {
+      const divisorDays = resolveMonthlyAbsenceDivisorDays(periodRate, params.periodAnchorDate);
       const paidLeaveDays = params.leaves.filter((l) => l.isPaid).length;
-      const eligibleDays = Math.min(
-        periodRate.expectedWorkDaysPerPeriod,
-        sortedShifts.length + paidLeaveDays,
-      );
-      periodFixedBaseMinor = mulDivRoundHalfUp(
-        monthly,
-        eligibleDays,
-        periodRate.expectedWorkDaysPerPeriod,
-      );
+      const eligibleDays = Math.min(divisorDays, sortedShifts.length + paidLeaveDays);
+      periodFixedBaseMinor = mulDivRoundHalfUp(monthly, eligibleDays, divisorDays);
     } else {
-      // Non-prorated fixed salary: subtract only explicit UNPAID leave if any.
-      // Paid monthly rest days and paid/excused leaves leave fixed salary 100% untouched.
+      // FIXED_MONTHLY: subtract only explicit UNPAID leave if any.
       const unpaidLeaveMin = params.leaves
         .filter((l) => !l.isPaid || l.payFactorBps === 0)
         .reduce((sum, l) => sum + l.minutes, 0);
       if (unpaidLeaveMin > 0) {
         const divisorDays = resolveMonthlyAbsenceDivisorDays(periodRate, params.periodAnchorDate);
         const periodMin = divisorDays * periodRate.dailyStandardMin;
-        const unpaidDeduction = mulDivRoundHalfUp(monthly, unpaidLeaveMin, periodMin);
-        periodFixedBaseMinor = Math.max(0, monthly - unpaidDeduction);
+        unpaidAbsenceDeductionMinor = mulDivRoundHalfUp(monthly, unpaidLeaveMin, periodMin);
+        periodFixedBaseMinor = Math.max(0, monthly - unpaidAbsenceDeductionMinor);
       } else {
         periodFixedBaseMinor = monthly;
       }
@@ -574,8 +1056,10 @@ function calculateBucket(params: {
   const basePayMinor = shiftBasePayTotal + periodFixedBaseMinor;
   const grossMinor =
     basePayMinor +
-    overtimePayTotal +
+    effectiveManualAndAutoOtPay +
     modifierPayTotal +
+    effectiveHolidayExtraPay +
+    effectiveRestDayExtraPay +
     leavePayMinor +
     ruleAllowancesMinor +
     manualAllowancesMinor +
@@ -596,10 +1080,16 @@ function calculateBucket(params: {
     totalPaidMinutes,
     baseMinutes: totalBaseMinutes,
     overtimeMinutes: totalOvertimeMinutes,
+    manualOvertimeMinutes,
     basePayMinor,
-    overtimePayMinor: overtimePayTotal,
+    overtimePayMinor: effectiveManualAndAutoOtPay,
+    manualOvertimePayMinor,
     modifierPayMinor: modifierPayTotal,
+    holidayExtraPayMinor: effectiveHolidayExtraPay,
+    restDayExtraPayMinor: effectiveRestDayExtraPay,
+    compOffEarnedMinutes: compOffEarnedMinutesTotal,
     leavePayMinor,
+    unpaidAbsenceDeductionMinor,
     ruleAllowancesMinor,
     manualAllowancesMinor,
     bonusesMinor,
@@ -609,6 +1099,7 @@ function calculateBucket(params: {
     deductionsMinor,
     netMinor,
     shifts: shiftBreakdowns,
+    overtimeEntries: overtimeEntryBreakdowns,
   };
 }
 
@@ -620,11 +1111,14 @@ export function calculatePayrollPeriod(params: {
   readonly rateVersions: readonly PayRateVersionSpec[];
   readonly periodStartDate: string;
   readonly shifts: readonly PayrollShiftInput[];
+  readonly overtimeEntries?: readonly PayrollOvertimeEntryInput[];
   readonly leaves: readonly PayrollLeaveInput[];
   readonly adjustments: readonly PayrollAdjustmentInput[];
   readonly finalizedNetMinor: number | null;
   readonly receivedMinor: number;
 }): PayrollPeriodCalculation {
+  const allOtEntries = params.overtimeEntries ?? [];
+
   // Expected includes PLANNED, CONFIRMED, IN_PROGRESS (using plannedPaidMin) + COMPLETED (using actualPaidMin)
   const expectedShifts = params.shifts
     .filter((s) => s.status !== 'CANCELLED' && s.status !== 'MISSED')
@@ -635,6 +1129,7 @@ export function calculatePayrollPeriod(params: {
         s.status === 'COMPLETED' && s.actualPaidMin !== null ? s.actualPaidMin : s.plannedPaidMin,
       nightMin: s.nightMin,
       isHoliday: s.isHoliday,
+      dayClassification: s.dayClassification ?? (s.isHoliday ? 'HOLIDAY' : 'REGULAR'),
     }));
 
   // Earned includes COMPLETED shifts ONLY (using actualPaidMin)
@@ -646,13 +1141,18 @@ export function calculatePayrollPeriod(params: {
       paidMinutes: s.actualPaidMin!,
       nightMin: s.nightMin,
       isHoliday: s.isHoliday,
+      dayClassification: s.dayClassification ?? (s.isHoliday ? 'HOLIDAY' : 'REGULAR'),
     }));
+
+  const expectedOtEntries = allOtEntries.filter((e) => e.status !== 'CANCELLED');
+  const earnedOtEntries = allOtEntries.filter((e) => e.status === 'ACTUAL');
 
   const expectedLeaves = params.leaves.filter((l) => l.status !== 'CANCELLED');
   const earnedLeaves = params.leaves.filter((l) => l.status === 'TAKEN' || l.status === 'APPROVED');
 
   const expected = calculateBucket({
     shifts: expectedShifts,
+    overtimeEntries: expectedOtEntries,
     leaves: expectedLeaves,
     rateVersions: params.rateVersions,
     periodAnchorDate: params.periodStartDate,
@@ -661,6 +1161,7 @@ export function calculatePayrollPeriod(params: {
 
   const earned = calculateBucket({
     shifts: earnedShifts,
+    overtimeEntries: earnedOtEntries,
     leaves: earnedLeaves,
     rateVersions: params.rateVersions,
     periodAnchorDate: params.periodStartDate,

@@ -5,6 +5,7 @@ import {
   calculatePayrollPeriod,
   type PayrollAdjustmentInput,
   type PayrollLeaveInput,
+  type PayrollOvertimeEntryInput,
   type PayrollPeriodCalculation,
   type PayrollShiftInput,
 } from '../../core/domain/work/payrollEngine';
@@ -12,7 +13,7 @@ import { parseLocalDate } from '../../core/domain/work/shiftTime';
 import type { SqlDriver } from '../../core/ports/storage';
 import { assertPositiveMinor, negateMinor, type MinorUnits } from '../../domain/money/money';
 import type { LedgerService } from '../ledgerService';
-import type { PayPeriodKind, WorkCoreService } from './workCoreService';
+import type { OvertimeEntryRecord, PayPeriodKind, WorkCoreService } from './workCoreService';
 
 export type PayPeriodStatus = 'OPEN' | 'FINALIZED';
 export type PayReceiptKind = 'SALARY' | 'ADVANCE' | 'PARTIAL' | 'BONUS' | 'REFUND_OVERPAYMENT';
@@ -44,6 +45,7 @@ export interface PayPeriodSummary {
   readonly calculation: PayrollPeriodCalculation;
   readonly receipts: readonly PayReceiptRecord[];
   readonly adjustments: readonly PayrollAdjustmentInput[];
+  readonly overtimeEntries?: readonly OvertimeEntryRecord[];
 }
 
 export interface PayReceiptRecord {
@@ -165,6 +167,12 @@ export class PayrollService {
     }
 
     const job = await this.workCore.getJobOrThrow(params.jobId);
+    if (job.bookId !== params.bookId) {
+      throw new DomainError(
+        'CROSS_BOOK_MISMATCH',
+        'Pay period job does not belong to the specified book',
+      );
+    }
     const id = this.ids.next('pp');
     const now = this.clock.nowIso();
 
@@ -300,6 +308,7 @@ export class PayrollService {
       const frozen = JSON.parse(periodRow.finalized_rule_snapshot_json) as {
         expected: PayrollPeriodCalculation['expected'];
         earned: PayrollPeriodCalculation['earned'];
+        overtimeEntriesSnapshot?: readonly OvertimeEntryRecord[];
       };
       const payableNetMinor = period.finalizedNetMinor ?? frozen.earned.netMinor;
       return {
@@ -314,11 +323,18 @@ export class PayrollService {
         },
         receipts,
         adjustments,
+        overtimeEntries: frozen.overtimeEntriesSnapshot ?? [],
       };
     }
 
     const rateVersions = await this.workCore.listPayRateVersions(period.jobId);
     const shifts = await this.workCore.listShiftsInRange({
+      bookId: period.bookId,
+      jobId: period.jobId,
+      startDate: period.startDate,
+      endDate: period.endDate,
+    });
+    const overtimeEntries = await this.workCore.listOvertimeEntriesInRange({
       bookId: period.bookId,
       jobId: period.jobId,
       startDate: period.startDate,
@@ -347,6 +363,24 @@ export class PayrollService {
           : null,
       nightMin: this.workCore.computeNightMinutesForShift(s, nightStartMin, nightEndMin),
       isHoliday: s.isHoliday,
+      dayClassification: s.dayClassification ?? (s.isHoliday ? 'HOLIDAY' : 'REGULAR'),
+    }));
+
+    const overtimeInputs: PayrollOvertimeEntryInput[] = overtimeEntries.map((oe) => ({
+      id: oe.id,
+      shiftId: oe.shiftId,
+      localDate: oe.localDate,
+      startMinuteOfDay: oe.startMinuteOfDay,
+      endMinuteOfDay: oe.endMinuteOfDay,
+      durationMin: oe.durationMin,
+      status: oe.status,
+      rateMode: oe.rateMode,
+      multiplierBps: oe.multiplierBps,
+      fixedHourlyRateMinor: oe.fixedHourlyRateMinor,
+      fixedAmountMinor: oe.fixedAmountMinor,
+      isOverride: oe.isOverride,
+      appliesOnHoliday: oe.appliesOnHoliday,
+      note: oe.note,
     }));
 
     const leaveInputs: PayrollLeaveInput[] = leaveEvents
@@ -368,13 +402,14 @@ export class PayrollService {
       rateVersions,
       periodStartDate: period.startDate,
       shifts: shiftInputs,
+      overtimeEntries: overtimeInputs,
       leaves: leaveInputs,
       adjustments,
       finalizedNetMinor: period.finalizedNetMinor,
       receivedMinor,
     });
 
-    return { period, calculation, receipts, adjustments };
+    return { period, calculation, receipts, adjustments, overtimeEntries };
   }
 
   /**
@@ -391,6 +426,7 @@ export class PayrollService {
       throw new DomainError('PAY_PERIOD_ALREADY_FINALIZED', 'Pay period is already finalized');
     }
 
+    const rateVersionsSnapshot = await this.workCore.listPayRateVersions(summary.period.jobId);
     const finalizedNetMinor =
       params.approvedNetMinorOverride !== undefined
         ? params.approvedNetMinorOverride
@@ -399,6 +435,8 @@ export class PayrollService {
     const snapshotJson = JSON.stringify({
       expected: summary.calculation.expected,
       earned: summary.calculation.earned,
+      rateVersionsSnapshot,
+      overtimeEntriesSnapshot: summary.overtimeEntries ?? [],
     });
 
     await this.driver.transaction(async (tx) => {
@@ -433,6 +471,40 @@ export class PayrollService {
           summary.period.id,
         ],
       );
+
+      // Persist earned comp-off minutes idempotently per shift when Schema v8 tables exist
+      const hasCompOff = await tx.get<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'comp_off_ledger'",
+      );
+      if (hasCompOff) {
+        for (const sb of summary.calculation.earned.shifts) {
+          if (sb.compOffEarnedMinutes <= 0) continue;
+          const existingComp = await tx.get<{ id: string }>(
+            'SELECT id FROM comp_off_ledger WHERE shift_id = ? AND delta_min > 0',
+            [sb.shiftId],
+          );
+          if (!existingComp) {
+            await tx.run(
+              `INSERT INTO comp_off_ledger (id, book_id, job_id, shift_id, leave_event_id, local_date, delta_min, reason, created_at_utc)
+               VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+              [
+                this.ids.next('col'),
+                summary.period.bookId,
+                summary.period.jobId,
+                sb.shiftId,
+                sb.localDate,
+                sb.compOffEarnedMinutes,
+                `Comp-off earned (${sb.appliedDayClassification})`,
+                now,
+              ],
+            );
+            await tx.run(
+              'UPDATE shifts SET comp_off_earned_min = ?, updated_at_utc = ? WHERE id = ?',
+              [sb.compOffEarnedMinutes, now, sb.shiftId],
+            );
+          }
+        }
+      }
 
       await tx.run(
         `INSERT INTO audit_events (id, book_id, entity_type, entity_id, action, after_json, created_at_utc)
@@ -488,12 +560,24 @@ export class PayrollService {
     }
 
     const job = await this.workCore.getJobOrThrow(params.jobId);
+    if (job.bookId !== params.bookId) {
+      throw new DomainError(
+        'CROSS_BOOK_MISMATCH',
+        'Pay receipt job does not belong to the specified book',
+      );
+    }
     const allocations = params.allocations ?? [];
     if (allocations.length > 0) {
       let allocSum = 0;
       for (const al of allocations) {
         const val = assertPositiveMinor(al.allocatedMinor, 'allocatedMinor');
         const period = await this.getPayPeriodOrThrow(al.payPeriodId);
+        if (period.bookId !== params.bookId) {
+          throw new DomainError(
+            'CROSS_BOOK_MISMATCH',
+            'Pay allocation period must belong to the same book',
+          );
+        }
         if (period.jobId !== job.id) {
           throw new DomainError(
             'PAY_ALLOCATION_MISMATCH',

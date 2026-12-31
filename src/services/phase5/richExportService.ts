@@ -995,7 +995,7 @@ export class RichExportService {
           const e = live.calculation.earned;
           basePay = e.basePayMinor;
           otPay = e.overtimePayMinor;
-          modPay = e.modifierPayMinor;
+          modPay = e.modifierPayMinor + e.holidayExtraPayMinor + e.restDayExtraPayMinor;
           allowBonus = e.ruleAllowancesMinor + e.manualAllowancesMinor + e.bonusesMinor;
           ded = e.deductionsMinor;
           gross = e.grossMinor;

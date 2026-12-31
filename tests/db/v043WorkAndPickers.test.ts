@@ -308,7 +308,7 @@ describe('v0.4.3 — Shift Paid/Unpaid Breaks, Per-Shift Override, Monthly Salar
       const m6 = await runMigrations(v5Driver, MIGRATIONS, () => clock.nowIso());
       expect(m6.fromVersion).toBe(5);
       expect(m6.toVersion).toBe(LATEST_SCHEMA_VERSION);
-      expect(m6.applied).toEqual([6, 7]);
+      expect(m6.applied).toEqual([6, 7, 8]);
       expect(await getUserVersion(v5Driver)).toBe(LATEST_SCHEMA_VERSION);
 
       const rates = await w5.listPayRateVersions(job.id);

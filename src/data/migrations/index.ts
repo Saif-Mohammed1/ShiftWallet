@@ -6,6 +6,7 @@ import { migration004Phase4IntegratedProduct } from './004_phase4_integrated_pro
 import { migration005AccountGroups } from './005_v042_account_groups';
 import { migration006MonthlyRules } from './006_v043_monthly_rules';
 import { migration007Phase5PowerFeatures } from './007_phase5_power_features';
+import { migration008Phase51PayrollAndOvertime } from './008_phase51_payroll_and_overtime';
 
 export const MIGRATIONS: readonly Migration[] = Object.freeze([
   migration001FoundationLedger,
@@ -15,6 +16,7 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
   migration005AccountGroups,
   migration006MonthlyRules,
   migration007Phase5PowerFeatures,
+  migration008Phase51PayrollAndOvertime,
 ]);
 
-export const LATEST_SCHEMA_VERSION = 7;
+export const LATEST_SCHEMA_VERSION = 8;

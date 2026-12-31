@@ -3,11 +3,19 @@ import { DomainError } from '../../core/domain/errors';
 import type { IdGenerator } from '../../core/domain/ids';
 import {
   DEFAULT_OVERTIME_POLICY,
+  detectOvertimeEntryOverlaps,
+  type HolidayOtStacking,
+  type HolidayWorkPolicy,
   type MonthlyAbsenceDivisorMode,
+  type MonthlySalaryMode,
+  type OtDivisorMode,
+  type OtRateMode,
+  type OtRoundingMode,
   type OvertimeAndModifierPolicy,
   type PayAllowanceRule,
   type PayDeductionRule,
   type PayRateVersionSpec,
+  type ShiftDayClassification,
   type ShiftStatus,
   type WageMode,
 } from '../../core/domain/work/payrollEngine';
@@ -100,9 +108,44 @@ export interface ShiftRecord {
   readonly overlapAcknowledged: boolean;
   readonly overlapReason: string | null;
   readonly isHoliday: boolean;
+  readonly dayClassification?: ShiftDayClassification;
+  readonly compOffEarnedMin?: number;
   readonly customColorHex: string | null;
   readonly customLabel: string | null;
   readonly note: string | null;
+}
+
+export interface OvertimeEntryRecord {
+  readonly id: string;
+  readonly bookId: string;
+  readonly jobId: string;
+  readonly shiftId: string | null;
+  readonly localDate: string;
+  readonly startMinuteOfDay: number | null;
+  readonly endMinuteOfDay: number | null;
+  readonly durationMin: number;
+  readonly status: 'PLANNED' | 'ACTUAL' | 'CANCELLED';
+  readonly rateMode: OtRateMode | null;
+  readonly multiplierBps: number | null;
+  readonly fixedHourlyRateMinor: number | null;
+  readonly fixedAmountMinor: number | null;
+  readonly isOverride: boolean;
+  readonly appliesOnHoliday: boolean;
+  readonly note: string | null;
+  readonly createdAtUtc: string;
+  readonly updatedAtUtc: string;
+}
+
+export interface CompOffLedgerRecord {
+  readonly id: string;
+  readonly bookId: string;
+  readonly jobId: string;
+  readonly shiftId: string | null;
+  readonly leaveEventId: string | null;
+  readonly localDate: string;
+  readonly deltaMin: number;
+  readonly reason: string;
+  readonly createdAtUtc: string;
 }
 
 export interface LeaveTypeRecord {
@@ -147,6 +190,7 @@ export interface CalendarDayCell {
   readonly localDate: string;
   readonly dayOfMonth: number;
   readonly shifts: readonly ShiftRecord[];
+  readonly overtimeEntries?: readonly OvertimeEntryRecord[];
   readonly leaves: readonly LeaveEventRecord[];
   readonly dayNote?: string | null;
   readonly totalPlannedPaidMin: number;
@@ -188,6 +232,23 @@ interface RateRow {
   prorate_fixed_salary: number;
   monthly_rest_days_quota?: number;
   monthly_absence_divisor_mode?: MonthlyAbsenceDivisorMode;
+  monthly_salary_mode?: MonthlySalaryMode;
+  monthly_overtime_enabled?: number;
+  ot_divisor_mode?: OtDivisorMode;
+  ot_divisor_custom_days?: number | null;
+  ot_standard_day_min?: number | null;
+  ot_rate_mode?: OtRateMode;
+  ot_fixed_hourly_rate_minor?: number | null;
+  ot_fixed_task_minor?: number | null;
+  ot_rounding_mode?: OtRoundingMode;
+  holiday_work_policy?: HolidayWorkPolicy;
+  holiday_work_multiplier_bps?: number;
+  holiday_fixed_bonus_minor?: number;
+  rest_day_work_policy?: HolidayWorkPolicy;
+  rest_day_work_multiplier_bps?: number;
+  rest_day_fixed_bonus_minor?: number;
+  holiday_ot_stacking?: HolidayOtStacking;
+  auto_shift_ot_enabled?: number;
   overtime_policy_json: string;
   allowances_json: string;
   deductions_json: string;
@@ -234,9 +295,55 @@ interface ShiftRow {
   overlap_acknowledged: number;
   overlap_reason: string | null;
   is_holiday: number;
+  day_classification?: ShiftDayClassification;
+  comp_off_earned_min?: number;
   custom_color_hex: string | null;
   custom_label: string | null;
   note: string | null;
+}
+
+interface OvertimeEntryRow {
+  id: string;
+  book_id: string;
+  job_id: string;
+  shift_id: string | null;
+  local_date: string;
+  start_minute_of_day: number | null;
+  end_minute_of_day: number | null;
+  duration_min: number;
+  status: 'PLANNED' | 'ACTUAL' | 'CANCELLED';
+  rate_mode: OtRateMode | null;
+  multiplier_bps: number | null;
+  fixed_hourly_rate_minor: number | null;
+  fixed_amount_minor: number | null;
+  is_override: number;
+  applies_on_holiday: number;
+  note: string | null;
+  created_at_utc: string;
+  updated_at_utc: string;
+}
+
+function mapOvertimeEntry(r: OvertimeEntryRow): OvertimeEntryRecord {
+  return {
+    id: r.id,
+    bookId: r.book_id,
+    jobId: r.job_id,
+    shiftId: r.shift_id,
+    localDate: r.local_date,
+    startMinuteOfDay: r.start_minute_of_day,
+    endMinuteOfDay: r.end_minute_of_day,
+    durationMin: r.duration_min,
+    status: r.status,
+    rateMode: r.rate_mode,
+    multiplierBps: r.multiplier_bps,
+    fixedHourlyRateMinor: r.fixed_hourly_rate_minor,
+    fixedAmountMinor: r.fixed_amount_minor,
+    isOverride: r.is_override === 1,
+    appliesOnHoliday: r.applies_on_holiday === 1,
+    note: r.note,
+    createdAtUtc: r.created_at_utc,
+    updatedAtUtc: r.updated_at_utc,
+  };
 }
 
 function mapJob(r: JobRow): JobRecord {
@@ -277,6 +384,24 @@ function mapRate(r: RateRow): PayRateVersionSpec {
     prorateFixedSalary: r.prorate_fixed_salary === 1,
     monthlyRestDaysQuota: r.monthly_rest_days_quota ?? 4,
     monthlyAbsenceDivisorMode: r.monthly_absence_divisor_mode ?? 'EXPECTED_WORK_DAYS',
+    monthlySalaryMode:
+      r.monthly_salary_mode ?? (r.prorate_fixed_salary === 1 ? 'ATTENDANCE_MONTHLY' : 'FIXED_MONTHLY'),
+    monthlyOvertimeEnabled: r.monthly_overtime_enabled === 1,
+    otDivisorMode: r.ot_divisor_mode ?? 'INHERIT_ABSENCE',
+    otDivisorCustomDays: r.ot_divisor_custom_days ?? null,
+    otStandardDayMin: r.ot_standard_day_min ?? null,
+    otRateMode: r.ot_rate_mode ?? 'MULTIPLIER',
+    otFixedHourlyRateMinor: r.ot_fixed_hourly_rate_minor ?? null,
+    otFixedTaskMinor: r.ot_fixed_task_minor ?? null,
+    otRoundingMode: r.ot_rounding_mode ?? 'NEAREST',
+    holidayWorkPolicy: r.holiday_work_policy ?? 'INCLUDED_NO_EXTRA',
+    holidayWorkMultiplierBps: r.holiday_work_multiplier_bps ?? 10000,
+    holidayFixedBonusMinor: r.holiday_fixed_bonus_minor ?? 0,
+    restDayWorkPolicy: r.rest_day_work_policy ?? 'INCLUDED_NO_EXTRA',
+    restDayWorkMultiplierBps: r.rest_day_work_multiplier_bps ?? 10000,
+    restDayFixedBonusMinor: r.rest_day_fixed_bonus_minor ?? 0,
+    holidayOtStacking: r.holiday_ot_stacking ?? 'STACK',
+    autoShiftOtEnabled: r.auto_shift_ot_enabled === undefined ? true : r.auto_shift_ot_enabled === 1,
     policy: { ...DEFAULT_OVERTIME_POLICY, ...parsedPolicy },
     allowances: JSON.parse(r.allowances_json) as PayAllowanceRule[],
     deductions: JSON.parse(r.deductions_json) as PayDeductionRule[],
@@ -327,6 +452,8 @@ function mapShift(r: ShiftRow): ShiftRecord {
     overlapAcknowledged: r.overlap_acknowledged === 1,
     overlapReason: r.overlap_reason,
     isHoliday: r.is_holiday === 1,
+    dayClassification: r.day_classification ?? (r.is_holiday === 1 ? 'HOLIDAY' : 'REGULAR'),
+    compOffEarnedMin: r.comp_off_earned_min ?? 0,
     customColorHex: r.custom_color_hex,
     customLabel: r.custom_label,
     note: r.note,
@@ -374,6 +501,23 @@ export class WorkCoreService {
       readonly prorateFixedSalary?: boolean;
       readonly monthlyRestDaysQuota?: number;
       readonly monthlyAbsenceDivisorMode?: MonthlyAbsenceDivisorMode;
+      readonly monthlySalaryMode?: MonthlySalaryMode;
+      readonly monthlyOvertimeEnabled?: boolean;
+      readonly otDivisorMode?: OtDivisorMode;
+      readonly otDivisorCustomDays?: number | null;
+      readonly otStandardDayMin?: number | null;
+      readonly otRateMode?: OtRateMode;
+      readonly otFixedHourlyRateMinor?: MinorUnits | null;
+      readonly otFixedTaskMinor?: MinorUnits | null;
+      readonly otRoundingMode?: OtRoundingMode;
+      readonly holidayWorkPolicy?: HolidayWorkPolicy;
+      readonly holidayWorkMultiplierBps?: number;
+      readonly holidayFixedBonusMinor?: MinorUnits;
+      readonly restDayWorkPolicy?: HolidayWorkPolicy;
+      readonly restDayWorkMultiplierBps?: number;
+      readonly restDayFixedBonusMinor?: MinorUnits;
+      readonly holidayOtStacking?: HolidayOtStacking;
+      readonly autoShiftOtEnabled?: boolean;
       readonly policy?: Partial<OvertimeAndModifierPolicy>;
       readonly allowances?: readonly PayAllowanceRule[];
       readonly deductions?: readonly PayDeductionRule[];
@@ -572,6 +716,23 @@ export class WorkCoreService {
     readonly prorateFixedSalary?: boolean;
     readonly monthlyRestDaysQuota?: number;
     readonly monthlyAbsenceDivisorMode?: MonthlyAbsenceDivisorMode;
+    readonly monthlySalaryMode?: MonthlySalaryMode;
+    readonly monthlyOvertimeEnabled?: boolean;
+    readonly otDivisorMode?: OtDivisorMode;
+    readonly otDivisorCustomDays?: number | null;
+    readonly otStandardDayMin?: number | null;
+    readonly otRateMode?: OtRateMode;
+    readonly otFixedHourlyRateMinor?: MinorUnits | null;
+    readonly otFixedTaskMinor?: MinorUnits | null;
+    readonly otRoundingMode?: OtRoundingMode;
+    readonly holidayWorkPolicy?: HolidayWorkPolicy;
+    readonly holidayWorkMultiplierBps?: number;
+    readonly holidayFixedBonusMinor?: MinorUnits;
+    readonly restDayWorkPolicy?: HolidayWorkPolicy;
+    readonly restDayWorkMultiplierBps?: number;
+    readonly restDayFixedBonusMinor?: MinorUnits;
+    readonly holidayOtStacking?: HolidayOtStacking;
+    readonly autoShiftOtEnabled?: boolean;
     readonly policy?: Partial<OvertimeAndModifierPolicy>;
     readonly allowances?: readonly PayAllowanceRule[];
     readonly deductions?: readonly PayDeductionRule[];
@@ -583,11 +744,51 @@ export class WorkCoreService {
     if (params.monthlySalaryMinor !== undefined && params.monthlySalaryMinor !== null) {
       assertNonNegativeMinor(params.monthlySalaryMinor, 'monthlySalaryMinor');
     }
+    if (params.otFixedHourlyRateMinor !== undefined && params.otFixedHourlyRateMinor !== null) {
+      assertNonNegativeMinor(params.otFixedHourlyRateMinor, 'otFixedHourlyRateMinor');
+    }
+    if (params.otFixedTaskMinor !== undefined && params.otFixedTaskMinor !== null) {
+      assertNonNegativeMinor(params.otFixedTaskMinor, 'otFixedTaskMinor');
+    }
+    if (params.holidayFixedBonusMinor !== undefined) {
+      assertNonNegativeMinor(params.holidayFixedBonusMinor, 'holidayFixedBonusMinor');
+    }
+    if (params.restDayFixedBonusMinor !== undefined) {
+      assertNonNegativeMinor(params.restDayFixedBonusMinor, 'restDayFixedBonusMinor');
+    }
     const monthlyRestDaysQuota = Math.max(0, Math.min(15, Math.floor(params.monthlyRestDaysQuota ?? 4)));
     const monthlyAbsenceDivisorMode: MonthlyAbsenceDivisorMode =
       params.monthlyAbsenceDivisorMode ?? 'EXPECTED_WORK_DAYS';
+    const monthlySalaryMode: MonthlySalaryMode =
+      params.monthlySalaryMode ?? (params.prorateFixedSalary ? 'ATTENDANCE_MONTHLY' : 'FIXED_MONTHLY');
+    const prorateFixed = params.prorateFixedSalary || monthlySalaryMode === 'ATTENDANCE_MONTHLY';
+    const monthlyOvertimeEnabled = params.monthlyOvertimeEnabled ? 1 : 0;
+    const otDivisorMode: OtDivisorMode = params.otDivisorMode ?? 'INHERIT_ABSENCE';
+    const otDivisorCustomDays =
+      otDivisorMode === 'CUSTOM_DAYS'
+        ? Math.max(1, Math.min(366, Math.floor(params.otDivisorCustomDays ?? 30)))
+        : (params.otDivisorCustomDays ?? null);
+    const otStandardDayMin =
+      params.otStandardDayMin !== undefined && params.otStandardDayMin !== null
+        ? Math.max(1, Math.min(1440, Math.floor(params.otStandardDayMin)))
+        : null;
+    const otRateMode: OtRateMode = params.otRateMode ?? 'MULTIPLIER';
+    const otFixedHourlyRateMinor = params.otFixedHourlyRateMinor ?? null;
+    const otFixedTaskMinor = params.otFixedTaskMinor ?? null;
+    const otRoundingMode: OtRoundingMode = params.otRoundingMode ?? 'NEAREST';
+    const holidayWorkPolicy: HolidayWorkPolicy = params.holidayWorkPolicy ?? 'INCLUDED_NO_EXTRA';
+    const holidayWorkMultiplierBps = Math.max(0, Math.min(100000, Math.round(params.holidayWorkMultiplierBps ?? 10000)));
+    const holidayFixedBonusMinor = params.holidayFixedBonusMinor ?? 0;
+    const restDayWorkPolicy: HolidayWorkPolicy = params.restDayWorkPolicy ?? 'INCLUDED_NO_EXTRA';
+    const restDayWorkMultiplierBps = Math.max(0, Math.min(100000, Math.round(params.restDayWorkMultiplierBps ?? 10000)));
+    const restDayFixedBonusMinor = params.restDayFixedBonusMinor ?? 0;
+    const holidayOtStacking: HolidayOtStacking = params.holidayOtStacking ?? 'STACK';
+    const autoShiftOtEnabled = params.autoShiftOtEnabled === false ? 0 : 1;
 
     const job = await this.getJobOrThrow(params.jobId);
+    if (params.bookId && job.bookId !== params.bookId) {
+      throw new DomainError('CROSS_BOOK_MISMATCH', 'Pay rate job does not belong to the specified book');
+    }
     const now = this.clock.nowIso();
     const rateId = this.ids.next('prv');
     const policy: OvertimeAndModifierPolicy = {
@@ -597,6 +798,7 @@ export class WorkCoreService {
 
     const cols = await this.driver.all<{ name: string }>('PRAGMA table_info(pay_rate_versions)');
     const hasV6MonthlyCols = cols.some((c) => c.name === 'monthly_rest_days_quota');
+    const hasV8Cols = cols.some((c) => c.name === 'monthly_salary_mode');
 
     await this.driver.transaction(async (tx) => {
       // Guard T30: refuse adding a rate version whose effectiveFrom falls inside a FINALIZED period
@@ -636,7 +838,61 @@ export class WorkCoreService {
         }
       }
 
-      if (hasV6MonthlyCols) {
+      if (hasV8Cols) {
+        await tx.run(
+          `INSERT INTO pay_rate_versions (
+            id, job_id, version_number, effective_from, effective_to, wage_mode, currency_code,
+            base_rate_minor, monthly_salary_minor, daily_standard_min, weekly_standard_min,
+            expected_work_days_per_period, prorate_fixed_salary,
+            monthly_rest_days_quota, monthly_absence_divisor_mode,
+            monthly_salary_mode, monthly_overtime_enabled, ot_divisor_mode, ot_divisor_custom_days,
+            ot_standard_day_min, ot_rate_mode, ot_fixed_hourly_rate_minor, ot_fixed_task_minor,
+            ot_rounding_mode, holiday_work_policy, holiday_work_multiplier_bps, holiday_fixed_bonus_minor,
+            rest_day_work_policy, rest_day_work_multiplier_bps, rest_day_fixed_bonus_minor,
+            holiday_ot_stacking, auto_shift_ot_enabled,
+            overtime_policy_json, allowances_json, deductions_json, note, created_at_utc
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            rateId,
+            job.id,
+            nextVersion,
+            params.effectiveFrom,
+            params.effectiveTo ?? null,
+            params.wageMode,
+            params.currencyCode ?? job.currencyCode,
+            params.baseRateMinor,
+            params.monthlySalaryMinor ?? null,
+            params.dailyStandardMin ?? 480,
+            params.weeklyStandardMin ?? 2400,
+            params.expectedWorkDaysPerPeriod ?? 22,
+            prorateFixed ? 1 : 0,
+            monthlyRestDaysQuota,
+            monthlyAbsenceDivisorMode,
+            monthlySalaryMode,
+            monthlyOvertimeEnabled,
+            otDivisorMode,
+            otDivisorCustomDays,
+            otStandardDayMin,
+            otRateMode,
+            otFixedHourlyRateMinor,
+            otFixedTaskMinor,
+            otRoundingMode,
+            holidayWorkPolicy,
+            holidayWorkMultiplierBps,
+            holidayFixedBonusMinor,
+            restDayWorkPolicy,
+            restDayWorkMultiplierBps,
+            restDayFixedBonusMinor,
+            holidayOtStacking,
+            autoShiftOtEnabled,
+            JSON.stringify(policy),
+            JSON.stringify(params.allowances ?? []),
+            JSON.stringify(params.deductions ?? []),
+            params.note ?? null,
+            now,
+          ],
+        );
+      } else if (hasV6MonthlyCols) {
         await tx.run(
           `INSERT INTO pay_rate_versions (
             id, job_id, version_number, effective_from, effective_to, wage_mode, currency_code,
@@ -658,7 +914,7 @@ export class WorkCoreService {
             params.dailyStandardMin ?? 480,
             params.weeklyStandardMin ?? 2400,
             params.expectedWorkDaysPerPeriod ?? 22,
-            params.prorateFixedSalary ? 1 : 0,
+            prorateFixed ? 1 : 0,
             monthlyRestDaysQuota,
             monthlyAbsenceDivisorMode,
             JSON.stringify(policy),
@@ -689,7 +945,7 @@ export class WorkCoreService {
             params.dailyStandardMin ?? 480,
             params.weeklyStandardMin ?? 2400,
             params.expectedWorkDaysPerPeriod ?? 22,
-            params.prorateFixedSalary ? 1 : 0,
+            prorateFixed ? 1 : 0,
             JSON.stringify(policy),
             JSON.stringify(params.allowances ?? []),
             JSON.stringify(params.deductions ?? []),
@@ -940,6 +1196,7 @@ export class WorkCoreService {
     readonly status?: Exclude<ShiftStatus, 'COMPLETED'>;
     readonly isException?: boolean;
     readonly isHoliday?: boolean;
+    readonly dayClassification?: ShiftDayClassification;
     readonly allowOverlap?: boolean;
     readonly overlapReason?: string | null;
     readonly startDisambiguation?: DstDisambiguation;
@@ -952,6 +1209,9 @@ export class WorkCoreService {
   }): Promise<ShiftRecord> {
     parseLocalDate(params.localDate);
     const job = await this.getJobOrThrow(params.jobId);
+    if (job.bookId !== params.bookId) {
+      throw new DomainError('CROSS_BOOK_MISMATCH', 'Shift job does not belong to the specified book');
+    }
     if (job.archivedAtUtc) {
       throw new DomainError('JOB_ARCHIVED', `Job "${job.titleEn}" is archived`);
     }
@@ -1048,42 +1308,85 @@ export class WorkCoreService {
 
     const id = this.ids.next('shf');
     const now = this.clock.nowIso();
+    const resolvedDayClass: ShiftDayClassification =
+      params.dayClassification ?? (params.isHoliday ? 'HOLIDAY' : 'REGULAR');
+    const resolvedIsHoliday = params.isHoliday || resolvedDayClass === 'HOLIDAY' ? 1 : 0;
+    const shiftCols = await this.driver.all<{ name: string }>('PRAGMA table_info(shifts)');
+    const hasDayClassCol = shiftCols.some((c) => c.name === 'day_classification');
 
     await this.driver.transaction(async (tx) => {
-      await tx.run(
-        `INSERT INTO shifts (
-          id, book_id, job_id, template_id, rotation_pattern_id, occurrence_key,
-          local_date, timezone, planned_start_utc, planned_end_utc, planned_duration_min,
-          planned_unpaid_break_min, planned_paid_break_min, status, is_exception,
-          overlap_acknowledged, overlap_reason, is_holiday, custom_color_hex, custom_label,
-          note, created_at_utc, updated_at_utc
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          id,
-          params.bookId,
-          job.id,
-          template?.id ?? null,
-          params.rotationPatternId ?? null,
-          params.occurrenceKey ?? null,
-          params.localDate,
-          job.timezone,
-          plannedStartUtc,
-          plannedEndUtc,
-          plannedDurationMin,
-          unpaidBreakMin,
-          paidBreakMin,
-          params.status ?? 'PLANNED',
-          params.isException ? 1 : 0,
-          overlaps.length > 0 && params.allowOverlap ? 1 : 0,
-          params.overlapReason ?? null,
-          params.isHoliday ? 1 : 0,
-          params.customColorHex ?? template?.colorHex ?? job.colorHex,
-          params.customLabel ?? template?.abbreviation ?? null,
-          params.note ?? template?.defaultNote ?? null,
-          now,
-          now,
-        ],
-      );
+      if (hasDayClassCol) {
+        await tx.run(
+          `INSERT INTO shifts (
+            id, book_id, job_id, template_id, rotation_pattern_id, occurrence_key,
+            local_date, timezone, planned_start_utc, planned_end_utc, planned_duration_min,
+            planned_unpaid_break_min, planned_paid_break_min, status, is_exception,
+            overlap_acknowledged, overlap_reason, is_holiday, day_classification, custom_color_hex, custom_label,
+            note, created_at_utc, updated_at_utc
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            params.bookId,
+            job.id,
+            template?.id ?? null,
+            params.rotationPatternId ?? null,
+            params.occurrenceKey ?? null,
+            params.localDate,
+            job.timezone,
+            plannedStartUtc,
+            plannedEndUtc,
+            plannedDurationMin,
+            unpaidBreakMin,
+            paidBreakMin,
+            params.status ?? 'PLANNED',
+            params.isException ? 1 : 0,
+            overlaps.length > 0 && params.allowOverlap ? 1 : 0,
+            params.overlapReason ?? null,
+            resolvedIsHoliday,
+            resolvedDayClass,
+            params.customColorHex ?? template?.colorHex ?? job.colorHex,
+            params.customLabel ?? template?.abbreviation ?? null,
+            params.note ?? template?.defaultNote ?? null,
+            now,
+            now,
+          ],
+        );
+      } else {
+        await tx.run(
+          `INSERT INTO shifts (
+            id, book_id, job_id, template_id, rotation_pattern_id, occurrence_key,
+            local_date, timezone, planned_start_utc, planned_end_utc, planned_duration_min,
+            planned_unpaid_break_min, planned_paid_break_min, status, is_exception,
+            overlap_acknowledged, overlap_reason, is_holiday, custom_color_hex, custom_label,
+            note, created_at_utc, updated_at_utc
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            params.bookId,
+            job.id,
+            template?.id ?? null,
+            params.rotationPatternId ?? null,
+            params.occurrenceKey ?? null,
+            params.localDate,
+            job.timezone,
+            plannedStartUtc,
+            plannedEndUtc,
+            plannedDurationMin,
+            unpaidBreakMin,
+            paidBreakMin,
+            params.status ?? 'PLANNED',
+            params.isException ? 1 : 0,
+            overlaps.length > 0 && params.allowOverlap ? 1 : 0,
+            params.overlapReason ?? null,
+            resolvedIsHoliday,
+            params.customColorHex ?? template?.colorHex ?? job.colorHex,
+            params.customLabel ?? template?.abbreviation ?? null,
+            params.note ?? template?.defaultNote ?? null,
+            now,
+            now,
+          ],
+        );
+      }
 
       if (params.breaks && params.breaks.length > 0) {
         for (const br of params.breaks) {
@@ -1780,11 +2083,31 @@ export class WorkCoreService {
       }
     }
 
+    const overtimeByDate = new Map<string, OvertimeEntryRecord[]>();
+    const hasOtTable = await this.driver.get<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'overtime_entries'",
+    );
+    if (hasOtTable) {
+      const otEntries = await this.listOvertimeEntriesInRange({
+        bookId: params.bookId,
+        jobId: params.jobId,
+        startDate,
+        endDate,
+      });
+      for (const oe of otEntries) {
+        if (oe.status === 'CANCELLED') continue;
+        const list = overtimeByDate.get(oe.localDate) ?? [];
+        list.push(oe);
+        overtimeByDate.set(oe.localDate, list);
+      }
+    }
+
     const cells: CalendarDayCell[] = [];
     for (let day = 1; day <= totalDays; day += 1) {
       const localDate = formatLocalDate(params.year, params.month, day);
       const dayShifts = shiftsByDate.get(localDate) ?? [];
       const dayLeaves = leavesByDate.get(localDate) ?? [];
+      const dayOt = overtimeByDate.get(localDate) ?? [];
 
       const totalPlannedPaidMin = dayShifts
         .filter((s) => s.status !== 'CANCELLED' && s.status !== 'MISSED')
@@ -1800,6 +2123,7 @@ export class WorkCoreService {
         localDate,
         dayOfMonth: day,
         shifts: dayShifts,
+        overtimeEntries: dayOt,
         leaves: dayLeaves,
         dayNote: dayNotesByDate.get(localDate) ?? null,
         totalPlannedPaidMin,
@@ -1900,6 +2224,359 @@ export class WorkCoreService {
       status: r.status,
       note: r.note,
     };
+  }
+
+  /**
+   * Updates a shift's day classification (REGULAR, REST_DAY, HOLIDAY, WEEKEND).
+   * Keeps `is_holiday` synchronized so legacy readers stay consistent.
+   */
+  async updateShiftDayClassification(
+    shiftId: string,
+    classification: ShiftDayClassification,
+  ): Promise<ShiftRecord> {
+    await this.getShiftOrThrow(shiftId);
+    const now = this.clock.nowIso();
+    const isHoliday = classification === 'HOLIDAY' ? 1 : 0;
+    await this.driver.run(
+      'UPDATE shifts SET day_classification = ?, is_holiday = ?, updated_at_utc = ? WHERE id = ?',
+      [classification, isHoliday, now, shiftId],
+    );
+    return this.getShiftOrThrow(shiftId);
+  }
+
+  /**
+   * Creates an overtime entry (linked to a shift or standalone for a date).
+   * Enforces non-overlapping timed entries on the same job & localDate, cross-book/job
+   * ownership guards, and validates override fields strictly.
+   */
+  async addOvertimeEntry(params: {
+    readonly bookId: string;
+    readonly jobId: string;
+    readonly shiftId?: string | null;
+    readonly localDate: string;
+    readonly startMinuteOfDay?: number | null;
+    readonly endMinuteOfDay?: number | null;
+    readonly durationMin: number;
+    readonly status?: 'PLANNED' | 'ACTUAL' | 'CANCELLED';
+    readonly rateMode?: OtRateMode | null;
+    readonly multiplierBps?: number | null;
+    readonly fixedHourlyRateMinor?: MinorUnits | null;
+    readonly fixedAmountMinor?: MinorUnits | null;
+    readonly isOverride?: boolean;
+    readonly appliesOnHoliday?: boolean;
+    readonly note?: string | null;
+  }): Promise<OvertimeEntryRecord> {
+    parseLocalDate(params.localDate);
+    const job = await this.getJobOrThrow(params.jobId);
+    if (job.bookId !== params.bookId) {
+      throw new DomainError('CROSS_BOOK_MISMATCH', 'Overtime job does not belong to the specified book');
+    }
+    if (params.shiftId) {
+      const sh = await this.getShiftOrThrow(params.shiftId);
+      if (sh.jobId !== job.id || sh.bookId !== params.bookId) {
+        throw new DomainError(
+          'CROSS_JOB_MISMATCH',
+          'Overtime shift must belong to the same book and job',
+        );
+      }
+    }
+    if (!Number.isInteger(params.durationMin) || params.durationMin < 0 || params.durationMin > 1440) {
+      throw new DomainError('INVALID_INPUT', `Overtime durationMin must be 0..1440, got ${params.durationMin}`);
+    }
+    const startMin = params.startMinuteOfDay ?? null;
+    const endMin = params.endMinuteOfDay ?? null;
+    if ((startMin === null) !== (endMin === null)) {
+      throw new DomainError('INVALID_INPUT', 'Provide both startMinuteOfDay and endMinuteOfDay, or neither');
+    }
+    if (startMin !== null && endMin !== null && endMin <= startMin) {
+      throw new DomainError('INVALID_INPUT', 'Overtime endMinuteOfDay must be after startMinuteOfDay');
+    }
+    if (params.multiplierBps !== undefined && params.multiplierBps !== null && params.multiplierBps < 0) {
+      throw new DomainError('INVALID_INPUT', 'Overtime multiplierBps cannot be negative');
+    }
+    if (params.fixedHourlyRateMinor !== undefined && params.fixedHourlyRateMinor !== null) {
+      assertNonNegativeMinor(params.fixedHourlyRateMinor, 'fixedHourlyRateMinor');
+    }
+    if (params.fixedAmountMinor !== undefined && params.fixedAmountMinor !== null) {
+      assertNonNegativeMinor(params.fixedAmountMinor, 'fixedAmountMinor');
+    }
+
+    const effectiveStatus = params.status ?? 'ACTUAL';
+    const isOverride =
+      params.isOverride ??
+      Boolean(
+        params.rateMode != null ||
+          params.multiplierBps != null ||
+          params.fixedHourlyRateMinor != null ||
+          params.fixedAmountMinor != null,
+      );
+
+    // Non-overlap check against existing active timed OT entries on same job & date
+    if (effectiveStatus !== 'CANCELLED' && startMin !== null && endMin !== null) {
+      const existingSameDay = await this.listOvertimeEntriesInRange({
+        bookId: params.bookId,
+        jobId: job.id,
+        startDate: params.localDate,
+        endDate: params.localDate,
+      });
+      const conflicts = detectOvertimeEntryOverlaps([
+        ...existingSameDay,
+        {
+          id: '__candidate__',
+          localDate: params.localDate,
+          startMinuteOfDay: startMin,
+          endMinuteOfDay: endMin,
+          status: effectiveStatus,
+        },
+      ]);
+      if (conflicts.length > 0) {
+        throw new DomainError(
+          'OVERTIME_OVERLAP',
+          `Overtime entry overlaps with an existing overtime entry on ${params.localDate}`,
+        );
+      }
+    }
+
+    const id = this.ids.next('ote');
+    const now = this.clock.nowIso();
+    await this.driver.run(
+      `INSERT INTO overtime_entries (
+        id, book_id, job_id, shift_id, local_date, start_minute_of_day, end_minute_of_day,
+        duration_min, status, rate_mode, multiplier_bps, fixed_hourly_rate_minor, fixed_amount_minor,
+        is_override, applies_on_holiday, note, created_at_utc, updated_at_utc
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        params.bookId,
+        job.id,
+        params.shiftId ?? null,
+        params.localDate,
+        startMin,
+        endMin,
+        params.durationMin,
+        effectiveStatus,
+        isOverride ? (params.rateMode ?? null) : null,
+        isOverride ? (params.multiplierBps ?? null) : null,
+        isOverride ? (params.fixedHourlyRateMinor ?? null) : null,
+        isOverride ? (params.fixedAmountMinor ?? null) : null,
+        isOverride ? 1 : 0,
+        params.appliesOnHoliday ? 1 : 0,
+        params.note?.trim() || null,
+        now,
+        now,
+      ],
+    );
+
+    const row = await this.driver.get<OvertimeEntryRow>(
+      'SELECT * FROM overtime_entries WHERE id = ?',
+      [id],
+    );
+    return mapOvertimeEntry(row!);
+  }
+
+  async getOvertimeEntryOrThrow(entryId: string): Promise<OvertimeEntryRecord> {
+    const row = await this.driver.get<OvertimeEntryRow>(
+      'SELECT * FROM overtime_entries WHERE id = ?',
+      [entryId],
+    );
+    if (!row) {
+      throw new DomainError('OVERTIME_ENTRY_NOT_FOUND', `Overtime entry "${entryId}" not found`);
+    }
+    return mapOvertimeEntry(row);
+  }
+
+  async updateOvertimeEntry(
+    entryId: string,
+    patch: {
+      readonly startMinuteOfDay?: number | null;
+      readonly endMinuteOfDay?: number | null;
+      readonly durationMin?: number;
+      readonly status?: 'PLANNED' | 'ACTUAL' | 'CANCELLED';
+      readonly rateMode?: OtRateMode | null;
+      readonly multiplierBps?: number | null;
+      readonly fixedHourlyRateMinor?: MinorUnits | null;
+      readonly fixedAmountMinor?: MinorUnits | null;
+      readonly isOverride?: boolean;
+      readonly appliesOnHoliday?: boolean;
+      readonly note?: string | null;
+    },
+  ): Promise<OvertimeEntryRecord> {
+    const existing = await this.getOvertimeEntryOrThrow(entryId);
+    const nextStart = patch.startMinuteOfDay !== undefined ? patch.startMinuteOfDay : existing.startMinuteOfDay;
+    const nextEnd = patch.endMinuteOfDay !== undefined ? patch.endMinuteOfDay : existing.endMinuteOfDay;
+    const nextDur = patch.durationMin !== undefined ? patch.durationMin : existing.durationMin;
+    const nextStatus = patch.status ?? existing.status;
+
+    if (!Number.isInteger(nextDur) || nextDur < 0 || nextDur > 1440) {
+      throw new DomainError('INVALID_INPUT', `Overtime durationMin must be 0..1440, got ${nextDur}`);
+    }
+    if ((nextStart === null) !== (nextEnd === null)) {
+      throw new DomainError('INVALID_INPUT', 'Provide both startMinuteOfDay and endMinuteOfDay, or neither');
+    }
+    if (nextStart !== null && nextEnd !== null && nextEnd <= nextStart) {
+      throw new DomainError('INVALID_INPUT', 'Overtime endMinuteOfDay must be after startMinuteOfDay');
+    }
+
+    if (nextStatus !== 'CANCELLED' && nextStart !== null && nextEnd !== null) {
+      const sameDay = await this.listOvertimeEntriesInRange({
+        bookId: existing.bookId,
+        jobId: existing.jobId,
+        startDate: existing.localDate,
+        endDate: existing.localDate,
+      });
+      const conflicts = detectOvertimeEntryOverlaps([
+        ...sameDay.filter((e) => e.id !== entryId),
+        {
+          id: entryId,
+          localDate: existing.localDate,
+          startMinuteOfDay: nextStart,
+          endMinuteOfDay: nextEnd,
+          status: nextStatus,
+        },
+      ]);
+      if (conflicts.length > 0) {
+        throw new DomainError(
+          'OVERTIME_OVERLAP',
+          `Overtime entry overlaps with an existing overtime entry on ${existing.localDate}`,
+        );
+      }
+    }
+
+    const nextIsOverride = patch.isOverride !== undefined ? patch.isOverride : existing.isOverride;
+    const nextRateMode = nextIsOverride
+      ? (patch.rateMode !== undefined ? patch.rateMode : existing.rateMode)
+      : null;
+    const nextMultBps = nextIsOverride
+      ? (patch.multiplierBps !== undefined ? patch.multiplierBps : existing.multiplierBps)
+      : null;
+    const nextFixedHourly = nextIsOverride
+      ? (patch.fixedHourlyRateMinor !== undefined
+          ? patch.fixedHourlyRateMinor
+          : existing.fixedHourlyRateMinor)
+      : null;
+    const nextFixedAmount = nextIsOverride
+      ? (patch.fixedAmountMinor !== undefined ? patch.fixedAmountMinor : existing.fixedAmountMinor)
+      : null;
+
+    const now = this.clock.nowIso();
+    await this.driver.run(
+      `UPDATE overtime_entries
+       SET start_minute_of_day = ?, end_minute_of_day = ?, duration_min = ?, status = ?,
+           rate_mode = ?, multiplier_bps = ?, fixed_hourly_rate_minor = ?, fixed_amount_minor = ?,
+           is_override = ?, applies_on_holiday = ?, note = ?, updated_at_utc = ?
+       WHERE id = ?`,
+      [
+        nextStart,
+        nextEnd,
+        nextDur,
+        nextStatus,
+        nextRateMode,
+        nextMultBps,
+        nextFixedHourly,
+        nextFixedAmount,
+        nextIsOverride ? 1 : 0,
+        (patch.appliesOnHoliday ?? existing.appliesOnHoliday) ? 1 : 0,
+        patch.note !== undefined ? (patch.note?.trim() || null) : existing.note,
+        now,
+        entryId,
+      ],
+    );
+    return this.getOvertimeEntryOrThrow(entryId);
+  }
+
+  /** Resets an overtime entry back to inheriting the job's effective-dated default OT rule. */
+  async resetOvertimeEntryToJobDefault(entryId: string): Promise<OvertimeEntryRecord> {
+    return this.updateOvertimeEntry(entryId, {
+      isOverride: false,
+      rateMode: null,
+      multiplierBps: null,
+      fixedHourlyRateMinor: null,
+      fixedAmountMinor: null,
+    });
+  }
+
+  async deleteOvertimeEntry(entryId: string): Promise<void> {
+    await this.driver.run('DELETE FROM overtime_entries WHERE id = ?', [entryId]);
+  }
+
+  async listOvertimeEntriesInRange(params: {
+    readonly bookId: string;
+    readonly jobId?: string;
+    readonly startDate: string;
+    readonly endDate: string;
+  }): Promise<readonly OvertimeEntryRecord[]> {
+    const hasTable = await this.driver.get<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'overtime_entries'",
+    );
+    if (!hasTable) return [];
+    const rows = params.jobId
+      ? await this.driver.all<OvertimeEntryRow>(
+          `SELECT * FROM overtime_entries
+           WHERE book_id = ? AND job_id = ? AND local_date >= ? AND local_date <= ?
+           ORDER BY local_date ASC, COALESCE(start_minute_of_day, 0) ASC, created_at_utc ASC`,
+          [params.bookId, params.jobId, params.startDate, params.endDate],
+        )
+      : await this.driver.all<OvertimeEntryRow>(
+          `SELECT * FROM overtime_entries
+           WHERE book_id = ? AND local_date >= ? AND local_date <= ?
+           ORDER BY local_date ASC, COALESCE(start_minute_of_day, 0) ASC, created_at_utc ASC`,
+          [params.bookId, params.startDate, params.endDate],
+        );
+    return rows.map(mapOvertimeEntry);
+  }
+
+  async listOvertimeEntriesForShift(shiftId: string): Promise<readonly OvertimeEntryRecord[]> {
+    const rows = await this.driver.all<OvertimeEntryRow>(
+      'SELECT * FROM overtime_entries WHERE shift_id = ? ORDER BY COALESCE(start_minute_of_day, 0) ASC, created_at_utc ASC',
+      [shiftId],
+    );
+    return rows.map(mapOvertimeEntry);
+  }
+
+  async recordCompOffDelta(params: {
+    readonly bookId: string;
+    readonly jobId: string;
+    readonly shiftId?: string | null;
+    readonly leaveEventId?: string | null;
+    readonly localDate: string;
+    readonly deltaMin: number;
+    readonly reason: string;
+  }): Promise<CompOffLedgerRecord> {
+    parseLocalDate(params.localDate);
+    if (!Number.isInteger(params.deltaMin) || params.deltaMin === 0 || Math.abs(params.deltaMin) > 1440) {
+      throw new DomainError('INVALID_INPUT', 'Comp-off deltaMin must be non-zero integer in -1440..1440');
+    }
+    const job = await this.getJobOrThrow(params.jobId);
+    if (job.bookId !== params.bookId) {
+      throw new DomainError('CROSS_BOOK_MISMATCH', 'Comp-off job does not belong to the specified book');
+    }
+    const id = this.ids.next('col');
+    const now = this.clock.nowIso();
+    const reason = params.reason.trim() || (params.deltaMin > 0 ? 'Holiday/Rest work comp-off earned' : 'Comp-off used');
+    await this.driver.run(
+      `INSERT INTO comp_off_ledger (id, book_id, job_id, shift_id, leave_event_id, local_date, delta_min, reason, created_at_utc)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, params.bookId, job.id, params.shiftId ?? null, params.leaveEventId ?? null, params.localDate, params.deltaMin, reason, now],
+    );
+    return {
+      id,
+      bookId: params.bookId,
+      jobId: job.id,
+      shiftId: params.shiftId ?? null,
+      leaveEventId: params.leaveEventId ?? null,
+      localDate: params.localDate,
+      deltaMin: params.deltaMin,
+      reason,
+      createdAtUtc: now,
+    };
+  }
+
+  async getCompOffBalanceMinutes(bookId: string, jobId: string): Promise<number> {
+    const row = await this.driver.get<{ total: number | null }>(
+      'SELECT COALESCE(SUM(delta_min), 0) AS total FROM comp_off_ledger WHERE book_id = ? AND job_id = ?',
+      [bookId, jobId],
+    );
+    return row?.total ?? 0;
   }
 
   /** Helper used by PayrollService to compute exact night minutes for a shift. */
