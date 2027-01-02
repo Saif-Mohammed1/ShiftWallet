@@ -1,6 +1,6 @@
 # ShiftWallet — Agent Handoff Document (`AGENT_HANDOFF.md`)
 
-**Last Updated:** 2026-12-30  
+**Last Updated:** 2027-01-02  
 **Active Phase:** **Phase 5.1** — Export Quality, Advanced Payroll, Custom Overtime, Work Calendar & Data Integrity (`v0.5.0` → `v0.5.1`, `versionCode: 8 → 9`, `schema v7 → v8`)  
 **Branch:** `main`  
 **Baseline Tag:** `phase-5-v0.5.0-verified` (`baa9d2d` docs commit; `5764ca92f6aa49fdadfb021bb0dfa3f8edf846c4` `v0.5.0` APK code commit)  
@@ -47,3 +47,13 @@
 
 ## 4. Exact First Step for Next Agent (if resumed mid-phase)
 - Begin **W6**: Build `src/features/work/OvertimeEntryModal.tsx`, wire calendar OT/holiday badges & legend, fix Day Note UX (`B-037`), fix shift `allowOverlap` & rotation idempotency (`B-034`), clear `selectedPeriodIdRef.current` on job switch (`B-035` UI), and organize collapsible Job Settings in `src/features/work/WorkScreenRoute.tsx`.
+
+---
+
+## 5. Muse W6/W7 Checkpoint (2027-01-02)
+
+Branch `experiment/muse-w6-day-note` (Draft PR #1, not merged). W6 Day Note + Custom Overtime UI + calendar OT/holiday badges + B-034 overlap guard + job-settings policy editors are implemented locally with UI tests 9/9 PASS and `tsc --strict` clean at checkpoint. W7: `phase5UiAcceptance` fixed at root (date-sensitive seed) 3/3 PASS twice; payroll P0 (C01–C05) and export (D-08/D-09/D-10) fixes in parallel groups pending integration + full gates. Android/APK (W8) NOT RUN. Phase 5.2 items (FX rate, reconciliation sign, reversal side-effects, .swbak atomicity) intentionally untouched. Next: integrate parallel groups, run full Jest + check:sdk + expo-doctor, record actual numbers in PHASE_5_1_PROGRESS.md, then W8 only on owner instruction.
+
+## 6. W6/W7 Integrated (2027-01-02)
+
+W6 and W7 are `LOCAL_PASS`: full Jest 41/41 suites, 196/196 tests; `tsc --strict` clean; `expo-doctor` 20/20; `check:sdk` timed out on network (retry). Local commits `d70a164`, `3159908`, `1c22b45`, `b097f87` on `experiment/muse-w6-day-note` await owner-approved push (PR #1). Next is W8 only: version bump v0.5.1/versionCode 9, Android 36 + SQLCipher E2E, v0.5.0 upgrade test, arm64 APK on free GitHub runners. Do not merge to `main` without owner approval; do not start Phase 5.2/6.

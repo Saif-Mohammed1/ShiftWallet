@@ -13,10 +13,13 @@ import {
   parseTimeToMinuteOfDay,
 } from '../../core/domain/work/shiftTime';
 import type {
+  HolidayWorkPolicy,
   MonthlyAbsenceDivisorMode,
   PayRateVersionSpec,
+  ShiftDayClassification,
   WageMode,
 } from '../../core/domain/work/payrollEngine';
+import { DomainError } from '../../core/domain/errors';
 import { getDefaultCurrencyMinorUnit, parseMajorToMinor } from '../../domain/money/money';
 import { rowDirectionForLocale, textAlignForLocale, writingDirectionForLocale } from '../../i18n/direction';
 import {
@@ -42,6 +45,7 @@ import type {
   CalendarDayCell,
   JobRecord,
   LeaveBalanceSummary,
+  OvertimeEntryRecord,
   ShiftRecord,
   ShiftTemplateRecord,
   WorkCoreService,
@@ -71,6 +75,10 @@ import {
   type DayNoteDrafts,
   type DayNoteEditingKeys,
 } from './dayNoteDrafts';
+import {
+  OvertimeEntryModal,
+  type OvertimeEntryFormValues,
+} from './OvertimeEntryModal';
 
 export interface WorkScreenRouteProps {
   readonly workCore: WorkCoreService;
@@ -289,6 +297,19 @@ export function WorkScreenRoute({
   // previous job's saved note while a job/book switch is still loading.
   const [calendarCellsScope, setCalendarCellsScope] = useState<string | null>(null);
   const [sharePreviewText, setSharePreviewText] = useState<string | null>(null);
+  // W6: Custom Overtime UI + comp-off balance + explicit overlap acknowledgement (B-034)
+  const [otModalVisible, setOtModalVisible] = useState(false);
+  const [editingOtEntry, setEditingOtEntry] = useState<OvertimeEntryRecord | null>(null);
+  const [compOffBalanceMin, setCompOffBalanceMin] = useState(0);
+  const [pendingOverlap, setPendingOverlap] = useState<
+    | { readonly kind: 'custom' }
+    | { readonly kind: 'template'; readonly templateId: string }
+    | null
+  >(null);
+  // W6 job-settings policy editors (seeded from the current rate version)
+  const [revMonthlyOtEnabled, setRevMonthlyOtEnabled] = useState(false);
+  const [revHolidayPolicy, setRevHolidayPolicy] = useState<HolidayWorkPolicy>('INCLUDED_NO_EXTRA');
+  const [revRestPolicy, setRevRestPolicy] = useState<HolidayWorkPolicy>('INCLUDED_NO_EXTRA');
   const [icsStatusText, setIcsStatusText] = useState<string | null>(null);
   const [showIcsImport, setShowIcsImport] = useState(false);
   const [icsImportInput, setIcsImportInput] = useState('');
@@ -365,6 +386,7 @@ export function WorkScreenRoute({
 
       setLeaveBalances(leaves);
       setPeriods(pList);
+      setCompOffBalanceMin(await workCore.getCompOffBalanceMinutes(bookId, jobId));
 
       const curPeriodId = selectedPeriodIdRef.current;
       const resolvedPeriodId =
@@ -472,6 +494,13 @@ export function WorkScreenRoute({
     [currency, currencyMinorUnit, locale],
   );
   const selectedDayCell = calendarCells.find((c) => c.localDate === selectedDate) ?? null;
+
+  useEffect(() => {
+    if (!currentEffectiveRate) return;
+    setRevMonthlyOtEnabled(Boolean(currentEffectiveRate.monthlyOvertimeEnabled));
+    setRevHolidayPolicy(currentEffectiveRate.holidayWorkPolicy ?? 'INCLUDED_NO_EXTRA');
+    setRevRestPolicy(currentEffectiveRate.restDayWorkPolicy ?? 'INCLUDED_NO_EXTRA');
+  }, [currentEffectiveRate?.id]);
 
   const currentDayNoteKey = selectedJobId
     ? dayNoteKey(bookId, selectedJobId, selectedDate)
@@ -688,6 +717,31 @@ export function WorkScreenRoute({
             rateRevisionWageMode === 'MONTHLY' || rateRevisionWageMode === 'MIXED'
               ? revMonthlyDivisorMode
               : 'EXPECTED_WORK_DAYS',
+          // Carry the existing OT/holiday rules forward; only the explicit
+          // policy editors below may change them (never a silent reset).
+          monthlySalaryMode: currentEffectiveRate?.monthlySalaryMode,
+          monthlyOvertimeEnabled: revMonthlyOtEnabled,
+          otDivisorMode: currentEffectiveRate?.otDivisorMode,
+          otDivisorCustomDays: currentEffectiveRate?.otDivisorCustomDays,
+          otStandardDayMin: currentEffectiveRate?.otStandardDayMin,
+          otRateMode: currentEffectiveRate?.otRateMode,
+          otFixedHourlyRateMinor: currentEffectiveRate?.otFixedHourlyRateMinor,
+          otFixedTaskMinor: currentEffectiveRate?.otFixedTaskMinor,
+          otRoundingMode: currentEffectiveRate?.otRoundingMode,
+          holidayWorkPolicy: revHolidayPolicy,
+          holidayWorkMultiplierBps: currentEffectiveRate?.holidayWorkMultiplierBps,
+          holidayFixedBonusMinor: currentEffectiveRate?.holidayFixedBonusMinor,
+          restDayWorkPolicy: revRestPolicy,
+          restDayWorkMultiplierBps: currentEffectiveRate?.restDayWorkMultiplierBps,
+          restDayFixedBonusMinor: currentEffectiveRate?.restDayFixedBonusMinor,
+          holidayOtStacking: currentEffectiveRate?.holidayOtStacking,
+          autoShiftOtEnabled: currentEffectiveRate?.autoShiftOtEnabled,
+          policy: currentEffectiveRate?.policy,
+          allowances: currentEffectiveRate?.allowances,
+          deductions: currentEffectiveRate?.deductions,
+          dailyStandardMin: currentEffectiveRate?.dailyStandardMin,
+          weeklyStandardMin: currentEffectiveRate?.weeklyStandardMin,
+          expectedWorkDaysPerPeriod: currentEffectiveRate?.expectedWorkDaysPerPeriod,
         });
         setNewRateInput('');
         await loadSelectedJobDetails(jobId);
@@ -835,7 +889,10 @@ export function WorkScreenRoute({
       }
     });
 
-  const handleApplyTemplateToSelectedDay = (tpl: ShiftTemplateRecord) =>
+  const handleApplyTemplateToSelectedDay = (
+    tpl: ShiftTemplateRecord,
+    acknowledgeOverlap = false,
+  ) =>
     runExclusive(async () => {
       const jobId = selectedJobIdRef.current;
       if (!jobId) return;
@@ -852,9 +909,12 @@ export function WorkScreenRoute({
           plannedPaidBreakMin: tpl.paidBreakMin,
           customColorHex: tpl.colorHex,
           customLabel: tpl.abbreviation,
-          allowOverlap: true,
-          overlapReason: 'Applied from template',
+          // B-034: overlap is never silent; it needs the explicit
+          // acknowledgement banner below.
+          allowOverlap: acknowledgeOverlap,
+          overlapReason: acknowledgeOverlap ? 'User acknowledged overlap (template)' : undefined,
         });
+        setPendingOverlap(null);
         await loadSelectedJobDetails(jobId);
         onDataChanged?.();
         notifyOk(
@@ -863,6 +923,14 @@ export function WorkScreenRoute({
             : `Template "${tpl.nameEn}" applied to ${selectedDate}.`,
         );
       } catch (err) {
+        if (
+          err instanceof DomainError &&
+          err.code === 'SHIFT_OVERLAP_UNACKNOWLEDGED' &&
+          !acknowledgeOverlap
+        ) {
+          setPendingOverlap({ kind: 'template', templateId: tpl.id });
+          return;
+        }
         notifyErr(err);
       }
     });
@@ -938,7 +1006,7 @@ export function WorkScreenRoute({
     [selectedDate, shiftBreakInput, shiftBreakIsPaid, shiftEndInput, shiftStartInput],
   );
 
-  const handleAddShift = () =>
+  const handleAddShift = (acknowledgeOverlap = false) =>
     runExclusive(async () => {
       const jobId = selectedJobIdRef.current;
       if (!jobId) return;
@@ -963,10 +1031,11 @@ export function WorkScreenRoute({
           endLocalMin: endMin,
           plannedUnpaidBreakMin: shiftBreakSummary.unpaidBreakMin,
           plannedPaidBreakMin: shiftBreakSummary.paidBreakMin,
-          allowOverlap: true,
-          overlapReason: 'User scheduled shift',
+          allowOverlap: acknowledgeOverlap,
+          overlapReason: acknowledgeOverlap ? 'User acknowledged overlap' : undefined,
           note: shiftNoteInput.trim() || undefined,
         });
+        setPendingOverlap(null);
         setShiftNoteInput('');
         await loadSelectedJobDetails(jobId);
         onDataChanged?.();
@@ -976,9 +1045,28 @@ export function WorkScreenRoute({
             : 'Planned shift added (Expected only; cash unchanged).',
         );
       } catch (err) {
+        if (
+          err instanceof DomainError &&
+          err.code === 'SHIFT_OVERLAP_UNACKNOWLEDGED' &&
+          !acknowledgeOverlap
+        ) {
+          setPendingOverlap({ kind: 'custom' });
+          return;
+        }
         notifyErr(err);
       }
     });
+
+  const handleConfirmOverlap = () => {
+    if (!pendingOverlap) return;
+    if (pendingOverlap.kind === 'custom') {
+      void handleAddShift(true);
+    } else {
+      const tpl = templates.find((t) => t.id === pendingOverlap.templateId);
+      if (tpl) void handleApplyTemplateToSelectedDay(tpl, true);
+      else setPendingOverlap(null);
+    }
+  };
 
   const openEditShiftBreak = (sh: ShiftRecord) => {
     const unpaid =
@@ -1165,6 +1253,72 @@ export function WorkScreenRoute({
         await loadSelectedJobDetails(jobId);
         onDataChanged?.();
         notifyOk(locale === 'ar' ? 'تم مسح ملاحظة اليوم.' : 'Day note cleared.');
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleSubmitOvertime = (values: OvertimeEntryFormValues) =>
+    runExclusive(async () => {
+      const jobId = selectedJobIdRef.current;
+      if (!jobId) return;
+      try {
+        if (editingOtEntry) {
+          await workCore.updateOvertimeEntry(editingOtEntry.id, { ...values });
+        } else {
+          await workCore.addOvertimeEntry({
+            bookId,
+            jobId,
+            localDate: selectedDate,
+            ...values,
+          });
+        }
+        setOtModalVisible(false);
+        setEditingOtEntry(null);
+        Keyboard.dismiss();
+        await loadSelectedJobDetails(jobId);
+        onDataChanged?.();
+        notifyOk(locale === 'ar' ? 'تم حفظ الأوفر تايم.' : 'Overtime saved.');
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleDeleteOvertime = (entryId: string) =>
+    runExclusive(async () => {
+      try {
+        await workCore.deleteOvertimeEntry(entryId);
+        await loadSelectedJobDetails(selectedJobIdRef.current);
+        onDataChanged?.();
+        notifyOk(locale === 'ar' ? 'تم حذف الأوفر تايم.' : 'Overtime deleted.');
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleResetOvertime = (entryId: string) =>
+    runExclusive(async () => {
+      try {
+        await workCore.resetOvertimeEntryToJobDefault(entryId);
+        await loadSelectedJobDetails(selectedJobIdRef.current);
+        onDataChanged?.();
+        notifyOk(
+          locale === 'ar'
+            ? 'أعيد الأوفر تايم لقاعدة الوظيفة الافتراضية.'
+            : 'Overtime reset to the job default rule.',
+        );
+      } catch (err) {
+        notifyErr(err);
+      }
+    });
+
+  const handleClassifyShiftDay = (shiftId: string, classification: ShiftDayClassification) =>
+    runExclusive(async () => {
+      try {
+        await workCore.updateShiftDayClassification(shiftId, classification);
+        await loadSelectedJobDetails(selectedJobIdRef.current);
+        onDataChanged?.();
+        notifyOk(locale === 'ar' ? 'تم تحديث تصنيف اليوم.' : 'Day classification updated.');
       } catch (err) {
         notifyErr(err);
       }
@@ -1601,6 +1755,24 @@ export function WorkScreenRoute({
                     badgeText = locale === 'ar' ? 'إ' : 'L';
                   }
                 }
+                const dayOtEntries = (cell.overtimeEntries ?? []).filter(
+                  (e) => e.status !== 'CANCELLED',
+                );
+                const otBadge =
+                  dayOtEntries.length > 0
+                    ? dayOtEntries.some((e) => e.multiplierBps !== null)
+                      ? `OT×${Math.max(...dayOtEntries.map((e) => (e.multiplierBps ?? 0) / 10000))}`
+                      : 'OT'
+                    : '';
+                const dayClassBadge = cell.shifts.some((sh) => sh.dayClassification === 'HOLIDAY')
+                  ? locale === 'ar'
+                    ? 'رسمية'
+                    : 'HOL'
+                  : cell.shifts.some((sh) => sh.dayClassification === 'REST_DAY')
+                    ? locale === 'ar'
+                      ? 'راحة'
+                      : 'REST'
+                    : '';
                 const hasNote =
                   Boolean(cell.dayNote && cell.dayNote.trim().length > 0) ||
                   cell.shifts.some((s) => Boolean(s.note && s.note.trim().length > 0)) ||
@@ -1635,6 +1807,22 @@ export function WorkScreenRoute({
                           </Text>
                         </View>
                       )}
+                      {otBadge !== '' && (
+                        <View
+                          testID={`work-cal-ot-${cell.localDate}`}
+                          style={[styles.dayBadge, { backgroundColor: LIGHT_PALETTE.workAccent }]}
+                        >
+                          <Text style={styles.dayBadgeText}>{otBadge}</Text>
+                        </View>
+                      )}
+                      {dayClassBadge !== '' && (
+                        <View
+                          testID={`work-cal-class-${cell.localDate}`}
+                          style={[styles.dayBadge, { backgroundColor: LIGHT_PALETTE.warning }]}
+                        >
+                          <Text style={styles.dayBadgeText}>{dayClassBadge}</Text>
+                        </View>
+                      )}
                     </Pressable>
                   </View>
                 );
@@ -1645,8 +1833,8 @@ export function WorkScreenRoute({
             <View style={[styles.legendRow, { flexDirection: rowDir }]}>
               <Text style={styles.legendText}>
                 {locale === 'ar'
-                  ? '● W: وردية  •  ✓ أخضر: مكتملة  •  إ أزرق: إجازة/راحة مدفوعة  •  م برتقالي: مرضية  •  غ أحمر: غياب بخصم  •  •: ملاحظة'
-                  : '● W: Shift  •  ✓ Green: Done  •  L Blue: Paid Leave  •  S Amber: Sick  •  A Red: Unpaid Absence  •  •: Note'}
+                  ? '● W: وردية  •  ✓ أخضر: مكتملة  •  إ أزرق: إجازة/راحة مدفوعة  •  م برتقالي: مرضية  •  غ أحمر: غياب بخصم  •  OT: أوفر تايم  •  رسمية/راحة: تصنيف اليوم  •  •: ملاحظة'
+                  : '● W: Shift  •  ✓ Green: Done  •  L Blue: Paid Leave  •  S Amber: Sick  •  A Red: Unpaid Absence  •  OT: Overtime  •  HOL/REST: Day class  •  •: Note'}
               </Text>
             </View>
           </View>
@@ -1769,6 +1957,38 @@ export function WorkScreenRoute({
               </Pressable>
             </View>
 
+            {pendingOverlap && (
+              <View testID="work-overlap-confirm" style={styles.hintBanner}>
+                <Text style={[styles.detail, { textAlign: align }]}>
+                  {locale === 'ar'
+                    ? 'هذه الوردية تتداخل مع وردية موجودة في نفس الوقت. الإضافة قد تؤدي لعدّ مزدوج للساعات. هل تريد الإضافة رغم التداخل؟'
+                    : 'This shift overlaps an existing shift. Adding it may double-count hours. Add anyway?'}
+                </Text>
+                <View style={[styles.row, { flexDirection: rowDir }]}>
+                  <Pressable
+                    testID="work-overlap-confirm-btn"
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={handleConfirmOverlap}
+                    style={[styles.half, styles.secondaryBtn, busy && styles.buttonDisabled]}
+                  >
+                    <Text style={styles.secondaryBtnText}>
+                      {locale === 'ar' ? 'نعم، أضف رغم التداخل' : 'Yes, Add Despite Overlap'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    testID="work-overlap-cancel-btn"
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={() => setPendingOverlap(null)}
+                    style={[styles.half, styles.miniBtn]}
+                  >
+                    <Text style={styles.miniBtnText}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+
             {selectedDayCell && selectedDayCell.shifts.length > 0 && (
               <View testID="work-day-shifts-list" style={styles.listGap}>
                 {selectedDayCell.shifts.map((sh) => {
@@ -1804,6 +2024,37 @@ export function WorkScreenRoute({
                           {locale === 'ar' ? `ملاحظة: ${sh.note}` : `Note: ${sh.note}`}
                         </Text>
                       ) : null}
+
+                      {sh.status !== 'CANCELLED' && (
+                        <View style={[styles.row, { flexDirection: rowDir, flexWrap: 'wrap' }]}>
+                          {(
+                            [
+                              ['REGULAR', locale === 'ar' ? 'عادي' : 'Regular'],
+                              ['REST_DAY', locale === 'ar' ? 'يوم راحة' : 'Rest Day'],
+                              ['HOLIDAY', locale === 'ar' ? 'إجازة رسمية' : 'Holiday'],
+                              ['WEEKEND', locale === 'ar' ? 'عطلة أسبوعية' : 'Weekend'],
+                            ] as const
+                          ).map(([cls, label]) => (
+                            <Pressable
+                              key={cls}
+                              testID={`work-shift-class-${cls.toLowerCase()}-${sh.id}`}
+                              accessibilityRole="button"
+                              accessibilityState={{
+                                selected: (sh.dayClassification ?? 'REGULAR') === cls,
+                              }}
+                              disabled={busy}
+                              onPress={() => void handleClassifyShiftDay(sh.id, cls)}
+                              style={[
+                                styles.miniBtn,
+                                (sh.dayClassification ?? 'REGULAR') === cls &&
+                                  styles.miniBtnActive,
+                              ]}
+                            >
+                              <Text style={styles.miniBtnText}>{label}</Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      )}
 
                       {isEditingThisBreak ? (
                         <View style={styles.listGap}>
@@ -2064,6 +2315,95 @@ export function WorkScreenRoute({
                         })}
                     </View>
                   )}
+              </View>
+            )}
+
+            {/* Custom Overtime for the selected day (W6) */}
+            {selectedJobId && (
+              <View testID="work-ot-section" style={styles.listGap}>
+                <Text style={[styles.subHeading, { textAlign: align }]}>
+                  {locale === 'ar'
+                    ? `الأوفر تايم يوم \u2066${selectedDate}\u2069`
+                    : `Overtime (${selectedDate})`}
+                </Text>
+                <Text testID="work-comp-off-balance" style={[styles.caption, { textAlign: align }]}>
+                  {locale === 'ar'
+                    ? `رصيد الراحة التعويضية: ${(compOffBalanceMin / 60).toFixed(2)} ساعة`
+                    : `Comp-off balance: ${(compOffBalanceMin / 60).toFixed(2)}h`}
+                </Text>
+                {(selectedDayCell?.overtimeEntries ?? [])
+                  .filter((e) => e.status !== 'CANCELLED')
+                  .map((e) => (
+                    <View key={e.id} testID={`work-ot-entry-${e.id}`} style={styles.infoBox}>
+                      <Text style={[styles.detail, { textAlign: align }]}>
+                        {`${(e.durationMin / 60).toFixed(2)}h`}
+                        {e.startMinuteOfDay !== null && e.endMinuteOfDay !== null
+                          ? ` • ${formatMinuteOfDay(e.startMinuteOfDay)}–${formatMinuteOfDay(e.endMinuteOfDay)}`
+                          : ''}
+                        {e.isOverride
+                          ? e.rateMode === 'MULTIPLIER' && e.multiplierBps !== null
+                            ? ` • ×${e.multiplierBps / 10000}`
+                            : e.rateMode === 'FIXED_HOURLY'
+                              ? ` • ${locale === 'ar' ? 'ثابت/ساعة' : 'Fixed/hour'} ${fmt(e.fixedHourlyRateMinor ?? 0)}`
+                              : ` • ${locale === 'ar' ? 'ثابت للمهمة' : 'Fixed task'} ${fmt(e.fixedAmountMinor ?? 0)}`
+                          : ` • ${locale === 'ar' ? 'افتراضي الوظيفة' : 'Job default'}`}
+                        {e.shiftId
+                          ? ` • ${locale === 'ar' ? 'مرتبط بوردية' : 'Linked to shift'}`
+                          : ` • ${locale === 'ar' ? 'يوم فقط' : 'Day only'}`}
+                        {e.note ? ` • ${e.note}` : ''}
+                      </Text>
+                      <View style={[styles.row, { flexDirection: rowDir, flexWrap: 'wrap' }]}>
+                        <Pressable
+                          testID={`work-ot-edit-btn-${e.id}`}
+                          accessibilityRole="button"
+                          disabled={busy}
+                          onPress={() => {
+                            setEditingOtEntry(e);
+                            setOtModalVisible(true);
+                          }}
+                          style={styles.miniBtn}
+                        >
+                          <Text style={styles.miniBtnText}>{locale === 'ar' ? 'تعديل' : 'Edit'}</Text>
+                        </Pressable>
+                        {e.isOverride && (
+                          <Pressable
+                            testID={`work-ot-reset-btn-${e.id}`}
+                            accessibilityRole="button"
+                            disabled={busy}
+                            onPress={() => void handleResetOvertime(e.id)}
+                            style={styles.miniBtn}
+                          >
+                            <Text style={styles.miniBtnText}>
+                              {locale === 'ar' ? 'إعادة للافتراضي' : 'Reset to Default'}
+                            </Text>
+                          </Pressable>
+                        )}
+                        <Pressable
+                          testID={`work-ot-delete-btn-${e.id}`}
+                          accessibilityRole="button"
+                          disabled={busy}
+                          onPress={() => void handleDeleteOvertime(e.id)}
+                          style={styles.miniBtn}
+                        >
+                          <Text style={styles.miniBtnText}>{locale === 'ar' ? 'حذف' : 'Delete'}</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ))}
+                <Pressable
+                  testID="work-ot-add-btn"
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => {
+                    setEditingOtEntry(null);
+                    setOtModalVisible(true);
+                  }}
+                  style={[styles.secondaryBtn, busy && styles.buttonDisabled]}
+                >
+                  <Text style={styles.secondaryBtnText}>
+                    {locale === 'ar' ? 'تسجيل أوفر تايم' : 'Add Overtime'}
+                  </Text>
+                </Pressable>
               </View>
             )}
 
@@ -2664,6 +3004,60 @@ export function WorkScreenRoute({
                     </View>
                   )}
 
+                  {/* W6: OT / holiday / rest-day policy editors. Values seed from the
+                      current rate version and are carried forward on save. */}
+                  <Text style={[styles.subHeading, { textAlign: align }]}>
+                    {locale === 'ar' ? 'قواعد الأوفر تايم والإجازات' : 'Overtime & Holiday Rules'}
+                  </Text>
+                  <View style={[styles.row, { flexDirection: rowDir, flexWrap: 'wrap' }]}>
+                    <Pressable
+                      testID="work-rev-monthly-ot-toggle"
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: revMonthlyOtEnabled }}
+                      onPress={() => setRevMonthlyOtEnabled((v) => !v)}
+                      style={[styles.miniBtn, revMonthlyOtEnabled && styles.miniBtnActive]}
+                    >
+                      <Text style={styles.miniBtnText}>
+                        {locale === 'ar'
+                          ? 'أوفر تايم تلقائي للراتب الشهري'
+                          : 'Auto OT for Monthly Salary'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                  {(
+                    [
+                      ['holiday', locale === 'ar' ? 'العمل في إجازة رسمية' : 'Holiday Work', revHolidayPolicy, setRevHolidayPolicy],
+                      ['rest', locale === 'ar' ? 'العمل في يوم راحة' : 'Rest-Day Work', revRestPolicy, setRevRestPolicy],
+                    ] as const
+                  ).map(([kind, label, value, setter]) => (
+                    <View key={kind} style={styles.listGap}>
+                      <Text style={[styles.caption, { textAlign: align }]}>{label}</Text>
+                      <View style={[styles.row, { flexDirection: rowDir, flexWrap: 'wrap' }]}>
+                        {(
+                          [
+                            ['INCLUDED_NO_EXTRA', locale === 'ar' ? 'مشمول بلا زيادة' : 'Included'],
+                            ['COMP_OFF_ONLY', locale === 'ar' ? 'راحة تعويضية' : 'Comp-Off'],
+                            ['EXTRA_1X_DAY', locale === 'ar' ? 'يوم إضافي ×1' : 'Extra Day ×1'],
+                            ['EXTRA_2X_DAY', locale === 'ar' ? 'يوم إضافي ×2' : 'Extra Day ×2'],
+                            ['MULTIPLIER_DAY', locale === 'ar' ? 'معامل يوم' : 'Day Multiplier'],
+                            ['FIXED_HOLIDAY_BONUS', locale === 'ar' ? 'مكافأة ثابتة' : 'Fixed Bonus'],
+                          ] as const
+                        ).map(([policy, policyLabel]) => (
+                          <Pressable
+                            key={policy}
+                            testID={`work-rev-${kind}-policy-${policy.toLowerCase()}`}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: value === policy }}
+                            onPress={() => setter(policy)}
+                            style={[styles.miniBtn, value === policy && styles.miniBtnActive]}
+                          >
+                            <Text style={styles.miniBtnText}>{policyLabel}</Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    </View>
+                  ))}
+
                   <View testID="work-add-rate-version-btn">
                     <Pressable
                       accessibilityRole="button"
@@ -3011,6 +3405,24 @@ export function WorkScreenRoute({
                   {locale === 'ar' ? 'الساعات الإضافية:' : 'Overtime:'}{' '}
                   {fmt(periodSummary.calculation.earned.overtimePayMinor)}
                 </Text>
+                {periodSummary.calculation.earned.holidayExtraPayMinor > 0 && (
+                  <Text testID="work-period-holiday-extra" style={[styles.detail, { textAlign: align }]}>
+                    {locale === 'ar' ? 'زيادة عمل إجازة رسمية:' : 'Holiday Work Extra:'}{' '}
+                    {fmt(periodSummary.calculation.earned.holidayExtraPayMinor)}
+                  </Text>
+                )}
+                {periodSummary.calculation.earned.restDayExtraPayMinor > 0 && (
+                  <Text testID="work-period-rest-extra" style={[styles.detail, { textAlign: align }]}>
+                    {locale === 'ar' ? 'زيادة عمل يوم راحة:' : 'Rest-Day Work Extra:'}{' '}
+                    {fmt(periodSummary.calculation.earned.restDayExtraPayMinor)}
+                  </Text>
+                )}
+                {periodSummary.calculation.earned.compOffEarnedMinutes > 0 && (
+                  <Text testID="work-period-comp-off" style={[styles.detail, { textAlign: align }]}>
+                    {locale === 'ar' ? 'راحة تعويضية مكتسبة:' : 'Comp-Off Earned:'}{' '}
+                    {(periodSummary.calculation.earned.compOffEarnedMinutes / 60).toFixed(2)}h
+                  </Text>
+                )}
                 <Text style={[styles.detail, { textAlign: align }]}>
                   {locale === 'ar' ? 'البدلات والمكافآت:' : 'Allowances & Bonuses:'}{' '}
                   {fmt(
@@ -3497,6 +3909,20 @@ export function WorkScreenRoute({
           previewTestID="work-edit-tpl-preview"
         />
       </ActionSheetModal>
+      <OvertimeEntryModal
+        visible={otModalVisible}
+        locale={locale}
+        localDate={selectedDate}
+        currencyMinorUnit={currencyMinorUnit}
+        dayShifts={(selectedDayCell?.shifts ?? []).filter((sh) => sh.status !== 'CANCELLED')}
+        editingEntry={editingOtEntry}
+        busy={busy}
+        onClose={() => {
+          setOtModalVisible(false);
+          setEditingOtEntry(null);
+        }}
+        onSubmit={(values) => void handleSubmitOvertime(values)}
+      />
       {richExporter ? (
         <ExportCenterModal
           visible={exportCenterVisible}

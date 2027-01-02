@@ -3,7 +3,7 @@
 **Target Release:** `v0.5.1` (`versionCode: 9`, `schema v8`, `arm64-v8a`)  
 **Baseline Tag:** `phase-5-v0.5.0-verified` (`baa9d2d` / APK code `5764ca9`)  
 **Branch:** `main`  
-**Last Updated:** 2026-12-30
+**Last Updated:** 2027-01-02
 
 > **Status Legend:** `TODO` | `IN_PROGRESS` | `BLOCKED` | `CODE_COMPLETE` | `LOCAL_PASS` | `ANDROID_PASS` | `NOT_RUN` | `DONE`  
 > **Policy:** Local Jest/SQLite/Python tests NEVER count as `ANDROID_PASS` or physical-phone verification.
@@ -32,3 +32,23 @@
 - **Calendar & UX (`C01–C18`):** All `TODO` (starting in W6).
 - **Regression & Security (`R01–R13`):** All `TODO` (verified in W7–W8).
 - **Physical Phone Only (`R14` hardware — biometrics, Android SAF picker, GRANTED OS notification delivery, Samsung OneUI third-party keyboard edge cases):** Explicitly tracked as `NOT_RUN` unless executed on a real physical device.
+
+## 3. Muse W6/W7 Execution Log (2027-01-02, branch `experiment/muse-w6-day-note`)
+
+- **W6 Day Note UX (B-037): DONE locally** — read card, edit/cancel, delete-confirm, keyboard dismiss, per book|job|date draft guard. Tests `tests/ui/dayNoteUx.test.tsx` 5/5 PASS.
+- **W6 Custom Overtime UI: DONE locally** — `OvertimeEntryModal` (duration or start/end, ×1/×1.25/×1.5/×2/×2.5/×3 presets + any valid custom multiplier, fixed hourly/task, shift link/unlink, holiday flag), day-card entry list with edit/reset/delete, calendar OT + holiday/rest badges and legend, shift day-classification chips, comp-off balance, holiday/rest/comp-off lines in pay-period breakdown, salary-revision policy editors with carry-forward (no silent policy reset).
+- **W6 Overlap guard (B-034): DONE locally** — no silent `allowOverlap: true` in UI/rotation/ICS; explicit acknowledgement banner in UI, rotation preserves overlapping occurrence as exception, ICS counts `skippedOverlapCount`; rotation pattern creation is idempotent. OT/classification edits inside FINALIZED periods are refused (`PAY_PERIOD_LOCKED`).
+- **W6 tests:** `tests/ui/overtimeW6.test.tsx` + `dayNoteUx.test.tsx` — 9/9 PASS (2027-01-02). `tsc --noEmit --strict` exit 0 at that checkpoint.
+- **W7 in progress:** `phase5UiAcceptance` root-caused (test seeded 2026-12 while Finance screen opens on the real current month) and fixed in the test without weakening assertions — 3/3 PASS twice. Payroll P0s (C01–C05) and export D-08/D-09/D-10 are being fixed in parallel work groups; results recorded here when integrated.
+- **NOT RUN:** Android/Maestro E2E, APK build (W8, out of this checkpoint's scope). **Deferred to Phase 5.2 (not touched):** FX bookAmount rate=1, liability reconciliation sign, reversal side-effects, `.swbak` snapshot atomicity.
+
+## 4. W6/W7 Integration Results (2027-01-02)
+
+- **Commits (local, branch `experiment/muse-w6-day-note`):** `d70a164` W6 OT UI/badges/overlap/policy editors; `3159908` payroll P0s C01–C05; `1c22b45` export D-08/D-09/D-10; `b097f87` phase5UiAcceptance root fix.
+- **Payroll P0s PASS:** overlapping periods rejected; partial-paid leave 6000→5900; ATTENDANCE_MONTHLY unique days (225.00 example); mid-period raise prorated 6000→6600 = 6300; MIXED/MONTHLY without `monthlySalaryMinor` refused at creation/period/calculation. New tests 10/10.
+- **Export PASS:** no silent truncation (XLSX 25,005 rows complete; PDF paged), period filters applied per section with written scopes, unique book prefixes (no CSV/JSON book loss), completeness counters + warnings in file and result. Also fixed overtime sheet querying a non-existent table. New tests 5/5; T54 PASS.
+- **phase5UiAcceptance PASS 3/3 twice** (root cause: test seeded 2026-12 while Finance opens on the real current month; seed now uses current month, assertions unchanged).
+- **P01–P35:** covered by `phase51PayrollAndOvertime` + `phase51PayrollDb` + new `phase51PayrollP0` + UI OT tests; all PASS in full run.
+- **Local gates (actual):** `tsc --noEmit --strict` exit 0; **Jest full: 41/41 suites, 196/196 tests PASS**; `expo-doctor` **20/20 PASS**; `check:sdk` **FAIL/NOT RUN — network request timed out** in this environment (retry where network is available).
+- **Advanced Work Reports:** existing Work Profit panel + new OT/holiday/rest/comp-off breakdown in day card and pay-period summary; no separate new report screen (documented, not silently dropped).
+- **NOT RUN:** Android 36/SQLCipher E2E, v0.5.0→v0.5.1 upgrade, APK build (all W8). **Deferred Phase 5.2:** FX rate=1, reconciliation sign, reversal side-effects, `.swbak` atomicity/attachments, production signing.
