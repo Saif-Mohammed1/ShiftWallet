@@ -124,7 +124,6 @@ appId: com.shiftwallet.app
     timeout: 10000
     centerElement: true
     visibilityPercentage: 50
-- hideKeyboard
 - scrollUntilVisible:
     element:
       id: rule-preview-btn

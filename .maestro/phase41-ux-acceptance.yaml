@@ -152,7 +152,6 @@ appId: com.shiftwallet.app
     centerElement: true
     visibilityPercentage: 50
 - tapOn: "راتب / صرف راتب"
-- hideKeyboard
 - scrollUntilVisible:
     element:
       id: txn-note-input
@@ -217,7 +216,6 @@ appId: com.shiftwallet.app
     centerElement: true
     visibilityPercentage: 50
 - tapOn: "طعام ومشروبات / إفطار"
-- hideKeyboard
 - scrollUntilVisible:
     element:
       id: txn-note-input
@@ -281,7 +279,6 @@ appId: com.shiftwallet.app
     centerElement: true
     visibilityPercentage: 50
 - tapOn: "مواصلات وتنقل / تاكسي وتطبيقات توصيل"
-- hideKeyboard
 - scrollUntilVisible:
     element:
       id: txn-note-input
@@ -319,7 +316,6 @@ appId: com.shiftwallet.app
 - tapOn:
     id: txn-amount-input
 - inputText: "200"
-- hideKeyboard
 - hideKeyboard
 - scrollUntilVisible:
     element:
@@ -472,7 +468,6 @@ appId: com.shiftwallet.app
     centerElement: true
     visibilityPercentage: 50
 - tapOn: "طعام ومشروبات / عشاء"
-- hideKeyboard
 - scrollUntilVisible:
     element:
       id: txn-note-input

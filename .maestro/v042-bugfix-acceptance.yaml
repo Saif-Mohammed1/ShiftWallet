@@ -209,6 +209,7 @@ appId: com.shiftwallet.app
 - tapOn:
     id: group-name-ar-input
 - inputText: "مدخرات خاصة"
+- assertVisible: "مدخرات خاصة"
 - scrollUntilVisible:
     element:
       id: group-create-btn

@@ -61,6 +61,7 @@ appId: com.shiftwallet.app
     timeout: 10000
     centerElement: true
     visibilityPercentage: 50
+    speed: 40
 - tapOn:
     id: backup-restore-btn
 

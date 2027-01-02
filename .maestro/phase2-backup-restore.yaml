@@ -82,6 +82,7 @@ appId: com.shiftwallet.app
     timeout: 15000
     centerElement: true
     visibilityPercentage: 50
+    speed: 40
 - tapOn:
     id: backup-password-input
 - inputText: "ShiftPass2026"
@@ -93,6 +94,7 @@ appId: com.shiftwallet.app
     timeout: 10000
     centerElement: true
     visibilityPercentage: 50
+    speed: 40
 - tapOn:
     id: backup-create-btn
 - extendedWaitUntil:

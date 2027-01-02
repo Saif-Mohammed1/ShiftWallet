@@ -81,3 +81,21 @@ Run exactly these three `workflow_dispatch` runs on branch `experiment/muse-w6-d
 ### W8 regression run 83 (2027-01-02) — FAIL, root-caused and fixed locally
 
 Run `53265510835` on `fccfc93`: build + APK verification PASS (`versionCode 9`, `versionName 0.5.1`, signer `fac61745…033b9c`, SHA-256 `2ef7385c…0601fe`). Emulator suite: `phase51-overtime-daynote` PASS, `phase4-integrated` PASS; `phase5-power-features`, `v042-bugfix-acceptance`, `phase41-ux-acceptance`, `phase2-backup-restore`, `phase4-fresh-install-restore` FAIL. No app ANR/crash in logcat. Root cause (screenshots + Maestro logs): on the API 36 emulator, target elements sat below the fold / under the open keyboard / behind the tab bar, and `scrollUntilVisible` stopped with them only partially visible, so taps/assertions missed. Fix (no acceptance weakened): every `scrollUntilVisible` in the five flows now uses `centerElement: true` + `visibilityPercentage: 50`; `hideKeyboard` added before the rule-preview and transaction-note scrolls; v042 scrolls to the archived-row re-activate action instead of waiting in place. Local gates after fix: Maestro YAML valid, `tsc --strict` 0 errors, Jest 197/197. Note: the workflow uploaded in `fccfc93` still has emulator `timeout 1500` / step 50m / job 60m — update to `3300` / 58m / 65m before rerunning the full regression.
+
+### W8 regression run 84 (2027-01-02) — FAIL, same 5 flows; root cause corrected
+
+Run `53272404703` on `1825c8c` (workflow timeouts updated). Build/APK verification PASS again. No ANR/crash in logcat.
+
+| Flow | Run 83 | Run 84 | Root cause (evidence) |
+|---|---|---|---|
+| phase51-overtime-daynote | PASS | PASS | — |
+| phase4-integrated | PASS | PASS | — |
+| phase5-power-features | FAIL `rule-preview-btn` | FAIL same, keyboard still open | App: `ActionSheetModal` ScrollView had no `flexShrink` (RN default 0), so it overflowed the 94%-capped sheet and its viewport/content sat behind the soft keyboard; centering scrolls could not surface the button. `hideKeyboard` added in run-83 fix did not dismiss it. |
+| v042-bugfix-acceptance | FAIL `إعادة تفعيل` not visible | FAIL later `group-mgr-feedback-ok`; screenshot: group name input empty, create disabled | Progress: archived-row scroll fix worked. New failure: Arabic `inputText` did not land in `group-name-ar-input` (same modal overflow/keyboard layout shift), so create stayed disabled. |
+| phase41-ux-acceptance | FAIL `txn-note-input`, modal open + keyboard | FAIL same id, but screenshot: modal CLOSED, back on Finance | Regression from run-83 fix: added `hideKeyboard` after category selection — keyboard was already hidden, so Maestro's Back closed the modal (`onRequestClose`). |
+| phase2-backup-restore | FAIL `backup-create-status-ok` | FAIL earlier `backup-password-input`; screenshot scrolled past backup to export/about | Maestro: fast centered scroll overshot the backup section in the long Settings list. |
+| phase4-fresh-install-restore | FAIL `backup-refresh-btn` | FAIL later: home `0.00` vs expected `55,000.00` | Progress: refresh/preview/password steps passed; restore tap apparently missed/not applied (fast centered scroll to `backup-restore-btn`). |
+
+Fixes (no acceptance weakened): (1) App — `ActionSheetModal` ScrollView `flexShrink: 1` so the viewport stays inside the sheet above keyboard clearance on API 35/36 edge-to-edge. (2) Flows — removed the run-83 `hideKeyboard` additions before `txn-note-input` (×5) and `rule-preview-btn`; deterministic `speed: 40` on the exact Settings scrolls that overshot/missed (`backup-password-input`, `backup-create-btn`, `backup-restore-btn`); v042 now asserts the Arabic group name actually landed before scrolling to create.
+
+Recommended rerun order (existing workflow options, x86_64, full-e2e) before full `w8-regression`: `phase5` → `phase41` → `v042` → `phase2-backup-restore` → `phase4` (includes fresh-install restore) → only then `w8-regression`. Do not start upgrade test or final arm64 APK until the regression gate passes.
