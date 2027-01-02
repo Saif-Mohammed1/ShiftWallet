@@ -1,0 +1,17 @@
+=== Flow: .maestro/phase5-power-features.yaml ===
+pm_clear_rc=0 output=Success
+maestro_exit=1
+
+Waiting for flows to complete...
+[Failed] phase5-power-features (1m 44s) (No visible element found: id: rule-preview-btn)
+
+1/1 Flow Failed
+
+screenshot=after-flow.png bytes=209016
+adb_root_rc=0 uid=0
+pull_rc=0 path=/data/data/com.shiftwallet.app/files/SQLite/shiftwallet_real.db
+PASS file_size=937984
+INFO sha256=9574ad4273681109e63b6040f716bdbdc19e87c22883c5f99fae8e7b78b7bf77
+PASS header_check=CIPHERTEXT header_hex=781a147d454581f5b15ece0705d1a9f6
+PASS plain_sqlite3_refusal=REFUSED error=file is not a database
+verdict=PASS

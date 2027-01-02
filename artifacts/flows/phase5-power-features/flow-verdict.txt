@@ -1,0 +1,4 @@
+flow=.maestro/phase5-power-features.yaml
+status=FAIL
+reason=maestro exited 1
+finished_at=2027-01-02T08:44:21Z

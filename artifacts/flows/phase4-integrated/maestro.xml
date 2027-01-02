@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<testsuites>
+  <testsuite name="Test Suite" device="ci" tests="1" failures="0" time="293.433" timestamp="2027-01-02T08:49:44">
+    <testcase id="phase4-integrated" name="phase4-integrated" classname="phase4-integrated" file=".maestro/phase4-integrated.yaml" time="293.357" timestamp="2027-01-02T08:49:44" status="SUCCESS"/>
+  </testsuite>
+</testsuites>

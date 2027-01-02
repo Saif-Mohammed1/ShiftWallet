@@ -1,0 +1,4 @@
+flow=.maestro/phase4-fresh-install-restore.yaml
+status=FAIL
+reason=maestro exited 1
+finished_at=2027-01-02T08:58:34Z

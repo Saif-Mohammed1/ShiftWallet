@@ -1,0 +1,4 @@
+flow=.maestro/v042-bugfix-acceptance.yaml
+status=FAIL
+reason=maestro exited 1
+finished_at=2027-01-02T08:47:31Z

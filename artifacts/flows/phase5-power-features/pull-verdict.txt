@@ -1,0 +1,1 @@
+pull_rc=0 path=/data/data/com.shiftwallet.app/files/SQLite/shiftwallet_real.db

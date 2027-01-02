@@ -1,0 +1,17 @@
+=== Flow: .maestro/v042-bugfix-acceptance.yaml ===
+pm_clear_rc=0 output=Success
+maestro_exit=1
+
+Waiting for flows to complete...
+[Failed] v042-bugfix-acceptance (2m 55s) (Assertion is false: id: group-mgr-feedback-ok is visible)
+
+1/1 Flow Failed
+
+screenshot=after-flow.png bytes=213737
+adb_root_rc=0 uid=0
+pull_rc=0 path=/data/data/com.shiftwallet.app/files/SQLite/shiftwallet_real.db
+PASS file_size=937984
+INFO sha256=32db7ecdf6138433bcbf953b56cd433dabf2300d9bd43e1040e9d104d8840a0a
+PASS header_check=CIPHERTEXT header_hex=d5a3464ea52b52898fbca54031c6afc3
+PASS plain_sqlite3_refusal=REFUSED error=file is not a database
+verdict=PASS

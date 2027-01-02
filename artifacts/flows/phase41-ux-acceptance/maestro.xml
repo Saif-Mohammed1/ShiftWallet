@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<testsuites>
+  <testsuite name="Test Suite" device="ci" tests="1" failures="1" time="108.813" timestamp="2027-01-02T08:47:41">
+    <testcase id="phase41-ux-acceptance" name="phase41-ux-acceptance" classname="phase41-ux-acceptance" file=".maestro/phase41-ux-acceptance.yaml" time="108.744" timestamp="2027-01-02T08:47:41" status="ERROR">
+      <failure>No visible element found: id: txn-note-input</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

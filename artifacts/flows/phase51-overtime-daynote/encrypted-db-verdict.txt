@@ -1,0 +1,5 @@
+PASS file_size=937984
+INFO sha256=ad93a77068b31815b47f0a5c9d3f447460431ae66c129f05107d85d633d53ccd
+PASS header_check=CIPHERTEXT header_hex=a91994b040a195280245c59123386aa0
+PASS plain_sqlite3_refusal=REFUSED error=file is not a database
+verdict=PASS

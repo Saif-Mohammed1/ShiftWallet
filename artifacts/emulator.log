@@ -1,0 +1,144 @@
+2.14.0
+Loading package information...                                                  Loading local repository...                                                     [                                       ] 3% Loading local repository...        [                                       ] 3% Fetch remote repository...         [=                                      ] 3% Fetch remote repository...         [=                                      ] 4% Fetch remote repository...         [=                                      ] 5% Fetch remote repository...         [==                                     ] 5% Fetch remote repository...         [==                                     ] 6% Fetch remote repository...         [==                                     ] 7% Fetch remote repository...         [==                                     ] 7% Computing updates...               [===                                    ] 8% Computing updates...               [===                                    ] 10% Computing updates...              [===                                    ] 10% Installing Android Emulator       [===                                    ] 10% Downloading emulator-linux_x64-169[====                                   ] 10% Downloading emulator-linux_x64-169[====                                   ] 11% Downloading emulator-linux_x64-169[====                                   ] 12% Downloading emulator-linux_x64-169[=====                                  ] 13% Downloading emulator-linux_x64-169[=====                                  ] 14% Downloading emulator-linux_x64-169[=====                                  ] 15% Downloading emulator-linux_x64-169[======                                 ] 15% Downloading emulator-linux_x64-169[======                                 ] 16% Downloading emulator-linux_x64-169[======                                 ] 17% Downloading emulator-linux_x64-169[=======                                ] 18% Downloading emulator-linux_x64-169[=======                                ] 19% Downloading emulator-linux_x64-169[=======                                ] 20% Downloading emulator-linux_x64-169[========                               ] 20% Downloading emulator-linux_x64-169[========                               ] 21% Downloading emulator-linux_x64-169[========                               ] 22% Downloading emulator-linux_x64-169[=========                              ] 23% Downloading emulator-linux_x64-169[=========                              ] 24% Downloading emulator-linux_x64-169[=========                              ] 25% Downloading emulator-linux_x64-169[==========                             ] 25% Downloading emulator-linux_x64-169[==========                             ] 26% Downloading emulator-linux_x64-169[==========                             ] 27% Downloading emulator-linux_x64-169[===========                            ] 28% Downloading emulator-linux_x64-169[===========                            ] 29% Downloading emulator-linux_x64-169[===========                            ] 30% Downloading emulator-linux_x64-169[============                           ] 30% Downloading emulator-linux_x64-169[============                           ] 31% Downloading emulator-linux_x64-169[============                           ] 32% Downloading emulator-linux_x64-169[============                           ] 33% Downloading emulator-linux_x64-169[============                           ] 33% Unzipping...                      [============                           ] 33% Unzipping... emulator/            [============                           ] 33% Unzipping... emulator/resources/  [============                           ] 33% Unzipping... emulator/qsn         [=============                          ] 33% Unzipping... emulator/qsn         [=============                          ] 33% Unzipping... emulator/emulator    [=============                          ] 33% Unzipping... emulator/netsimd     [=============                          ] 34% Unzipping... emulator/netsimd     [=============                          ] 34% Unzipping... emulator/bin64/      [=============                          ] 34% Unzipping... emulator/qemu/       [=============                          ] 34% Unzipping... emulator/NOTICE.txt  [=============                          ] 34% Unzipping... emulator/crashpad_han[=============                          ] 34% Unzipping... emulator/source.prope[=============                          ] 34% Unzipping... emulator/nimble_bridg[=============                          ] 34% Unzipping... emulator/LICENSE     [=============                          ] 34% Unzipping... emulator/lib/        [=============                          ] 34% Unzipping... emulator/qemu-img    [=============                          ] 34% Unzipping... emulator/include/    [=============                          ] 34% Unzipping... emulator/NOTICE.csv  [=============                          ] 34% Unzipping... emulator/lib64/      [=============                          ] 34% Unzipping... emulator/emulator-che[=============                          ] 34% Unzipping... emulator/crashreport [=============                          ] 34% Unzipping... emulator/mksdcard    [=============                          ] 34% Unzipping... emulator/resources/To[=============                          ] 35% Unzipping... emulator/resources/To[=============                          ] 35% Unzipping... emulator/resources/de[=============                          ] 35% Unzipping... emulator/resources/To[=============                          ] 35% Unzipping... emulator/resources/de[=============                          ] 35% Unzipping... emulator/resources/To[=============                          ] 35% Unzipping... emulator/resources/ma[=============                          ] 35% Unzipping... emulator/resources/de[=============                          ] 35% Unzipping... emulator/resources/sk[=============                          ] 35% Unzipping... emulator/resources/de[=============                          ] 35% Unzipping... emulator/resources/ma[=============                          ] 35% Unzipping... emulator/resources/po[=============                          ] 35% Unzipping... emulator/resources/ma[==============                         ] 35% Unzipping... emulator/resources/ma[==============                         ] 35% Unzipping... emulator/resources/sk[==============                         ] 35% Unzipping... emulator/resources/ma[==============                         ] 35% Unzipping... emulator/bin64/e2fsck[==============                         ] 35% Unzipping... emulator/bin64/fsck.e[==============                         ] 35% Unzipping... emulator/bin64/tune2f[==============                         ] 35% Unzipping... emulator/bin64/resize[==============                         ] 35% Unzipping... emulator/bin64/mkfs.e[==============                         ] 35% Unzipping... emulator/qemu/linux-x[==============                         ] 36% Unzipping... emulator/qemu/linux-x[==============                         ] 37% Unzipping... emulator/qemu/linux-x[===============                        ] 38% Unzipping... emulator/qemu/linux-x[===============                        ] 39% Unzipping... emulator/qemu/linux-x[===============                        ] 40% Unzipping... emulator/qemu/linux-x[================                       ] 40% Unzipping... emulator/qemu/linux-x[================                       ] 41% Unzipping... emulator/qemu/linux-x[================                       ] 41% Unzipping... emulator/lib/emulator[================                       ] 41% Unzipping... emulator/lib/rtc_serv[================                       ] 41% Unzipping... emulator/lib/advanced[================                       ] 41% Unzipping... emulator/lib/cmake/  [================                       ] 41% Unzipping... emulator/lib/emulator[================                       ] 41% Unzipping... emulator/lib/control_[================                       ] 41% Unzipping... emulator/lib/emulated[================                       ] 41% Unzipping... emulator/lib/rtc_serv[================                       ] 41% Unzipping... emulator/lib/emu-orig[================                       ] 41% Unzipping... emulator/lib/hardware[================                       ] 41% Unzipping... emulator/lib/pkgconfi[================                       ] 41% Unzipping... emulator/lib/pc-bios/[================                       ] 41% Unzipping... emulator/lib/snapshot[================                       ] 41% Unzipping... emulator/lib/adb_serv[================                       ] 41% Unzipping... emulator/lib/hostapd.[================                       ] 41% Unzipping... emulator/lib/grpc_end[================                       ] 41% Unzipping... emulator/lib/ca-bundl[================                       ] 41% Unzipping... emulator/lib/ui_contr[================                       ] 41% Unzipping... emulator/lib/snapshot[================                       ] 41% Unzipping... emulator/lib/ice_conf[================                       ] 41% Unzipping... emulator/lib/libflatb[================                       ] 41% Unzipping... emulator/lib/emulator[================                       ] 41% Unzipping... emulator/lib/waterfal[================                       ] 41% Unzipping... emulator/lib/emulated[================                       ] 41% Unzipping... emulator/lib/cmake/fl[================                       ] 41% Unzipping... emulator/lib/pkgconfi[================                       ] 41% Unzipping... emulator/lib/pc-bios/[================                       ] 41% Unzipping... emulator/include/flat[================                       ] 41% Unzipping... emulator/lib64/libgli[================                       ] 41% Unzipping... emulator/lib64/libpro[================                       ] 41% Unzipping... emulator/lib64/qt/   [================                       ] 41% Unzipping... emulator/lib64/liband[================                       ] 42% Unzipping... emulator/lib64/liband[================                       ] 42% Unzipping... emulator/lib64/libgfx[================                       ] 42% Unzipping... emulator/lib64/gles_l[================                       ] 42% Unzipping... emulator/lib64/liband[================                       ] 42% Unzipping... emulator/lib64/vulkan[================                       ] 42% Unzipping... emulator/lib64/gles_s[================                       ] 42% Unzipping... emulator/lib64/libemu[================                       ] 42% Unzipping... emulator/lib64/libpro[================                       ] 42% Unzipping... emulator/lib64/liband[=================                      ] 43% Unzipping... emulator/lib64/liband[=================                      ] 43% Unzipping... emulator/lib64/libtcm[=================                      ] 43% Unzipping... emulator/lib64/libima[=================                      ] 43% Unzipping... emulator/lib64/libc++[=================                      ] 43% Unzipping... emulator/lib64/liband[=================                      ] 43% Unzipping... emulator/lib64/libabs[=================                      ] 43% Unzipping... emulator/lib64/gles_a[=================                      ] 43% Unzipping... emulator/lib64/libsha[=================                      ] 43% Unzipping... emulator/lib64/libc++[=================                      ] 43% Unzipping... emulator/lib64/qt/res[=================                      ] 43% Unzipping... emulator/lib64/qt/lib[=================                      ] 43% Unzipping... emulator/lib64/qt/tra[=================                      ] 43% Unzipping... emulator/lib64/qt/plu[=================                      ] 43% Unzipping... emulator/lib64/qt/res[=================                      ] 44% Unzipping... emulator/lib64/qt/res[=================                      ] 44% Unzipping... emulator/lib64/qt/lib[=================                      ] 45% Unzipping... emulator/lib64/qt/lib[==================                     ] 45% Unzipping... emulator/lib64/qt/lib[==================                     ] 46% Unzipping... emulator/lib64/qt/lib[==================                     ] 47% Unzipping... emulator/lib64/qt/lib[===================                    ] 48% Unzipping... emulator/lib64/qt/lib[===================                    ] 49% Unzipping... emulator/lib64/qt/lib[===================                    ] 50% Unzipping... emulator/lib64/qt/lib[====================                   ] 50% Unzipping... emulator/lib64/qt/lib[====================                   ] 50% Unzipping... emulator/lib64/qt/tra[====================                   ] 51% Unzipping... emulator/lib64/qt/tra[====================                   ] 51% Unzipping... emulator/lib64/qt/plu[====================                   ] 51% Unzipping... emulator/lib64/gles_l[====================                   ] 51% Unzipping... emulator/lib64/vulkan[====================                   ] 52% Unzipping... emulator/lib64/vulkan[=====================                  ] 53% Unzipping... emulator/lib64/vulkan[=====================                  ] 54% Unzipping... emulator/lib64/vulkan[=====================                  ] 54% Unzipping... emulator/lib64/gles_s[=====================                  ] 55% Unzipping... emulator/lib64/gles_s[=====================                  ] 55% Unzipping... emulator/lib64/gles_a[=======================================] 100% Unzipping... emulator/lib64/gles_
+
+yes: standard output: Broken pipe
+Loading local repository...                                                     [=========                              ] 25% Loading local repository...       Error: Package path is not valid. Valid system image paths are:
+null
+Loading package information...                                                  Loading local repository...                                                     [                                       ] 3% Loading local repository...        [                                       ] 3% Fetch remote repository...         [=                                      ] 3% Fetch remote repository...         [=                                      ] 4% Fetch remote repository...         [=                                      ] 5% Fetch remote repository...         [==                                     ] 5% Fetch remote repository...         [==                                     ] 6% Fetch remote repository...         [==                                     ] 7% Fetch remote repository...         [==                                     ] 7% Computing updates...               [===                                    ] 8% Computing updates...               [===                                    ] 10% Computing updates...              [===                                    ] 10% Installing Google APIs Intel x86_6[===                                    ] 10% Downloading x86_64-36_r07.zip...  [====                                   ] 10% Downloading x86_64-36_r07.zip...  [====                                   ] 11% Downloading x86_64-36_r07.zip...  [====                                   ] 12% Downloading x86_64-36_r07.zip...  [=====                                  ] 13% Downloading x86_64-36_r07.zip...  [=====                                  ] 14% Downloading x86_64-36_r07.zip...  [=====                                  ] 15% Downloading x86_64-36_r07.zip...  [======                                 ] 15% Downloading x86_64-36_r07.zip...  [======                                 ] 16% Downloading x86_64-36_r07.zip...  [======                                 ] 17% Downloading x86_64-36_r07.zip...  [=======                                ] 18% Downloading x86_64-36_r07.zip...  [=======                                ] 19% Downloading x86_64-36_r07.zip...  [=======                                ] 20% Downloading x86_64-36_r07.zip...  [========                               ] 20% Downloading x86_64-36_r07.zip...  [========                               ] 21% Downloading x86_64-36_r07.zip...  [========                               ] 22% Downloading x86_64-36_r07.zip...  [=========                              ] 23% Downloading x86_64-36_r07.zip...  [=========                              ] 24% Downloading x86_64-36_r07.zip...  [=========                              ] 25% Downloading x86_64-36_r07.zip...  [==========                             ] 25% Downloading x86_64-36_r07.zip...  [==========                             ] 26% Downloading x86_64-36_r07.zip...  [==========                             ] 27% Downloading x86_64-36_r07.zip...  [===========                            ] 28% Downloading x86_64-36_r07.zip...  [===========                            ] 29% Downloading x86_64-36_r07.zip...  [===========                            ] 30% Downloading x86_64-36_r07.zip...  [============                           ] 30% Downloading x86_64-36_r07.zip...  [============                           ] 31% Downloading x86_64-36_r07.zip...  [============                           ] 32% Downloading x86_64-36_r07.zip...  [============                           ] 33% Downloading x86_64-36_r07.zip...  [============                           ] 33% Unzipping...                      [============                           ] 33% Unzipping... x86_64/NOTICE.txt    [=============                          ] 33% Unzipping... x86_64/NOTICE.txt    [=============                          ] 33% Unzipping... x86_64/VerifiedBootPa[=============                          ] 33% Unzipping... x86_64/advancedFeatur[=============                          ] 33% Unzipping... x86_64/build.prop    [=============                          ] 33% Unzipping... x86_64/data/empty_dat[=============                          ] 33% Unzipping... x86_64/data/local.pro[=============                          ] 33% Unzipping... x86_64/data/misc/Gold[=============                          ] 33% Unzipping... x86_64/data/misc/emul[=============                          ] 33% Unzipping... x86_64/data/misc/mode[=============                          ] 33% Unzipping... x86_64/data/misc/pixe[=============                          ] 33% Unzipping... x86_64/encryptionkey.[=============                          ] 33% Unzipping... x86_64/kernel-ranchu [=============                          ] 33% Unzipping... x86_64/kernel_cmdline[=============                          ] 33% Unzipping... x86_64/ramdisk.img   [=============                          ] 33% Unzipping... x86_64/source.propert[=============                          ] 33% Unzipping... x86_64/system.img    [=============                          ] 34% Unzipping... x86_64/system.img    [=============                          ] 35% Unzipping... x86_64/system.img    [==============                         ] 35% Unzipping... x86_64/system.img    [==============                         ] 36% Unzipping... x86_64/system.img    [==============                         ] 37% Unzipping... x86_64/system.img    [===============                        ] 38% Unzipping... x86_64/system.img    [===============                        ] 39% Unzipping... x86_64/system.img    [===============                        ] 40% Unzipping... x86_64/system.img    [================                       ] 40% Unzipping... x86_64/system.img    [================                       ] 41% Unzipping... x86_64/system.img    [================                       ] 42% Unzipping... x86_64/system.img    [=================                      ] 43% Unzipping... x86_64/system.img    [=================                      ] 44% Unzipping... x86_64/system.img    [=================                      ] 45% Unzipping... x86_64/system.img    [==================                     ] 45% Unzipping... x86_64/system.img    [==================                     ] 46% Unzipping... x86_64/system.img    [==================                     ] 47% Unzipping... x86_64/system.img    [===================                    ] 48% Unzipping... x86_64/system.img    [===================                    ] 49% Unzipping... x86_64/system.img    [===================                    ] 50% Unzipping... x86_64/system.img    [====================                   ] 50% Unzipping... x86_64/system.img    [====================                   ] 51% Unzipping... x86_64/system.img    [====================                   ] 52% Unzipping... x86_64/system.img    [=====================                  ] 53% Unzipping... x86_64/system.img    [=====================                  ] 54% Unzipping... x86_64/system.img    [=====================                  ] 55% Unzipping... x86_64/system.img    [=====================                  ] 55% Unzipping... x86_64/vendor.img    [=======================================] 100% Unzipping... x86_64/vendor.img   
+
+yes: standard output: Broken pipe
+Loading local repository...                                                     [=========                              ] 25% Loading local repository...       Auto-selecting single ABI x86_64
+device_seen=yes
+boot_completed=yes
+Performing Streamed Install
+Success
+=== Flow: .maestro/phase51-overtime-daynote.yaml ===
+pm_clear_rc=0 output=Success
+maestro_exit=0
+
+Waiting for flows to complete...
+[Passed] phase51-overtime-daynote (2m 15s)
+
+1/1 Flow Passed in 2m 15s
+
+screenshot=after-flow.png bytes=254913
+adb_root_rc=0 uid=0
+pull_rc=0 path=/data/data/com.shiftwallet.app/files/SQLite/shiftwallet_real.db
+PASS file_size=937984
+INFO sha256=ad93a77068b31815b47f0a5c9d3f447460431ae66c129f05107d85d633d53ccd
+PASS header_check=CIPHERTEXT header_hex=a91994b040a195280245c59123386aa0
+PASS plain_sqlite3_refusal=REFUSED error=file is not a database
+verdict=PASS
+phase51-overtime-daynote rc=0
+=== Flow: .maestro/phase5-power-features.yaml ===
+pm_clear_rc=0 output=Success
+maestro_exit=1
+
+Waiting for flows to complete...
+[Failed] phase5-power-features (1m 44s) (No visible element found: id: rule-preview-btn)
+
+1/1 Flow Failed
+
+screenshot=after-flow.png bytes=209016
+adb_root_rc=0 uid=0
+pull_rc=0 path=/data/data/com.shiftwallet.app/files/SQLite/shiftwallet_real.db
+PASS file_size=937984
+INFO sha256=9574ad4273681109e63b6040f716bdbdc19e87c22883c5f99fae8e7b78b7bf77
+PASS header_check=CIPHERTEXT header_hex=781a147d454581f5b15ece0705d1a9f6
+PASS plain_sqlite3_refusal=REFUSED error=file is not a database
+verdict=PASS
+phase5-power-features rc=1
+=== Flow: .maestro/v042-bugfix-acceptance.yaml ===
+pm_clear_rc=0 output=Success
+maestro_exit=1
+
+Waiting for flows to complete...
+[Failed] v042-bugfix-acceptance (2m 55s) (Assertion is false: id: group-mgr-feedback-ok is visible)
+
+1/1 Flow Failed
+
+screenshot=after-flow.png bytes=213737
+adb_root_rc=0 uid=0
+pull_rc=0 path=/data/data/com.shiftwallet.app/files/SQLite/shiftwallet_real.db
+PASS file_size=937984
+INFO sha256=32db7ecdf6138433bcbf953b56cd433dabf2300d9bd43e1040e9d104d8840a0a
+PASS header_check=CIPHERTEXT header_hex=d5a3464ea52b52898fbca54031c6afc3
+PASS plain_sqlite3_refusal=REFUSED error=file is not a database
+verdict=PASS
+v042-bugfix-acceptance rc=1
+=== Flow: .maestro/phase41-ux-acceptance.yaml ===
+pm_clear_rc=0 output=Success
+maestro_exit=1
+
+Waiting for flows to complete...
+[Failed] phase41-ux-acceptance (1m 49s) (No visible element found: id: txn-note-input)
+
+1/1 Flow Failed
+
+screenshot=after-flow.png bytes=182409
+adb_root_rc=0 uid=0
+pull_rc=0 path=/data/data/com.shiftwallet.app/files/SQLite/shiftwallet_real.db
+PASS file_size=937984
+INFO sha256=6ca032be9ab3202de2ddd1b64cc7ebcab2786bcd908995f4ff51af01fd958b69
+PASS header_check=CIPHERTEXT header_hex=9af1db4ab35d9857752eaada875bb788
+PASS plain_sqlite3_refusal=REFUSED error=file is not a database
+verdict=PASS
+phase41-ux-acceptance rc=1
+=== Flow: .maestro/phase4-integrated.yaml ===
+pm_clear_rc=0 output=Success
+maestro_exit=0
+
+Waiting for flows to complete...
+[Passed] phase4-integrated (4m 53s)
+
+1/1 Flow Passed in 4m 53s
+
+screenshot=after-flow.png bytes=233013
+adb_root_rc=0 uid=0
+pull_rc=0 path=/data/data/com.shiftwallet.app/files/SQLite/shiftwallet_real.db
+PASS file_size=946176
+INFO sha256=611ccdf86cbb8c99b6dc90aa561469cd5a6c9c25c87649a2bb9b24d6531e495a
+PASS header_check=CIPHERTEXT header_hex=392e954f2465356c742b5ea9f8738416
+PASS plain_sqlite3_refusal=REFUSED error=file is not a database
+verdict=PASS
+phase4-integrated rc=0
+=== Flow: .maestro/phase2-backup-restore.yaml ===
+pm_clear_rc=0 output=Success
+maestro_exit=1
+
+Waiting for flows to complete...
+[Failed] phase2-backup-restore (2m 26s) (No visible element found: id: backup-password-input)
+
+1/1 Flow Failed
+
+screenshot=after-flow.png bytes=216829
+adb_root_rc=0 uid=0
+pull_rc=0 path=/data/data/com.shiftwallet.app/files/SQLite/shiftwallet_real.db
+PASS file_size=937984
+INFO sha256=a5bd4afaf839a95f6df6d4b4c73930c7dbbb87d2718247aac8052634dbe135ca
+PASS header_check=CIPHERTEXT header_hex=006c6245f843c9c00800f6fd60179248
+PASS plain_sqlite3_refusal=REFUSED error=file is not a database
+verdict=PASS
+phase2-backup-restore rc=1
+=== Fresh-Install Cross-Keystore Restore Proof (Mandate #5) ===
+adb_root_uid=0
+install_a_swbak=/data/data/com.shiftwallet.app/files/backups/shiftwallet-20270102085610.swbak
+portable_swbak_bytes=61540
+portable_swbak_sha256=03aff1f20288bdb30e180fc8eb0536bbb87e7160f1cc878126829c05948d06b4
+install_a_db_sha256=a5bd4afaf839a95f6df6d4b4c73930c7dbbb87d2718247aac8052634dbe135ca
+pm_clear_rc=0 output=Success
+fresh_install_uid=10216 gid=10216
+maestro_exit=1
+
+Waiting for flows to complete...
+[Failed] phase4-fresh-install-restore (59s) (Assertion is false: ".*55,000\.00.*" is visible)
+
+1/1 Flow Failed
+
+install_b_db_sha256=873165210c5cdf3098f13c3c461a52e4cd39976d760d1907aa820cf95d2e159e
+PASS file_size=937984
+INFO sha256=873165210c5cdf3098f13c3c461a52e4cd39976d760d1907aa820cf95d2e159e
+PASS header_check=CIPHERTEXT header_hex=b1eb5c892059466ec24897755f3964b7
+PASS plain_sqlite3_refusal=REFUSED error=file is not a database
+verdict=PASS
+phase4-fresh-install-restore rc=1

@@ -1,0 +1,17 @@
+=== Flow: .maestro/phase41-ux-acceptance.yaml ===
+pm_clear_rc=0 output=Success
+maestro_exit=1
+
+Waiting for flows to complete...
+[Failed] phase41-ux-acceptance (1m 49s) (No visible element found: id: txn-note-input)
+
+1/1 Flow Failed
+
+screenshot=after-flow.png bytes=182409
+adb_root_rc=0 uid=0
+pull_rc=0 path=/data/data/com.shiftwallet.app/files/SQLite/shiftwallet_real.db
+PASS file_size=937984
+INFO sha256=6ca032be9ab3202de2ddd1b64cc7ebcab2786bcd908995f4ff51af01fd958b69
+PASS header_check=CIPHERTEXT header_hex=9af1db4ab35d9857752eaada875bb788
+PASS plain_sqlite3_refusal=REFUSED error=file is not a database
+verdict=PASS

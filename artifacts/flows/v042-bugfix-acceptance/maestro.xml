@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<testsuites>
+  <testsuite name="Test Suite" device="ci" tests="1" failures="1" time="174.736" timestamp="2027-01-02T08:44:32">
+    <testcase id="v042-bugfix-acceptance" name="v042-bugfix-acceptance" classname="v042-bugfix-acceptance" file=".maestro/v042-bugfix-acceptance.yaml" time="174.657" timestamp="2027-01-02T08:44:32" status="ERROR">
+      <failure>Assertion is false: id: group-mgr-feedback-ok is visible</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

@@ -1,0 +1,17 @@
+=== Flow: .maestro/phase4-integrated.yaml ===
+pm_clear_rc=0 output=Success
+maestro_exit=0
+
+Waiting for flows to complete...
+[Passed] phase4-integrated (4m 53s)
+
+1/1 Flow Passed in 4m 53s
+
+screenshot=after-flow.png bytes=233013
+adb_root_rc=0 uid=0
+pull_rc=0 path=/data/data/com.shiftwallet.app/files/SQLite/shiftwallet_real.db
+PASS file_size=946176
+INFO sha256=611ccdf86cbb8c99b6dc90aa561469cd5a6c9c25c87649a2bb9b24d6531e495a
+PASS header_check=CIPHERTEXT header_hex=392e954f2465356c742b5ea9f8738416
+PASS plain_sqlite3_refusal=REFUSED error=file is not a database
+verdict=PASS

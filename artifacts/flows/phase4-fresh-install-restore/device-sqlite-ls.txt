@@ -1,0 +1,6 @@
+total 976
+drwx------ 2 u0_a216 u0_a216   4096 2027-01-02 08:57 .
+drwx------ 4 u0_a216 u0_a216   4096 2027-01-02 08:57 ..
+-rw------- 1 u0_a216 u0_a216 937984 2027-01-02 08:57 shiftwallet_real.db
+-rw------- 1 u0_a216 u0_a216  32768 2027-01-02 08:57 shiftwallet_real.db-shm
+-rw------- 1 u0_a216 u0_a216      0 2027-01-02 08:57 shiftwallet_real.db-wal

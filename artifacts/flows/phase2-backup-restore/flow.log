@@ -1,0 +1,17 @@
+=== Flow: .maestro/phase2-backup-restore.yaml ===
+pm_clear_rc=0 output=Success
+maestro_exit=1
+
+Waiting for flows to complete...
+[Failed] phase2-backup-restore (2m 26s) (No visible element found: id: backup-password-input)
+
+1/1 Flow Failed
+
+screenshot=after-flow.png bytes=216829
+adb_root_rc=0 uid=0
+pull_rc=0 path=/data/data/com.shiftwallet.app/files/SQLite/shiftwallet_real.db
+PASS file_size=937984
+INFO sha256=a5bd4afaf839a95f6df6d4b4c73930c7dbbb87d2718247aac8052634dbe135ca
+PASS header_check=CIPHERTEXT header_hex=006c6245f843c9c00800f6fd60179248
+PASS plain_sqlite3_refusal=REFUSED error=file is not a database
+verdict=PASS

@@ -1,0 +1,14 @@
+commit=1825c8c8c28cc87a22ee63f065dfe7c177866a07
+apk_abi=x86_64
+test_diagnostics_enabled=1
+apk_sha256=98251a1698fb110a07664cc285b3fe458a2bc3d4a462cd2a7807678b229773d8
+apk_bytes=39861160
+apk_inputs_hash=x86_64-diag1-7a0ffa5742b8963b092e7c6738dc758a745b9732bec6b10a016e82a72ec5da76
+V2 Signer: certificate DN: CN=Android Debug, OU=Android, O=Unknown, L=Unknown, ST=Unknown, C=US
+V2 Signer: certificate SHA-256 digest: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c
+V2 Signer: certificate SHA-1 digest: 5e8f16062ea3cd2c4a0d547876baa6f38cabf625
+V2 Signer: certificate MD5 digest: 20f46148b72d8e5e5ca23d37a4f41490
+package: name='com.shiftwallet.app' versionCode='9' versionName='0.5.1' platformBuildVersionName='17' platformBuildVersionCode='37' compileSdkVersion='37' compileSdkVersionCodename='17'
+minSdkVersion:'24'
+targetSdkVersion:'36'
+signer_cert_sha256=fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c

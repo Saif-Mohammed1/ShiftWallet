@@ -1,0 +1,5 @@
+commit=1825c8c8c28cc87a22ee63f065dfe7c177866a07
+run=84
+run_url=https://github.com/Saif-Mohammed1/ShiftWallet/actions/runs/53272404703
+build_result=success
+emulator_result=failure

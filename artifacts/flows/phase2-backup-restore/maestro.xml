@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<testsuites>
+  <testsuite name="Test Suite" device="ci" tests="1" failures="1" time="145.665" timestamp="2027-01-02T08:54:51">
+    <testcase id="phase2-backup-restore" name="phase2-backup-restore" classname="phase2-backup-restore" file=".maestro/phase2-backup-restore.yaml" time="145.623" timestamp="2027-01-02T08:54:51" status="ERROR">
+      <failure>No visible element found: id: backup-password-input</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

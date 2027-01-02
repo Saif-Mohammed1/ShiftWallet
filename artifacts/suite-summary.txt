@@ -1,0 +1,7 @@
+phase51-overtime-daynote rc=0
+phase5-power-features rc=1
+v042-bugfix-acceptance rc=1
+phase41-ux-acceptance rc=1
+phase4-integrated rc=0
+phase2-backup-restore rc=1
+phase4-fresh-install-restore rc=1
