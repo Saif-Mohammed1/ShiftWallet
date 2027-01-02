@@ -138,6 +138,35 @@ export interface PayRateVersionSpec {
 }
 
 /**
+ * C05 (Phase 5.1 P0): MONTHLY/MIXED rates MUST carry an explicit `monthlySalaryMinor`.
+ * `baseRateMinor` is an hourly rate for MIXED (and must never be silently treated as a
+ * monthly salary, which turned e.g. 50.00/h into a 50.00/month salary). Throws a clear
+ * typed error instead of falling back. Rate-version creation should call this too.
+ */
+export function requireMonthlySalaryMinor(rate: PayRateVersionSpec): number {
+  if (rate.wageMode !== 'MONTHLY' && rate.wageMode !== 'MIXED') {
+    throw new DomainError(
+      'INVALID_INPUT',
+      `requireMonthlySalaryMinor called for wageMode ${rate.wageMode}; only MONTHLY/MIXED have a monthly salary`,
+    );
+  }
+  if (rate.monthlySalaryMinor === null || rate.monthlySalaryMinor === undefined) {
+    throw new DomainError(
+      'INVALID_INPUT',
+      `monthlySalaryMinor is required for ${rate.wageMode} pay rate version "${rate.id}"; ` +
+        'baseRateMinor is not a monthly salary and will not be used as one',
+    );
+  }
+  if (rate.monthlySalaryMinor < 0) {
+    throw new DomainError(
+      'INVALID_INPUT',
+      `monthlySalaryMinor cannot be negative for pay rate version "${rate.id}"`,
+    );
+  }
+  return rate.monthlySalaryMinor;
+}
+
+/**
  * Resolves the exact day divisor used to compute unpaid-absence deductions on a fixed
  * monthly salary (never alters base salary when there is zero unpaid absence).
  */
@@ -468,7 +497,7 @@ export function resolveOtBaseRateRational(
   if (rate.wageMode === 'DAILY') {
     return { num: BigInt(rate.baseRateMinor), den: BigInt(otDayMin) };
   }
-  const monthly = rate.monthlySalaryMinor ?? rate.baseRateMinor;
+  const monthly = requireMonthlySalaryMinor(rate);
   const divisorDays = resolveOtDivisorDays(rate, periodStartDate);
   return { num: BigInt(monthly), den: BigInt(divisorDays) * BigInt(otDayMin) };
 }
@@ -491,7 +520,7 @@ function effectiveHourlyRateMinor(rate: PayRateVersionSpec): number {
   if (rate.wageMode === 'DAILY') {
     return mulDivRoundHalfUp(rate.baseRateMinor, 60, rate.dailyStandardMin);
   }
-  const monthly = rate.monthlySalaryMinor ?? rate.baseRateMinor;
+  const monthly = requireMonthlySalaryMinor(rate);
   const periodMinutes = rate.expectedWorkDaysPerPeriod * rate.dailyStandardMin;
   return mulDivRoundHalfUp(monthly, 60, periodMinutes);
 }
@@ -507,7 +536,7 @@ export function resolveDailyRateMinorForHoliday(
   if (rate.wageMode === 'HOURLY' || rate.wageMode === 'MIXED') {
     return mulDivRoundHalfUp(rate.baseRateMinor, rate.dailyStandardMin, 60);
   }
-  const monthly = rate.monthlySalaryMinor ?? rate.baseRateMinor;
+  const monthly = requireMonthlySalaryMinor(rate);
   const divisorDays = resolveMonthlyAbsenceDivisorDays(rate, periodStartDate);
   return mulDivRoundHalfUp(monthly, 1, divisorDays);
 }
@@ -649,6 +678,89 @@ function combineModifierBps(
   return Math.max(0, factor - 10000);
 }
 
+/** Exact rational accumulator (BigInt) so segment/day-weight proration rounds ONCE at the end. */
+interface Rational {
+  readonly num: bigint;
+  readonly den: bigint;
+}
+
+function gcdBigInt(a: bigint, b: bigint): bigint {
+  let x = a < 0n ? -a : a;
+  let y = b < 0n ? -b : b;
+  while (y !== 0n) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x === 0n ? 1n : x;
+}
+
+function addRational(acc: Rational, num: bigint, den: bigint): Rational {
+  if (num === 0n) return acc;
+  const n = acc.num * den + num * acc.den;
+  const d = acc.den * den;
+  const g = gcdBigInt(n, d);
+  return { num: n / g, den: d / g };
+}
+
+function roundRational(r: Rational): number {
+  return divRoundHalfUpBigInt(r.num, r.den);
+}
+
+function minRational(a: Rational, b: Rational): Rational {
+  return a.num * b.den <= b.num * a.den ? a : b;
+}
+
+/**
+ * One rate-version segment of the accounting window (C04). The window is
+ * `resolveMonthlyAbsenceDivisorDays(periodRate)` calendar days starting at the period
+ * anchor (e.g. 30 for FIXED_30), so a raise effective mid-window prorates by segment
+ * days: 6,000 for 15/30 + 6,600 for 15/30 = 6,300. Days not covered by any version
+ * (version ended with no successor) stay on the last covering version, preserving the
+ * historical full-salary behavior instead of throwing or silently dropping salary.
+ */
+interface MonthlySegment {
+  readonly rate: PayRateVersionSpec;
+  readonly days: number;
+}
+
+function buildMonthlySegments(params: {
+  readonly rateVersions: readonly PayRateVersionSpec[];
+  readonly periodAnchorDate: string;
+  readonly windowDays: number;
+  readonly periodRate: PayRateVersionSpec;
+}): readonly MonthlySegment[] {
+  const segments: { rate: PayRateVersionSpec; days: number }[] = [];
+  let lastRate = params.periodRate;
+  for (let offset = 0; offset < params.windowDays; offset += 1) {
+    const date = addDaysToLocalDate(params.periodAnchorDate, offset);
+    try {
+      lastRate = resolveRateForDate(params.rateVersions, date);
+    } catch (err) {
+      if (!(err instanceof DomainError) || err.code !== 'PAY_RATE_NOT_FOUND') throw err;
+      // Uncovered day: keep last covering version (see docstring).
+    }
+    const tail = segments[segments.length - 1];
+    if (tail && tail.rate.id === lastRate.id) tail.days += 1;
+    else segments.push({ rate: lastRate, days: 1 });
+  }
+  return segments;
+}
+
+/** Rate effective on a leave date, falling back to the period rate for uncovered dates. */
+function resolveRateForLeaveDate(
+  versions: readonly PayRateVersionSpec[],
+  localDate: string,
+  fallback: PayRateVersionSpec,
+): PayRateVersionSpec {
+  try {
+    return resolveRateForDate(versions, localDate);
+  } catch (err) {
+    if (err instanceof DomainError && err.code === 'PAY_RATE_NOT_FOUND') return fallback;
+    throw err;
+  }
+}
+
 function calculateBucket(params: {
   readonly shifts: readonly {
     readonly id: string;
@@ -711,6 +823,9 @@ function calculateBucket(params: {
   let holidayExtraPayTotal = 0;
   let restDayExtraPayTotal = 0;
   let compOffEarnedMinutesTotal = 0;
+  // PER_SHIFT rule allowances use the rate version effective on each shift's own date
+  // (C04: a mid-period revision must not reprice earlier shifts' allowances).
+  let perShiftRuleAllowancesMinor = 0;
 
   // Track holiday/rest extra pay per date for NO_STACK_USE_HIGHER enforcement
   const holidayPayByDate = new Map<string, { extra: number; shiftAutoOt: number; kind: 'HOLIDAY' | 'REST_DAY' }>();
@@ -922,6 +1037,10 @@ function calculateBucket(params: {
       });
     }
 
+    for (const a of rate.allowances) {
+      if (a.kind === 'PER_SHIFT') perShiftRuleAllowancesMinor += a.amountMinor;
+    }
+
     totalPaidMinutes += paidMin;
     totalBaseMinutes += baseMin;
     totalAutoOvertimeMinutes += effectiveOtMin;
@@ -983,30 +1102,106 @@ function calculateBucket(params: {
   const effectiveRestDayExtraPay = Math.max(0, restDayExtraPayTotal - stackingDeductionFromRest);
   const totalOvertimeMinutes = totalAutoOvertimeMinutes + manualOvertimeMinutes;
 
-  // Fixed monthly salary component (T31: never double-counted from shift hours; prorate ONLY in ATTENDANCE_MONTHLY)
+  // Fixed monthly salary component (T31: never double-counted from shift hours).
+  // Phase 5.1 P0 fixes:
+  // - C04: prorated across rate-version segments of the accounting window, so a
+  //   mid-period raise pays each salary for its own segment days only.
+  // - C02: FIXED_MONTHLY deducts the UNPAID fraction (1 - payFactor) of every leave,
+  //   so a 50%-paid day on 6,000/30 deducts 100 (net 5,900), not 0.
+  // - C03: ATTENDANCE_MONTHLY counts UNIQUE days (two shifts on one day = 1 day) and
+  //   weights leave by minutes/dailyStandardMin * payFactor, capped at 1 day per date
+  //   and at the full segment-prorated monthly salary overall.
+  // - C05: MONTHLY/MIXED segment versions must carry monthlySalaryMinor (no fallback
+  //   to the hourly baseRateMinor).
   let periodFixedBaseMinor = 0;
   let unpaidAbsenceDeductionMinor = 0;
+  let monthlySegments: readonly MonthlySegment[] | null = null;
+  let monthlyWindowDays = 0;
   if (periodRate.wageMode === 'MONTHLY' || periodRate.wageMode === 'MIXED') {
-    const monthly = periodRate.monthlySalaryMinor ?? periodRate.baseRateMinor;
+    requireMonthlySalaryMinor(periodRate);
+    monthlyWindowDays = resolveMonthlyAbsenceDivisorDays(periodRate, params.periodAnchorDate);
+    monthlySegments = buildMonthlySegments({
+      rateVersions: params.rateVersions,
+      periodAnchorDate: params.periodAnchorDate,
+      windowDays: monthlyWindowDays,
+      periodRate,
+    });
+
+    // Segment-prorated full monthly salary (exact rational, rounded once).
+    // A segment whose version switched to HOURLY/DAILY contributes no monthly base
+    // (its shifts pay through the hourly/daily path instead).
+    let grossMonthly: Rational = { num: 0n, den: 1n };
+    for (const seg of monthlySegments) {
+      if (seg.rate.wageMode === 'MONTHLY' || seg.rate.wageMode === 'MIXED') {
+        grossMonthly = addRational(
+          grossMonthly,
+          BigInt(requireMonthlySalaryMinor(seg.rate)) * BigInt(seg.days),
+          BigInt(monthlyWindowDays),
+        );
+      }
+    }
+
     const effectiveMode = resolveEffectiveMonthlySalaryMode(periodRate);
     if (effectiveMode === 'ATTENDANCE_MONTHLY') {
-      const divisorDays = resolveMonthlyAbsenceDivisorDays(periodRate, params.periodAnchorDate);
-      const paidLeaveDays = params.leaves.filter((l) => l.isPaid).length;
-      const eligibleDays = Math.min(divisorDays, sortedShifts.length + paidLeaveDays);
-      periodFixedBaseMinor = mulDivRoundHalfUp(monthly, eligibleDays, divisorDays);
-    } else {
-      // FIXED_MONTHLY: subtract only explicit UNPAID leave if any.
-      const unpaidLeaveMin = params.leaves
-        .filter((l) => !l.isPaid || l.payFactorBps === 0)
-        .reduce((sum, l) => sum + l.minutes, 0);
-      if (unpaidLeaveMin > 0) {
-        const divisorDays = resolveMonthlyAbsenceDivisorDays(periodRate, params.periodAnchorDate);
-        const periodMin = divisorDays * periodRate.dailyStandardMin;
-        unpaidAbsenceDeductionMinor = mulDivRoundHalfUp(monthly, unpaidLeaveMin, periodMin);
-        periodFixedBaseMinor = Math.max(0, monthly - unpaidAbsenceDeductionMinor);
-      } else {
-        periodFixedBaseMinor = monthly;
+      // Unique-day weights: a worked day = 1 (existing semantics: shift count per day,
+      // not minutes); leave adds minutes/dailyStandardMin * payFactor for paid leave.
+      const weightByDate = new Map<string, Rational>();
+      const addWeight = (date: string, num: bigint, den: bigint): void => {
+        const prev = weightByDate.get(date) ?? { num: 0n, den: 1n };
+        weightByDate.set(date, addRational(prev, num, den));
+      };
+      const shiftDates = new Set<string>();
+      for (const sh of sortedShifts) {
+        if (shiftDates.has(sh.localDate)) continue;
+        shiftDates.add(sh.localDate);
+        addWeight(sh.localDate, 1n, 1n);
       }
+      for (const lv of params.leaves) {
+        if (!lv.isPaid || lv.payFactorBps <= 0 || lv.minutes <= 0) continue;
+        const leaveRate = resolveRateForLeaveDate(params.rateVersions, lv.localDate, periodRate);
+        const standardMin = Math.max(1, leaveRate.dailyStandardMin);
+        addWeight(
+          lv.localDate,
+          BigInt(lv.minutes) * BigInt(Math.min(10000, lv.payFactorBps)),
+          BigInt(standardMin) * 10000n,
+        );
+      }
+      let attendanceBase: Rational = { num: 0n, den: 1n };
+      for (const [date, weight] of weightByDate) {
+        const capped = minRational(weight, { num: 1n, den: 1n });
+        const dateRate = resolveRateForLeaveDate(params.rateVersions, date, periodRate);
+        if (dateRate.wageMode !== 'MONTHLY' && dateRate.wageMode !== 'MIXED') continue;
+        const monthly = requireMonthlySalaryMinor(dateRate);
+        attendanceBase = addRational(
+          attendanceBase,
+          BigInt(monthly) * capped.num,
+          BigInt(monthlyWindowDays) * capped.den,
+        );
+      }
+      periodFixedBaseMinor = roundRational(minRational(attendanceBase, grossMonthly));
+    } else {
+      // FIXED_MONTHLY: deduct the unpaid fraction of every leave at the salary
+      // effective on the leave's own date (C02 + C04).
+      let deduction: Rational = { num: 0n, den: 1n };
+      for (const lv of params.leaves) {
+        if (lv.minutes <= 0) continue;
+        const unpaidBps = !lv.isPaid
+          ? 10000
+          : Math.max(0, Math.min(10000, 10000 - lv.payFactorBps));
+        if (unpaidBps <= 0) continue;
+        const leaveRate = resolveRateForLeaveDate(params.rateVersions, lv.localDate, periodRate);
+        if (leaveRate.wageMode !== 'MONTHLY' && leaveRate.wageMode !== 'MIXED') continue;
+        const monthly = requireMonthlySalaryMinor(leaveRate);
+        const standardMin = Math.max(1, leaveRate.dailyStandardMin);
+        deduction = addRational(
+          deduction,
+          BigInt(monthly) * BigInt(lv.minutes) * BigInt(unpaidBps),
+          BigInt(monthlyWindowDays) * BigInt(standardMin) * 10000n,
+        );
+      }
+      const grossMinorRounded = roundRational(grossMonthly);
+      unpaidAbsenceDeductionMinor = Math.min(grossMinorRounded, roundRational(deduction));
+      periodFixedBaseMinor = Math.max(0, grossMinorRounded - unpaidAbsenceDeductionMinor);
     }
   }
 
@@ -1025,11 +1220,27 @@ function calculateBucket(params: {
     }
   }
 
-  // Allowances & deductions from active rate rule
-  let ruleAllowancesMinor = 0;
-  for (const a of periodRate.allowances) {
-    if (a.kind === 'FIXED_PER_PERIOD') ruleAllowancesMinor += a.amountMinor;
-    else ruleAllowancesMinor += a.amountMinor * sortedShifts.length;
+  // Rule allowances: PER_SHIFT from each shift's own rate version (accumulated above);
+  // FIXED_PER_PERIOD prorated across rate-version segments for MONTHLY/MIXED (C04),
+  // full period-rate amount otherwise. Single-version periods are unchanged.
+  let ruleAllowancesMinor = perShiftRuleAllowancesMinor;
+  if (monthlySegments !== null) {
+    let fixedAllowances: Rational = { num: 0n, den: 1n };
+    for (const seg of monthlySegments) {
+      for (const a of seg.rate.allowances) {
+        if (a.kind !== 'FIXED_PER_PERIOD') continue;
+        fixedAllowances = addRational(
+          fixedAllowances,
+          BigInt(a.amountMinor) * BigInt(seg.days),
+          BigInt(monthlyWindowDays),
+        );
+      }
+    }
+    ruleAllowancesMinor += roundRational(fixedAllowances);
+  } else {
+    for (const a of periodRate.allowances) {
+      if (a.kind === 'FIXED_PER_PERIOD') ruleAllowancesMinor += a.amountMinor;
+    }
   }
 
   let manualAllowancesMinor = 0;
@@ -1066,10 +1277,34 @@ function calculateBucket(params: {
     bonusesMinor +
     correctionSignedMinor;
 
+  // Rule deductions: same segment proration as allowances for MONTHLY/MIXED (C04);
+  // PERCENT_OF_GROSS_BPS is weighted by segment days. Single-version unchanged.
   let ruleDeductionsMinor = 0;
-  for (const d of periodRate.deductions) {
-    if (d.kind === 'FIXED_PER_PERIOD') ruleDeductionsMinor += d.amountMinor;
-    else ruleDeductionsMinor += mulDivRoundHalfUp(Math.max(0, grossMinor), d.amountMinor, 10000);
+  if (monthlySegments !== null) {
+    let deductions: Rational = { num: 0n, den: 1n };
+    for (const seg of monthlySegments) {
+      for (const d of seg.rate.deductions) {
+        if (d.kind === 'FIXED_PER_PERIOD') {
+          deductions = addRational(
+            deductions,
+            BigInt(d.amountMinor) * BigInt(seg.days),
+            BigInt(monthlyWindowDays),
+          );
+        } else {
+          deductions = addRational(
+            deductions,
+            BigInt(Math.max(0, grossMinor)) * BigInt(d.amountMinor) * BigInt(seg.days),
+            10000n * BigInt(monthlyWindowDays),
+          );
+        }
+      }
+    }
+    ruleDeductionsMinor = roundRational(deductions);
+  } else {
+    for (const d of periodRate.deductions) {
+      if (d.kind === 'FIXED_PER_PERIOD') ruleDeductionsMinor += d.amountMinor;
+      else ruleDeductionsMinor += mulDivRoundHalfUp(Math.max(0, grossMinor), d.amountMinor, 10000);
+    }
   }
 
   const deductionsMinor = ruleDeductionsMinor + manualDeductionsMinor;

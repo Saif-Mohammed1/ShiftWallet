@@ -3,6 +3,7 @@ import { DomainError } from '../../core/domain/errors';
 import type { IdGenerator } from '../../core/domain/ids';
 import {
   calculatePayrollPeriod,
+  requireMonthlySalaryMinor,
   type PayrollAdjustmentInput,
   type PayrollLeaveInput,
   type PayrollOvertimeEntryInput,
@@ -173,27 +174,65 @@ export class PayrollService {
         'Pay period job does not belong to the specified book',
       );
     }
+
+    // C05 (Phase 5.1 P0): fail clearly at creation when the rate version covering the
+    // period start is MONTHLY/MIXED without monthlySalaryMinor, instead of letting the
+    // hourly baseRateMinor be treated as a monthly salary at calculation time.
+    const rateVersions = await this.workCore.listPayRateVersions(job.id);
+    const covering = rateVersions
+      .filter(
+        (v) =>
+          v.effectiveFrom <= params.startDate &&
+          (v.effectiveTo === null || params.startDate <= v.effectiveTo),
+      )
+      .sort((a, b) => b.versionNumber - a.versionNumber)[0];
+    if (covering && (covering.wageMode === 'MONTHLY' || covering.wageMode === 'MIXED')) {
+      requireMonthlySalaryMinor(covering);
+    }
+
     const id = this.ids.next('pp');
     const now = this.clock.nowIso();
 
-    await this.driver.run(
-      `INSERT INTO pay_periods (
-        id, book_id, job_id, period_kind, start_date, end_date, currency_code, status,
-        note, created_at_utc, updated_at_utc
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)`,
-      [
-        id,
-        params.bookId,
-        job.id,
-        params.periodKind ?? job.defaultPayPeriodKind,
-        params.startDate,
-        params.endDate,
-        job.currencyCode,
-        params.note ?? null,
-        now,
-        now,
-      ],
-    );
+    // C01 (Phase 5.1 P0): reject overlapping pay periods for the same job — two
+    // overlapping periods double-count salary/receivable/expected. Pay periods have
+    // no CANCELLED status (OPEN/FINALIZED only), so every existing period counts,
+    // including FINALIZED ones. Adjacent periods (end 12-31, next start 01-01) are
+    // fine: dates are inclusive, overlap iff existing.start <= new.end AND
+    // existing.end >= new.start. Check + insert run in one transaction.
+    await this.driver.transaction(async (tx) => {
+      const overlap = await tx.get<{ id: string; start_date: string; end_date: string }>(
+        `SELECT id, start_date, end_date FROM pay_periods
+         WHERE book_id = ? AND job_id = ? AND start_date <= ? AND end_date >= ?
+         ORDER BY start_date ASC LIMIT 1`,
+        [params.bookId, job.id, params.endDate, params.startDate],
+      );
+      if (overlap) {
+        throw new DomainError(
+          'INVALID_DATE_RANGE',
+          `Pay period ${params.startDate}..${params.endDate} overlaps existing pay period ` +
+            `"${overlap.id}" (${overlap.start_date}..${overlap.end_date}) for the same job; ` +
+            'overlapping pay periods would double-count salary',
+        );
+      }
+      await tx.run(
+        `INSERT INTO pay_periods (
+          id, book_id, job_id, period_kind, start_date, end_date, currency_code, status,
+          note, created_at_utc, updated_at_utc
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)`,
+        [
+          id,
+          params.bookId,
+          job.id,
+          params.periodKind ?? job.defaultPayPeriodKind,
+          params.startDate,
+          params.endDate,
+          job.currencyCode,
+          params.note ?? null,
+          now,
+          now,
+        ],
+      );
+    });
 
     return this.getPayPeriodOrThrow(id);
   }
