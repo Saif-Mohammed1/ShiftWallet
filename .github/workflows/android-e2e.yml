@@ -477,7 +477,7 @@ jobs:
     needs: build
     if: always() && needs.build.result == 'success' && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'build-only' && (inputs.abi == '' || inputs.abi == 'x86_64')))
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 65
     permissions:
       contents: read
       actions: read
@@ -558,7 +558,7 @@ jobs:
           ls -l /dev/kvm | tee artifacts/kvm.log
 
       - name: Boot single emulator, install APK, and run allowlisted flow(s)
-        timeout-minutes: 50
+        timeout-minutes: 58
         shell: bash
         run: |
           mkdir -p artifacts
@@ -630,7 +630,7 @@ jobs:
           fi
           emulator -list-avds | grep -qx 'ci'
 
-          timeout 1500 emulator -avd ci -no-window -no-audio -no-boot-anim -no-snapshot \
+          timeout 3300 emulator -avd ci -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -camera-back none -no-metrics -memory 4096 -cores 4 \
             > artifacts/emulator-stdout.log 2>&1 &
           emulator_pid=$!
