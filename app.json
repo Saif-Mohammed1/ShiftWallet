@@ -2,13 +2,13 @@
   "expo": {
     "name": "ShiftWallet",
     "slug": "shiftwallet",
-    "version": "0.5.0",
+    "version": "0.5.1",
     "orientation": "portrait",
     "scheme": "shiftwallet",
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "com.shiftwallet.app",
-      "versionCode": 8,
+      "versionCode": 9,
       "allowBackup": false,
       "softwareKeyboardLayoutMode": "resize"
     },
