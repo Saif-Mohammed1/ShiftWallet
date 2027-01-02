@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { Keyboard, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { strToU8 } from 'fflate';
 
 import {
@@ -61,6 +61,16 @@ import { toUserErrorSentence } from '../../ui/errors/errorSentence';
 import { useActionLock } from '../../ui/hooks/useActionLock';
 import { LIGHT_PALETTE, RADIUS, SPACING, TOUCH_TARGET_MIN_DP, TYPOGRAPHY } from '../../ui/theme/tokens';
 import { ExportCenterModal } from '../export/ExportCenterModal';
+import {
+  dayNoteKey,
+  resolveDayNoteView,
+  withDayNoteDraft,
+  withDayNoteEditing,
+  withoutDayNoteDraft,
+  withoutDayNoteEditing,
+  type DayNoteDrafts,
+  type DayNoteEditingKeys,
+} from './dayNoteDrafts';
 
 export interface WorkScreenRouteProps {
   readonly workCore: WorkCoreService;
@@ -270,7 +280,14 @@ export function WorkScreenRoute({
   const [editShiftBreakInput, setEditShiftBreakInput] = useState('60');
   const [editShiftBreakIsPaid, setEditShiftBreakIsPaid] = useState(false);
   const [shiftNoteInput, setShiftNoteInput] = useState('');
-  const [dayNoteInput, setDayNoteInput] = useState('');
+  // Day Note (W6 / B-037): in-memory drafts keyed by book|job|date so an
+  // unsaved note survives day/job/book switches without leaking across them.
+  const [dayNoteDrafts, setDayNoteDrafts] = useState<DayNoteDrafts>({});
+  const [dayNoteEditing, setDayNoteEditing] = useState<DayNoteEditingKeys>({});
+  const [dayNoteConfirmDeleteKey, setDayNoteConfirmDeleteKey] = useState<string | null>(null);
+  // Scope of the currently loaded calendar cells; guards against showing the
+  // previous job's saved note while a job/book switch is still loading.
+  const [calendarCellsScope, setCalendarCellsScope] = useState<string | null>(null);
   const [sharePreviewText, setSharePreviewText] = useState<string | null>(null);
   const [icsStatusText, setIcsStatusText] = useState<string | null>(null);
   const [showIcsImport, setShowIcsImport] = useState(false);
@@ -300,6 +317,7 @@ export function WorkScreenRoute({
       if (reqId !== jobDetailReqSeqRef.current) return;
       if (selectedJobIdRef.current !== jobId) return;
       setCalendarCells(cells);
+      setCalendarCellsScope(`${bookId}|${jobId ?? ''}`);
 
       if (!jobId) {
         setRateVersions([]);
@@ -455,9 +473,22 @@ export function WorkScreenRoute({
   );
   const selectedDayCell = calendarCells.find((c) => c.localDate === selectedDate) ?? null;
 
-  useEffect(() => {
-    setDayNoteInput(selectedDayCell?.dayNote ?? '');
-  }, [selectedDate, selectedDayCell?.dayNote]);
+  const currentDayNoteKey = selectedJobId
+    ? dayNoteKey(bookId, selectedJobId, selectedDate)
+    : null;
+  const savedDayNote =
+    currentDayNoteKey !== null && calendarCellsScope === `${bookId}|${selectedJobId}`
+      ? (selectedDayCell?.dayNote ?? null)
+      : null;
+  const dayNoteView =
+    currentDayNoteKey !== null
+      ? resolveDayNoteView({
+          drafts: dayNoteDrafts,
+          editing: dayNoteEditing,
+          key: currentDayNoteKey,
+          savedNote: savedDayNote,
+        })
+      : null;
 
   const notifyOk = (text: string) => setFeedback({ ok: true, text });
   const notifyErr = (err: unknown) => setFeedback({ ok: false, text: toUserErrorSentence(err, locale) });
@@ -1071,18 +1102,22 @@ export function WorkScreenRoute({
   const handleSaveDayNote = () =>
     runExclusive(async () => {
       const jobId = selectedJobIdRef.current;
-      if (!jobId) return;
+      if (!jobId || currentDayNoteKey === null || dayNoteView === null) return;
+      // Capture scope + text up front: the user may switch day/job while the
+      // save is in flight, and only this key's draft may be cleared.
+      const key = currentDayNoteKey;
+      const localDate = selectedDate;
+      const note = dayNoteView.value;
       try {
-        await workCore.upsertWorkDayNote({
-          bookId,
-          jobId,
-          localDate: selectedDate,
-          note: dayNoteInput,
-        });
+        await workCore.upsertWorkDayNote({ bookId, jobId, localDate, note });
+        setDayNoteDrafts((prev) => withoutDayNoteDraft(prev, key));
+        setDayNoteEditing((prev) => withoutDayNoteEditing(prev, key));
+        setDayNoteConfirmDeleteKey((prev) => (prev === key ? null : prev));
+        Keyboard.dismiss();
         await loadSelectedJobDetails(jobId);
         onDataChanged?.();
         notifyOk(
-          dayNoteInput.trim().length > 0
+          note.trim().length > 0
             ? locale === 'ar'
               ? 'تم حفظ ملاحظة اليوم.'
               : 'Day note saved.'
@@ -1095,13 +1130,38 @@ export function WorkScreenRoute({
       }
     });
 
+  const handleEditDayNote = () => {
+    if (currentDayNoteKey === null) return;
+    setDayNoteConfirmDeleteKey(null);
+    setDayNoteEditing((prev) => withDayNoteEditing(prev, currentDayNoteKey));
+  };
+
+  // Cancel is the explicit discard path for a draft; switching days is not.
+  const handleCancelDayNote = () => {
+    if (currentDayNoteKey === null) return;
+    setDayNoteDrafts((prev) => withoutDayNoteDraft(prev, currentDayNoteKey));
+    setDayNoteEditing((prev) => withoutDayNoteEditing(prev, currentDayNoteKey));
+    setDayNoteConfirmDeleteKey(null);
+    Keyboard.dismiss();
+  };
+
+  const handleRequestClearDayNote = () => {
+    if (currentDayNoteKey === null) return;
+    setDayNoteConfirmDeleteKey(currentDayNoteKey);
+  };
+
   const handleClearDayNote = () =>
     runExclusive(async () => {
       const jobId = selectedJobIdRef.current;
-      if (!jobId) return;
+      if (!jobId || currentDayNoteKey === null) return;
+      const key = currentDayNoteKey;
+      const localDate = selectedDate;
       try {
-        await workCore.deleteWorkDayNote(bookId, jobId, selectedDate);
-        setDayNoteInput('');
+        await workCore.deleteWorkDayNote(bookId, jobId, localDate);
+        setDayNoteDrafts((prev) => withoutDayNoteDraft(prev, key));
+        setDayNoteEditing((prev) => withoutDayNoteEditing(prev, key));
+        setDayNoteConfirmDeleteKey((prev) => (prev === key ? null : prev));
+        Keyboard.dismiss();
         await loadSelectedJobDetails(jobId);
         onDataChanged?.();
         notifyOk(locale === 'ar' ? 'تم مسح ملاحظة اليوم.' : 'Day note cleared.');
@@ -2007,48 +2067,147 @@ export function WorkScreenRoute({
               </View>
             )}
 
-            {/* Per-Day Freeform Note (works on ANY date: shift, leave, or empty off-day) */}
-            {selectedJobId && (
+            {/* Per-Day Freeform Note (works on ANY date: shift, leave, or empty off-day).
+                W6 / B-037: saved note renders as a read card; Edit opens the editor;
+                unsaved drafts are keyed by book|job|date and survive switching. */}
+            {selectedJobId && currentDayNoteKey !== null && dayNoteView !== null && (
               <View testID="work-day-note-card" style={styles.listGap}>
                 <Text style={[styles.subHeading, { textAlign: align }]}>
                   {locale === 'ar'
                     ? `ملاحظة يوم \u2066${selectedDate}\u2069`
                     : `Day Note (${selectedDate})`}
                 </Text>
-                <LabeledField
-                  label={locale === 'ar' ? 'اكتب ملاحظة لهذا اليوم (تعمل حتى في أيام الراحة)' : 'Note for this day (works even on off days)'}
-                  value={dayNoteInput}
-                  onChangeText={setDayNoteInput}
-                  placeholder={locale === 'ar' ? 'مثال: غياب بعذر طبي / تسليم وردية / إذن خروج' : 'e.g. Excused absence / handover note'}
-                  locale={locale}
-                  testID="work-day-note-input"
-                />
-                <View style={[styles.row, { flexDirection: rowDir }]}>
-                  <Pressable
-                    testID="work-day-note-save-btn"
-                    accessibilityRole="button"
-                    disabled={busy}
-                    onPress={() => void handleSaveDayNote()}
-                    style={[styles.half, styles.secondaryBtn, busy && styles.buttonDisabled]}
-                  >
-                    <Text style={styles.secondaryBtnText}>
-                      {locale === 'ar' ? 'حفظ ملاحظة اليوم' : 'Save Day Note'}
-                    </Text>
-                  </Pressable>
-                  {selectedDayCell?.dayNote ? (
-                    <Pressable
-                      testID="work-day-note-clear-btn"
-                      accessibilityRole="button"
-                      disabled={busy}
-                      onPress={() => void handleClearDayNote()}
-                      style={styles.smallBtn}
-                    >
-                      <Text style={styles.smallBtnText}>
-                        {locale === 'ar' ? 'مسح' : 'Clear'}
+                {dayNoteView.showEditor ? (
+                  <>
+                    <LabeledField
+                      label={locale === 'ar' ? 'اكتب ملاحظة لهذا اليوم (تعمل حتى في أيام الراحة)' : 'Note for this day (works even on off days)'}
+                      value={dayNoteView.value}
+                      onChangeText={(text) =>
+                        setDayNoteDrafts((prev) =>
+                          withDayNoteDraft(prev, currentDayNoteKey, text),
+                        )
+                      }
+                      placeholder={locale === 'ar' ? 'مثال: غياب بعذر طبي / تسليم وردية / إذن خروج' : 'e.g. Excused absence / handover note'}
+                      locale={locale}
+                      testID="work-day-note-input"
+                    />
+                    {dayNoteView.isDirty ? (
+                      <Text
+                        testID="work-day-note-draft-hint"
+                        style={[styles.dayNoteHint, { textAlign: align }]}
+                      >
+                        {locale === 'ar'
+                          ? 'مسودة غير محفوظة لهذا اليوم.'
+                          : 'Unsaved draft for this day.'}
                       </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
+                    ) : null}
+                    <View style={[styles.row, { flexDirection: rowDir }]}>
+                      <Pressable
+                        testID="work-day-note-save-btn"
+                        accessibilityRole="button"
+                        disabled={busy}
+                        onPress={() => void handleSaveDayNote()}
+                        style={[styles.half, styles.secondaryBtn, busy && styles.buttonDisabled]}
+                      >
+                        <Text style={styles.secondaryBtnText}>
+                          {locale === 'ar' ? 'حفظ ملاحظة اليوم' : 'Save Day Note'}
+                        </Text>
+                      </Pressable>
+                      {dayNoteView.hasSavedNote ? (
+                        <Pressable
+                          testID="work-day-note-clear-btn"
+                          accessibilityRole="button"
+                          disabled={busy}
+                          onPress={handleRequestClearDayNote}
+                          style={styles.smallBtn}
+                        >
+                          <Text style={styles.smallBtnText}>
+                            {locale === 'ar' ? 'مسح' : 'Clear'}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                      {dayNoteView.isDirty || dayNoteView.hasSavedNote ? (
+                        <Pressable
+                          testID="work-day-note-cancel-btn"
+                          accessibilityRole="button"
+                          disabled={busy}
+                          onPress={handleCancelDayNote}
+                          style={styles.smallBtn}
+                        >
+                          <Text style={styles.smallBtnText}>
+                            {locale === 'ar' ? 'إلغاء' : 'Cancel'}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  </>
+                ) : (
+                  <View testID="work-day-note-read-card" style={styles.card}>
+                    <Text
+                      testID="work-day-note-read-text"
+                      style={[styles.dayNoteText, { textAlign: align }]}
+                    >
+                      {savedDayNote}
+                    </Text>
+                    <View style={[styles.row, { flexDirection: rowDir }]}>
+                      <Pressable
+                        testID="work-day-note-edit-btn"
+                        accessibilityRole="button"
+                        disabled={busy}
+                        onPress={handleEditDayNote}
+                        style={[styles.half, styles.secondaryBtn, busy && styles.buttonDisabled]}
+                      >
+                        <Text style={styles.secondaryBtnText}>
+                          {locale === 'ar' ? 'تعديل' : 'Edit'}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        testID="work-day-note-clear-btn"
+                        accessibilityRole="button"
+                        disabled={busy}
+                        onPress={handleRequestClearDayNote}
+                        style={styles.smallBtn}
+                      >
+                        <Text style={styles.smallBtnText}>
+                          {locale === 'ar' ? 'مسح' : 'Clear'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                )}
+                {dayNoteConfirmDeleteKey === currentDayNoteKey && dayNoteView.hasSavedNote ? (
+                  <View testID="work-day-note-delete-confirm" style={styles.card}>
+                    <Text style={[styles.dayNoteText, { textAlign: align }]}>
+                      {locale === 'ar'
+                        ? 'مسح ملاحظة هذا اليوم نهائيًا؟'
+                        : 'Delete this day note permanently?'}
+                    </Text>
+                    <View style={[styles.row, { flexDirection: rowDir }]}>
+                      <Pressable
+                        testID="work-day-note-delete-confirm-btn"
+                        accessibilityRole="button"
+                        disabled={busy}
+                        onPress={() => void handleClearDayNote()}
+                        style={[styles.half, styles.secondaryBtn, busy && styles.buttonDisabled]}
+                      >
+                        <Text style={styles.secondaryBtnText}>
+                          {locale === 'ar' ? 'تأكيد المسح' : 'Confirm Delete'}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        testID="work-day-note-delete-cancel-btn"
+                        accessibilityRole="button"
+                        disabled={busy}
+                        onPress={() => setDayNoteConfirmDeleteKey(null)}
+                        style={styles.smallBtn}
+                      >
+                        <Text style={styles.smallBtnText}>
+                          {locale === 'ar' ? 'إلغاء' : 'Cancel'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : null}
               </View>
             )}
 
@@ -3417,6 +3576,15 @@ const styles = StyleSheet.create({
   },
   segmentTextActive: {
     color: LIGHT_PALETTE.workAccent,
+  },
+  dayNoteText: {
+    fontSize: 15,
+    lineHeight: 22,
+    color: LIGHT_PALETTE.textPrimary,
+  },
+  dayNoteHint: {
+    fontSize: 12,
+    color: LIGHT_PALETTE.textSecondary,
   },
   card: {
     backgroundColor: LIGHT_PALETTE.surface,
