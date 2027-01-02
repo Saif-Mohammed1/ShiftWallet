@@ -1,0 +1,195 @@
+appId: com.shiftwallet.app
+---
+# Phase 5.1 (v0.5.1) W6 Android E2E: Custom Overtime UI + Day Note read/edit UX.
+# Creates a monthly-salary job, records a 2h Custom Overtime entry with a
+# custom multiplier from the new modal, proves it renders in the day card,
+# then saves a Day Note, sees the read card, edits it, and re-saves.
+# Status: PREPARED for W8 — NOT RUN on a device yet.
+
+- launchApp:
+    clearState: true
+    stopApp: true
+- tapOn:
+    text: "Close app"
+    optional: true
+
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 30000
+
+# 1. Work: create monthly-salary job (6,000) like phase5-power-features
+- tapOn:
+    id: tab-work
+- extendedWaitUntil:
+    visible:
+      id: work-section-jobs
+    timeout: 15000
+- tapOn:
+    id: work-section-jobs
+- extendedWaitUntil:
+    visible:
+      id: work-open-create-job-btn
+    timeout: 10000
+- tapOn:
+    id: work-open-create-job-btn
+- extendedWaitUntil:
+    visible:
+      id: work-create-job-modal
+    timeout: 10000
+- tapOn:
+    id: work-job-title-input
+- inputText: "OpsTeamP51"
+- tapOn:
+    id: work-job-employer-input
+- inputText: "CairoOps"
+- tapOn:
+    id: work-wage-monthly
+- scrollUntilVisible:
+    element:
+      id: work-job-rate-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-job-rate-input
+- inputText: "6000"
+- tapOn:
+    id: work-create-job-btn
+- extendedWaitUntil:
+    visible:
+      id: work-feedback-ok
+    timeout: 15000
+
+# 2. Calendar: open Custom Overtime modal for the selected day
+- tapOn:
+    id: work-section-calendar
+- extendedWaitUntil:
+    visible:
+      id: work-calendar-weekdays
+    timeout: 15000
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
+- scrollUntilVisible:
+    element:
+      id: work-ot-add-btn
+    direction: DOWN
+    timeout: 25000
+- tapOn:
+    id: work-ot-add-btn
+- extendedWaitUntil:
+    visible:
+      id: work-ot-modal
+    timeout: 10000
+
+# Duration defaults to 2h/0m; choose a custom multiplier (x2 preset chip)
+- scrollUntilVisible:
+    element:
+      id: work-ot-rate-multiplier
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-ot-rate-multiplier
+- scrollUntilVisible:
+    element:
+      id: work-ot-mult-×2
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-ot-mult-×2
+- scrollUntilVisible:
+    element:
+      id: work-ot-note-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-ot-note-input
+- inputText: "OtP51Note"
+- hideKeyboard
+- tapOn:
+    id: work-ot-save-btn
+
+# Entry must render in the day card (2.00h, x2, note)
+- extendedWaitUntil:
+    visible: ".*OtP51Note.*"
+    timeout: 15000
+- assertVisible: ".*2\\.00h.*"
+
+# 3. Day Note: save -> read card -> edit -> save
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
+- scrollUntilVisible:
+    element:
+      id: work-day-note-input
+    direction: DOWN
+    timeout: 25000
+- tapOn:
+    id: work-day-note-input
+- inputText: "DayNoteP51"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-day-note-save-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: work-day-note-save-btn
+- extendedWaitUntil:
+    visible:
+      id: work-day-note-read-card
+    timeout: 15000
+- assertVisible: ".*DayNoteP51.*"
+
+- tapOn:
+    id: work-day-note-edit-btn
+- extendedWaitUntil:
+    visible:
+      id: work-day-note-input
+    timeout: 10000
+- tapOn:
+    id: work-day-note-input
+- eraseText
+- inputText: "DayNoteP51Edited"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-day-note-save-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: work-day-note-save-btn
+- extendedWaitUntil:
+    visible:
+      id: work-day-note-read-card
+    timeout: 15000
+- assertVisible: ".*DayNoteP51Edited.*"
+
+# 4. Cold restart persistence of note + overtime entry
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 30000
+- tapOn:
+    id: tab-work
+- extendedWaitUntil:
+    visible:
+      id: work-calendar-weekdays
+    timeout: 15000
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
+- scrollUntilVisible:
+    element: ".*DayNoteP51Edited.*"
+    direction: DOWN
+    timeout: 25000
+- assertVisible: ".*DayNoteP51Edited.*"

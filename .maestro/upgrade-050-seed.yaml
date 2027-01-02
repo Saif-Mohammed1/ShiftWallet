@@ -1,0 +1,137 @@
+appId: com.shiftwallet.app
+---
+# Real In-Place Upgrade Seed Flow (runs on ACTUAL v0.5.0 APK built from the
+# stable release code commit 5764ca9 / tag phase-5-v0.5.0-verified):
+# Populates Finance (Cash 2,000.00 EGP) and Work (OpsTeamP51 monthly 6,000
+# job + per-day note "PreUpgradeNote51") with synthetic data only.
+# Status: PREPARED for W8 — NOT RUN on a device yet.
+
+- launchApp:
+    clearState: true
+    stopApp: true
+- tapOn:
+    text: "Close app"
+    optional: true
+
+# 1. Finance: Create Cash 2,000.00 EGP (v0.5.0 UI, same as phase5 flow)
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 30000
+- tapOn:
+    id: tab-finance
+- extendedWaitUntil:
+    visible:
+      id: finance-available-liquid
+    timeout: 15000
+- tapOn:
+    id: finance-add-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-account-modal
+    timeout: 10000
+- tapOn:
+    id: finance-account-name-input
+- inputText: "CashP51"
+- scrollUntilVisible:
+    element:
+      id: finance-opening-balance-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: finance-opening-balance-input
+- inputText: "2000"
+- tapOn:
+    id: finance-create-account-btn
+- extendedWaitUntil:
+    visible:
+      id: finance-feedback-ok
+    timeout: 15000
+- assertVisible: ".*2,000\\.00 EGP.*"
+
+# 2. Work: monthly job 6,000 + day note on the selected (today) date
+- tapOn:
+    id: tab-work
+- extendedWaitUntil:
+    visible:
+      id: work-section-jobs
+    timeout: 15000
+- tapOn:
+    id: work-section-jobs
+- extendedWaitUntil:
+    visible:
+      id: work-open-create-job-btn
+    timeout: 10000
+- tapOn:
+    id: work-open-create-job-btn
+- extendedWaitUntil:
+    visible:
+      id: work-create-job-modal
+    timeout: 10000
+- tapOn:
+    id: work-job-title-input
+- inputText: "OpsTeamP51"
+- tapOn:
+    id: work-job-employer-input
+- inputText: "CairoOps"
+- tapOn:
+    id: work-wage-monthly
+- scrollUntilVisible:
+    element:
+      id: work-job-rate-input
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: work-job-rate-input
+- inputText: "6000"
+- tapOn:
+    id: work-create-job-btn
+- extendedWaitUntil:
+    visible:
+      id: work-feedback-ok
+    timeout: 15000
+
+- tapOn:
+    id: work-section-calendar
+- extendedWaitUntil:
+    visible:
+      id: work-calendar-weekdays
+    timeout: 15000
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
+- scrollUntilVisible:
+    element:
+      id: work-day-note-input
+    direction: DOWN
+    timeout: 25000
+- tapOn:
+    id: work-day-note-input
+- inputText: "PreUpgradeNote51"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: work-day-note-save-btn
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: work-day-note-save-btn
+- extendedWaitUntil:
+    visible:
+      id: work-day-note-clear-btn
+    timeout: 10000
+
+# 3. Home balance before upgrade
+- tapOn:
+    id: tab-home
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 15000
+- assertVisible: ".*2,000\\.00 EGP.*"

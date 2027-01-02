@@ -1,0 +1,101 @@
+appId: com.shiftwallet.app
+---
+# Real In-Place Upgrade Verification (v0.5.0 -> v0.5.1 WITHOUT pm clear):
+# Proves zero data loss after Schema v7 -> v8 migration on the live SQLCipher
+# DB with the identical Android Keystore key: 2,000.00 EGP preserved, the
+# seeded job and day note survive (note now renders as the W6 read card),
+# the new Custom Overtime entry point exists, diagnostics report v0.5.1 and
+# pass encryption/ledger checks, and cold restart keeps the balance.
+# Status: PREPARED for W8 — NOT RUN on a device yet.
+
+- launchApp:
+    clearState: false
+    stopApp: true
+- tapOn:
+    text: "Close app"
+    optional: true
+
+# 1. Home immediately shows preserved 2,000.00 EGP
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 30000
+- assertVisible: ".*2,000\\.00 EGP.*"
+
+# 2. Work preserves the job, the seeded day note (read card), and exposes OT
+- tapOn:
+    id: tab-work
+- extendedWaitUntil:
+    visible:
+      id: work-calendar-weekdays
+    timeout: 15000
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
+- scrollUntilVisible:
+    element:
+      id: work-ot-add-btn
+    direction: DOWN
+    timeout: 25000
+- assertVisible:
+    id: work-ot-add-btn
+- scrollUntilVisible:
+    element: ".*PreUpgradeNote51.*"
+    direction: DOWN
+    timeout: 25000
+- assertVisible: ".*PreUpgradeNote51.*"
+- assertVisible:
+    id: work-day-note-read-card
+
+# 3. Settings diagnostics: v0.5.1 identity + SQLCipher/ledger checks pass
+- tapOn:
+    id: tab-settings
+- swipe:
+    start: 4%, 82%
+    end: 4%, 20%
+- scrollUntilVisible:
+    element:
+      id: diag-run-security-check
+    direction: DOWN
+    timeout: 20000
+- assertVisible: ".*0\\.5\\.1.*"
+- tapOn:
+    id: diag-run-security-check
+- scrollUntilVisible:
+    element:
+      id: diag-verdict-pass
+    direction: DOWN
+    timeout: 25000
+- scrollUntilVisible:
+    element:
+      id: diag-ledger-balanced-pass
+    direction: DOWN
+    timeout: 10000
+- assertVisible:
+    id: diag-header-encrypted
+- assertVisible:
+    id: diag-wrong-key-pass
+- assertVisible:
+    id: diag-isolation-pass
+- assertVisible:
+    id: diag-ledger-balanced-pass
+
+# 4. Cold restart persistence
+- tapOn:
+    id: tab-home
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 15000
+- assertVisible: ".*2,000\\.00 EGP.*"
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: home-available-liquid
+    timeout: 30000
+- assertVisible: ".*2,000\\.00 EGP.*"
