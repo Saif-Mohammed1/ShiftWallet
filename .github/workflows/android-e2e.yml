@@ -39,6 +39,9 @@ on:
           - phase2-sqlcipher-smoke
           - phase2-finance-people-budgets
           - phase2-backup-restore
+          - phase51
+          - upgrade-050-to-051
+          - w8-regression
       abi:
         description: 'Target Android ABI for Release APK (x86_64 for KVM emulator, arm64-v8a for physical ARM64 phone verification)'
         required: false
@@ -57,7 +60,12 @@ permissions: {}
 env:
   NODE_VERSION: '22'
   JAVA_VERSION: '17'
-  ANDROID_API: '34'
+  # Emulator system image API. 36 matches the app target (Android 16) and the W8 gate;
+  # the previous 34 only exercised an older runtime than the phone target.
+  ANDROID_API: '36'
+  # Signing identity of every preview release v0.4.0-v0.5.0 (debug/preview keystore lineage).
+  # Enforced below so an in-place update on the owner's phone can never silently break.
+  EXPECTED_SIGNER_CERT_SHA256: 'fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c'
   MAESTRO_VERSION: '2.14.0'
   MAESTRO_ZIP_SHA256: '8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500'
   GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false
@@ -77,7 +85,7 @@ jobs:
   build:
     name: Build Release APK (Android Native + SQLCipher, Read-Only)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     permissions:
       contents: read
       actions: read
@@ -99,7 +107,7 @@ jobs:
             *) echo "FAIL: unsupported INPUT_MODE=${INPUT_MODE}"; exit 1 ;;
           esac
           case "${INPUT_FLOW}" in
-            phase5|v042|upgrade-041-to-042|phase41|phase4|phase3|all|upgrade-040-to-041|phase2-sqlcipher-smoke|phase2-finance-people-budgets|phase2-backup-restore) ;;
+            phase5|v042|upgrade-041-to-042|phase41|phase4|phase3|all|upgrade-040-to-041|phase2-sqlcipher-smoke|phase2-finance-people-budgets|phase2-backup-restore|phase51|upgrade-050-to-051|w8-regression) ;;
             *) echo "FAIL: unsupported INPUT_FLOW=${INPUT_FLOW}"; exit 1 ;;
           esac
 
@@ -108,7 +116,7 @@ jobs:
         run: |
           mkdir -p artifacts
           date -u +%Y-%m-%dT%H:%M:%SZ | tee artifacts/run-start.txt
-          chmod +x .ci/publish.sh .ci/verify-artifacts.sh .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh .ci/run-upgrade-040-to-041.sh .ci/run-upgrade-041-to-042.sh
+          chmod +x .ci/publish.sh .ci/verify-artifacts.sh .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh .ci/run-upgrade-040-to-041.sh .ci/run-upgrade-041-to-042.sh .ci/run-upgrade-050-to-051.sh
 
       - name: Reclaim disk space
         shell: bash
@@ -245,7 +253,7 @@ jobs:
 
       - name: Build Release APK (TARGET_ABI with R8 and SQLCipher)
         if: steps.pointer.outputs.reuse != 'yes' || steps.apk-download.outputs.ok != 'yes'
-        timeout-minutes: 25
+        timeout-minutes: 30
         env:
           EXPO_PUBLIC_ENABLE_TEST_DIAGNOSTICS: ${{ env.TARGET_ABI == 'x86_64' && '1' || '0' }}
         shell: bash
@@ -287,6 +295,13 @@ jobs:
           } 2>&1 | tee artifacts/apk-verify.txt
           grep -q "package: name='$APP_ID'" artifacts/apk-verify.txt \
             || { echo "FAIL: applicationId mismatch"; exit 1; }
+          grep -q "versionCode='9'" artifacts/apk-verify.txt \
+            || { echo "FAIL: versionCode is not 9 (v0.5.1)"; exit 1; }
+          grep -q "versionName='0.5.1'" artifacts/apk-verify.txt \
+            || { echo "FAIL: versionName is not 0.5.1"; exit 1; }
+          grep -qi "certificate SHA-256 digest: ${EXPECTED_SIGNER_CERT_SHA256}" artifacts/apk-verify.txt \
+            || { echo "FAIL: signer certificate does not match the v0.4.0-v0.5.0 identity; in-place update would break"; exit 1; }
+          echo "signer_cert_sha256=${EXPECTED_SIGNER_CERT_SHA256}" | tee -a artifacts/apk-verify.txt
           unzip -l "$APK_PATH" | grep -E 'assets/index\.android\.bundle' | tee artifacts/apk-bundle.txt
           unzip -l "$APK_PATH" | grep -E "lib/${TARGET_ABI}/libexpo-sqlite\.so" | tee artifacts/apk-native-libs.txt
 
@@ -304,7 +319,7 @@ jobs:
 
       - name: Build v0.4.0 (phase-4-verified) baseline x86_64 APK for in-place upgrade test
         if: env.INPUT_FLOW == 'upgrade-040-to-041' && env.TARGET_ABI == 'x86_64'
-        timeout-minutes: 25
+        timeout-minutes: 30
         env:
           EXPO_PUBLIC_ENABLE_TEST_DIAGNOSTICS: '1'
         shell: bash
@@ -334,7 +349,7 @@ jobs:
 
       - name: Build v0.4.1 (phase-4.1-v0.4.1-baseline) baseline x86_64 APK for real v0.4.1 -> v0.4.2 upgrade test
         if: env.INPUT_FLOW == 'upgrade-041-to-042' && env.TARGET_ABI == 'x86_64'
-        timeout-minutes: 25
+        timeout-minutes: 30
         env:
           EXPO_PUBLIC_ENABLE_TEST_DIAGNOSTICS: '1'
         shell: bash
@@ -362,8 +377,57 @@ jobs:
             "$AAPT" dump badging baseline-apk/v041-release.apk | head -3
           } 2>&1 | tee artifacts/v041-baseline-verify.txt
 
-      - name: Upload APK artifact
+      - name: Build v0.5.0 (phase-5-v0.5.0-verified) baseline x86_64 APK for real v0.5.0 -> v0.5.1 upgrade test
+        if: env.INPUT_FLOW == 'upgrade-050-to-051' && env.TARGET_ABI == 'x86_64'
+        timeout-minutes: 30
+        env:
+          EXPO_PUBLIC_ENABLE_TEST_DIAGNOSTICS: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin tag phase-5-v0.5.0-verified
+          v050_dir="$(mktemp -d /tmp/sw-v050-XXXXXX)"
+          git archive phase-5-v0.5.0-verified | tar -x -C "$v050_dir"
+          (
+            cd "$v050_dir"
+            npm ci
+            npx expo prebuild --platform android --no-install --clean
+            cd android && ./gradlew assembleRelease --build-cache --parallel \
+              -PreactNativeArchitectures="x86_64" -g "$GRADLE_USER_HOME" --stacktrace
+          ) > artifacts/v050-baseline-build.log 2>&1
+          mkdir -p baseline-apk
+          cp "$v050_dir/android/app/build/outputs/apk/release/app-release.apk" baseline-apk/v050-release.apk
+          rm -rf "$v050_dir"
+          SIGNER="$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner 2>/dev/null | tail -1)"
+          AAPT="$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/aapt2 2>/dev/null | tail -1)"
+          {
+            echo "baseline_tag=phase-5-v0.5.0-verified"
+            echo "baseline_apk_code_commit=5764ca9"
+            echo "baseline_sha256=$(sha256sum baseline-apk/v050-release.apk | cut -d' ' -f1)"
+            "$SIGNER" verify --print-certs baseline-apk/v050-release.apk | head -8
+            "$AAPT" dump badging baseline-apk/v050-release.apk | head -3
+          } 2>&1 | tee artifacts/v050-baseline-verify.txt
+          grep -q "versionCode='8'" artifacts/v050-baseline-verify.txt \
+            || { echo "FAIL: baseline versionCode is not 8 (v0.5.0)"; exit 1; }
+          grep -q "versionName='0.5.0'" artifacts/v050-baseline-verify.txt \
+            || { echo "FAIL: baseline versionName is not 0.5.0"; exit 1; }
+          grep -qi "certificate SHA-256 digest: ${EXPECTED_SIGNER_CERT_SHA256}" artifacts/v050-baseline-verify.txt \
+            || { echo "FAIL: baseline signer certificate mismatch; upgrade test would not prove in-place update"; exit 1; }
+
+      # Fail-closed: nothing (APK or logs) is uploaded unless this verification passes.
+      # always() here only ensures the check itself runs; uploads below require its success.
+      - name: Verify build artifacts contain zero sensitive/database files before upload
+        id: verify-build-artifacts
         if: always()
+        shell: bash
+        run: |
+          if [ -d artifacts ]; then
+            bash .ci/verify-artifacts.sh artifacts
+          fi
+
+
+      - name: Upload APK artifact
+        if: always() && steps.verify-build-artifacts.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: apk-${{ env.TARGET_ABI }}-${{ github.sha }}
@@ -372,7 +436,7 @@ jobs:
           retention-days: 14
 
       - name: Upload v0.4.0 baseline APK for upgrade test
-        if: env.INPUT_FLOW == 'upgrade-040-to-041' && env.TARGET_ABI == 'x86_64'
+        if: always() && steps.verify-build-artifacts.outcome == 'success' && env.INPUT_FLOW == 'upgrade-040-to-041' && env.TARGET_ABI == 'x86_64'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: apk-v040-baseline-x86_64-${{ github.sha }}
@@ -381,7 +445,7 @@ jobs:
           retention-days: 3
 
       - name: Upload v0.4.1 baseline APK for upgrade test
-        if: env.INPUT_FLOW == 'upgrade-041-to-042' && env.TARGET_ABI == 'x86_64'
+        if: always() && steps.verify-build-artifacts.outcome == 'success' && env.INPUT_FLOW == 'upgrade-041-to-042' && env.TARGET_ABI == 'x86_64'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: apk-v041-baseline-x86_64-${{ github.sha }}
@@ -389,16 +453,17 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-      - name: Verify build artifacts contain zero sensitive/database files before upload
-        if: always()
-        shell: bash
-        run: |
-          if [ -d artifacts ]; then
-            bash .ci/verify-artifacts.sh artifacts
-          fi
+      - name: Upload v0.5.0 baseline APK for upgrade test
+        if: always() && steps.verify-build-artifacts.outcome == 'success' && env.INPUT_FLOW == 'upgrade-050-to-051' && env.TARGET_ABI == 'x86_64'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apk-v050-baseline-x86_64-${{ github.sha }}
+          path: baseline-apk/v050-release.apk
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Upload build logs
-        if: always()
+        if: always() && steps.verify-build-artifacts.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: build-logs-${{ env.TARGET_ABI }}-${{ github.sha }}
@@ -406,12 +471,13 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+
   emulator:
     name: Run Encrypted SQLCipher & Ledger E2E on Android Emulator (Read-Only)
     needs: build
     if: always() && needs.build.result == 'success' && (github.event_name != 'workflow_dispatch' || (inputs.mode != 'build-only' && (inputs.abi == '' || inputs.abi == 'x86_64')))
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: read
@@ -429,7 +495,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p artifacts
-          chmod +x .ci/publish.sh .ci/verify-artifacts.sh .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh .ci/run-upgrade-040-to-041.sh .ci/run-upgrade-041-to-042.sh
+          chmod +x .ci/publish.sh .ci/verify-artifacts.sh .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh .ci/run-upgrade-040-to-041.sh .ci/run-upgrade-041-to-042.sh .ci/run-upgrade-050-to-051.sh
 
       - name: Download APK from build job
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -451,6 +517,13 @@ jobs:
           name: apk-v041-baseline-x86_64-${{ github.sha }}
           path: baseline-apk
 
+      - name: Download v0.5.0 baseline APK if running upgrade test
+        if: env.INPUT_FLOW == 'upgrade-050-to-051'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: apk-v050-baseline-x86_64-${{ github.sha }}
+          path: baseline-apk
+
       - name: Re-verify APK before installation
         shell: bash
         run: |
@@ -458,6 +531,9 @@ jobs:
           SIGNER="$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner 2>/dev/null | tail -1)"
           "$SIGNER" verify "$APK_PATH"
           unzip -l "$APK_PATH" | grep -q 'assets/index.android.bundle'
+          "$SIGNER" verify --print-certs "$APK_PATH" > artifacts/apk-recheck-certs.txt
+          grep -qi "certificate SHA-256 digest: ${EXPECTED_SIGNER_CERT_SHA256}" artifacts/apk-recheck-certs.txt \
+            || { echo "FAIL: emulator APK signer certificate mismatch"; exit 1; }
           echo "apk_recheck=ok sha256=$(sha256sum "$APK_PATH" | cut -d' ' -f1)" | tee artifacts/apk-recheck.txt
 
       - name: Cache Maestro CLI (pinned version)
@@ -482,7 +558,7 @@ jobs:
           ls -l /dev/kvm | tee artifacts/kvm.log
 
       - name: Boot single emulator, install APK, and run allowlisted flow(s)
-        timeout-minutes: 25
+        timeout-minutes: 50
         shell: bash
         run: |
           mkdir -p artifacts
@@ -592,9 +668,9 @@ jobs:
           adb shell input keyevent 82 || true
 
           # Install release APK (unless upgrade flow manages baseline -> upgraded installation itself)
-          chmod +x .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh .ci/run-upgrade-040-to-041.sh .ci/run-upgrade-041-to-042.sh
+          chmod +x .ci/run-one-flow.sh .ci/run-fresh-install-restore.sh .ci/run-upgrade-040-to-041.sh .ci/run-upgrade-041-to-042.sh .ci/run-upgrade-050-to-051.sh
           target_flow="${INPUT_FLOW:-${DEFAULT_FLOW}}"
-          if [ "$target_flow" != "upgrade-040-to-041" ] && [ "$target_flow" != "upgrade-041-to-042" ]; then
+          if [ "$target_flow" != "upgrade-040-to-041" ] && [ "$target_flow" != "upgrade-041-to-042" ] && [ "$target_flow" != "upgrade-050-to-051" ]; then
             adb install -r "$APK_PATH" 2>&1 | tee artifacts/install-verdict.txt
           fi
 
@@ -675,6 +751,31 @@ jobs:
             phase2-backup-restore)
               run_isolated ".maestro/phase2-backup-restore.yaml"
               ;;
+            phase51)
+              run_isolated ".maestro/phase51-overtime-daynote.yaml"
+              ;;
+            w8-regression)
+              # W8 final gate in one emulator boot: Phase 5.1 + prior-phase regressions
+              # + encrypted backup/restore + fresh-install restore. Every flow must pass.
+              run_isolated ".maestro/phase51-overtime-daynote.yaml"
+              run_isolated ".maestro/phase5-power-features.yaml"
+              run_isolated ".maestro/v042-bugfix-acceptance.yaml"
+              run_isolated ".maestro/phase41-ux-acceptance.yaml"
+              run_isolated ".maestro/phase4-integrated.yaml"
+              run_isolated ".maestro/phase2-backup-restore.yaml"
+              fresh_rc=0
+              ARTIFACTS_DIR="artifacts/flows/phase4-fresh-install-restore" APP_ID="$APP_ID" \
+                bash .ci/run-fresh-install-restore.sh ".maestro/phase4-fresh-install-restore.yaml" || fresh_rc=$?
+              echo "phase4-fresh-install-restore rc=$fresh_rc" | tee -a artifacts/suite-summary.txt
+              if [ "$fresh_rc" -ne 0 ]; then flow_rc=1; fi
+              ;;
+            upgrade-050-to-051)
+              upg_rc=0
+              ARTIFACTS_DIR="artifacts/flows/upgrade-050-to-051" APP_ID="$APP_ID" \
+                bash .ci/run-upgrade-050-to-051.sh "baseline-apk/v050-release.apk" "$APK_PATH" || upg_rc=$?
+              echo "upgrade-050-to-051 rc=$upg_rc" | tee -a artifacts/suite-summary.txt
+              if [ "$upg_rc" -ne 0 ]; then flow_rc=1; fi
+              ;;
             *)
               echo "FAIL: disallowed flow value: ${target_flow}"
               exit 1
@@ -683,7 +784,9 @@ jobs:
 
           exit "$flow_rc"
 
+      # Fail-closed: emulator logs/artifacts upload only when this verification passes.
       - name: Verify emulator artifacts contain zero sensitive/database files before upload
+        id: verify-emulator-artifacts
         if: always()
         shell: bash
         run: |
@@ -692,7 +795,7 @@ jobs:
           fi
 
       - name: Upload emulator artifacts
-        if: always()
+        if: always() && steps.verify-emulator-artifacts.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: emulator-artifacts-${{ github.sha }}
@@ -731,7 +834,7 @@ jobs:
             [ -d "$d" ] || continue
             cp -rn "$d"/. artifacts/ 2>/dev/null || cp -r "$d"/. artifacts/ 2>/dev/null || true
           done
-          rm -f artifacts/app-release.apk artifacts/v040-release.apk
+          rm -f artifacts/app-release.apk artifacts/v040-release.apk artifacts/v041-release.apk artifacts/v050-release.apk
           {
             echo "commit=${GITHUB_SHA}"
             echo "run=${GITHUB_RUN_NUMBER}"
