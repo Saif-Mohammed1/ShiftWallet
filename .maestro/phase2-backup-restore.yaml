@@ -36,6 +36,8 @@ appId: com.shiftwallet.app
       id: finance-opening-balance-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: finance-opening-balance-input
 - inputText: "1000"
@@ -45,6 +47,8 @@ appId: com.shiftwallet.app
       id: finance-create-account-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: finance-create-account-btn
 - tapOn:
@@ -62,6 +66,8 @@ appId: com.shiftwallet.app
       id: txn-save-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: txn-save-btn
 - assertVisible: ".*880\\.00.*"
@@ -74,6 +80,9 @@ appId: com.shiftwallet.app
       id: backup-password-input
     direction: DOWN
     timeout: 15000
+    centerElement: true
+    visibilityPercentage: 50
+    speed: 40
 - tapOn:
     id: backup-password-input
 - inputText: "ShiftPass2026"
@@ -83,6 +92,9 @@ appId: com.shiftwallet.app
       id: backup-create-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
+    speed: 40
 - tapOn:
     id: backup-create-btn
 - extendedWaitUntil:
@@ -108,6 +120,8 @@ appId: com.shiftwallet.app
       id: txn-save-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: txn-save-btn
 - assertVisible: ".*680\\.00.*"
@@ -120,6 +134,8 @@ appId: com.shiftwallet.app
       id: backup-password-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: backup-password-input
 - eraseText: 30
@@ -130,6 +146,8 @@ appId: com.shiftwallet.app
       id: backup-restore-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: backup-restore-btn
 - extendedWaitUntil:
@@ -154,6 +172,8 @@ appId: com.shiftwallet.app
       id: backup-password-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: backup-password-input
 - eraseText: 30
@@ -164,6 +184,8 @@ appId: com.shiftwallet.app
       id: backup-restore-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: backup-restore-btn
 # After restore succeeds, AppBootstrapProvider reloads the swapped SQLCipher DB cleanly!
@@ -202,6 +224,8 @@ appId: com.shiftwallet.app
       id: diag-run-security-check
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: diag-run-security-check
 - extendedWaitUntil:

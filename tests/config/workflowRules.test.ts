@@ -151,4 +151,24 @@ describe('Android E2E workflow & harness safety guards (ported from Language Not
     expect(verifySh).toContain("*.mmbak");
     expect(verifySh).toContain("*.keystore");
   });
+
+  it('W8 gates: API 36 emulator, signer identity, version identity, fail-closed artifact uploads', () => {
+    expect(WORKFLOW).toContain("ANDROID_API: '36'");
+    expect(WORKFLOW).toContain(
+      "EXPECTED_SIGNER_CERT_SHA256: 'fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c'",
+    );
+    expect(WORKFLOW).toContain('certificate SHA-256 digest: ${EXPECTED_SIGNER_CERT_SHA256}');
+    expect(WORKFLOW).toContain(`versionCode='9'`);
+    expect(WORKFLOW).toContain(`versionName='0.5.1'`);
+    expect(WORKFLOW).toContain(`versionName='0.5.0'`);
+    // No artifact/log upload may run when sensitive-file verification failed.
+    expect(WORKFLOW).toContain("steps.verify-build-artifacts.outcome == 'success'");
+    expect(WORKFLOW).toContain("steps.verify-emulator-artifacts.outcome == 'success'");
+    const uploadBlocks = WORKFLOW.match(/uses: actions\/upload-artifact@[0-9a-f]{40}/g) ?? [];
+    expect(uploadBlocks.length).toBeGreaterThan(0);
+    expect(WORKFLOW).not.toMatch(/- name: Upload[^\n]*\n\s+if: always\(\)\n/);
+    // W8 final regression gate includes backup/restore and fresh-install restore.
+    expect(WORKFLOW).toContain('w8-regression');
+    expect(WORKFLOW).toContain('phase51-overtime-daynote.yaml');
+  });
 });

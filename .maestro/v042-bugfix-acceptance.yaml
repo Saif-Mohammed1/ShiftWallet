@@ -46,6 +46,8 @@ appId: com.shiftwallet.app
       id: finance-opening-balance-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: finance-opening-balance-input
 - inputText: "1000"
@@ -75,6 +77,8 @@ appId: com.shiftwallet.app
       id: finance-opening-balance-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: finance-opening-balance-input
 - inputText: "500"
@@ -104,6 +108,8 @@ appId: com.shiftwallet.app
       id: finance-account-currency-picker-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: finance-account-currency-picker-btn
 - extendedWaitUntil:
@@ -120,6 +126,8 @@ appId: com.shiftwallet.app
       id: finance-opening-balance-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: finance-opening-balance-input
 - inputText: "10.500"
@@ -148,6 +156,8 @@ appId: com.shiftwallet.app
     element: "أرشفة"
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn: "أرشفة"
 - extendedWaitUntil:
     visible:
@@ -155,9 +165,12 @@ appId: com.shiftwallet.app
     timeout: 10000
 - tapOn:
     id: cat-mgr-toggle-archived-btn
-- extendedWaitUntil:
-    visible: "إعادة تفعيل"
-    timeout: 10000
+- scrollUntilVisible:
+    element: "إعادة تفعيل"
+    direction: DOWN
+    timeout: 20000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn: "إعادة تفعيل"
 - extendedWaitUntil:
     visible:
@@ -191,14 +204,19 @@ appId: com.shiftwallet.app
       id: group-name-ar-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: group-name-ar-input
 - inputText: "مدخرات خاصة"
+- assertVisible: "مدخرات خاصة"
 - scrollUntilVisible:
     element:
       id: group-create-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: group-create-btn
 - extendedWaitUntil:
@@ -215,6 +233,8 @@ appId: com.shiftwallet.app
     element: "تعديل / نقل"
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn: "تعديل / نقل"
 - extendedWaitUntil:
     visible:
@@ -232,6 +252,8 @@ appId: com.shiftwallet.app
       id: finance-available-liquid
     direction: UP
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - assertVisible: ".*1,500\\.00 EGP.*"
 - takeScreenshot: v042-02-account-groups
 
@@ -253,6 +275,8 @@ appId: com.shiftwallet.app
       id: txn-category-picker-trigger
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: txn-category-picker-trigger
 - scrollUntilVisible:
@@ -260,6 +284,8 @@ appId: com.shiftwallet.app
       id: txn-category-search-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: txn-category-search-input
 - inputText: "Breakfast"
@@ -286,6 +312,8 @@ appId: com.shiftwallet.app
       id: txn-category-picker-trigger
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: txn-category-picker-trigger
 - tapOn:
@@ -298,6 +326,8 @@ appId: com.shiftwallet.app
       id: txn-note-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: txn-note-input
 - inputText: "V042Meal"
@@ -317,6 +347,8 @@ appId: com.shiftwallet.app
     direction: DOWN
     centerElement: true
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: finance-search-input
 - inputText: "V042Meal"
@@ -343,6 +375,8 @@ appId: com.shiftwallet.app
       id: finance-clear-filters-btn
     direction: UP
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: finance-clear-filters-btn
 
@@ -352,6 +386,8 @@ appId: com.shiftwallet.app
       id: finance-section-people
     direction: UP
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: finance-section-people
 - extendedWaitUntil:
@@ -401,12 +437,16 @@ appId: com.shiftwallet.app
       id: people-account-picker-trigger
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: people-account-picker-trigger
 - scrollUntilVisible:
     element: ".*مدخرات خاصة \\(1\\).*"
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn: ".*مدخرات خاصة \\(1\\).*"
 - extendedWaitUntil:
     visible: ".*Cash • نقدي.*"
@@ -417,6 +457,8 @@ appId: com.shiftwallet.app
       id: people-amount-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: people-amount-input
 - inputText: "200"
@@ -426,6 +468,8 @@ appId: com.shiftwallet.app
       id: people-lend-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: people-lend-btn
 - scrollUntilVisible:
@@ -433,6 +477,8 @@ appId: com.shiftwallet.app
       id: people-statement-box
     direction: UP
     timeout: 15000
+    centerElement: true
+    visibilityPercentage: 50
 - extendedWaitUntil:
     visible: ".*200\\.00 EGP.*"
     timeout: 15000
@@ -443,6 +489,8 @@ appId: com.shiftwallet.app
     element: "AhmedP1"
     direction: UP
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn: "AhmedP1"
 - extendedWaitUntil:
     visible: ".*AhmedP1 \\(3\\).*"
@@ -534,6 +582,8 @@ appId: com.shiftwallet.app
       id: work-selected-job-title
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - assertVisible: ".*JobGamma.*"
 
 # Switch to Job 2 (JobBeta) -> Salary Revision 6,000 -> 7,000 (R04)
@@ -541,12 +591,16 @@ appId: com.shiftwallet.app
     element: ".*JobBeta.*"
     direction: UP
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn: ".*JobBeta.*"
 - scrollUntilVisible:
     element:
       id: work-rate-new-amount-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: work-rate-new-amount-input
 - inputText: "7000"
@@ -556,6 +610,8 @@ appId: com.shiftwallet.app
       id: work-add-rate-version-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: work-add-rate-version-btn
 - scrollUntilVisible:
@@ -563,6 +619,8 @@ appId: com.shiftwallet.app
       id: work-rate-history-list
     direction: DOWN
     timeout: 15000
+    centerElement: true
+    visibilityPercentage: 50
 - extendedWaitUntil:
     visible: ".*7,000\\.00 EGP.*"
     timeout: 15000
@@ -576,6 +634,8 @@ appId: com.shiftwallet.app
       id: work-panel-templates-tab
     direction: UP
     timeout: 20000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: work-panel-templates-tab
 - scrollUntilVisible:
@@ -583,6 +643,8 @@ appId: com.shiftwallet.app
       id: work-tpl-name-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: work-tpl-name-input
 - inputText: "Night16"
@@ -593,6 +655,8 @@ appId: com.shiftwallet.app
       id: work-tpl-break-paid-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: work-tpl-break-paid-btn
 - swipe:
@@ -603,6 +667,8 @@ appId: com.shiftwallet.app
       id: work-create-template-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - assertVisible: ".*16\\.0.*"
 - assertVisible: ".*15\\.0.*"
 # Switch back to Unpaid break (15.0h paid) and save Night16 template
@@ -618,6 +684,8 @@ appId: com.shiftwallet.app
     element: ".*Night16.*"
     direction: DOWN
     timeout: 15000
+    centerElement: true
+    visibilityPercentage: 50
 - takeScreenshot: v042-04-work-jobs-templates
 
 # v0.4.3: Verify Daytime 07:00->19:00 + 60m Paid break on Calendar (12.0h paid, 11.0h actual work) + Native TimePicker button
@@ -632,6 +700,8 @@ appId: com.shiftwallet.app
       id: work-section-calendar
     direction: UP
     timeout: 20000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: work-section-calendar
 - scrollUntilVisible:
@@ -639,6 +709,8 @@ appId: com.shiftwallet.app
       id: work-shift-start-input
     direction: DOWN
     timeout: 15000
+    centerElement: true
+    visibilityPercentage: 50
 - assertVisible: ".*ساعة.*"
 - tapOn:
     id: work-shift-start-input
@@ -650,6 +722,8 @@ appId: com.shiftwallet.app
       id: work-shift-end-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: work-shift-end-input
 - eraseText: 10
@@ -660,18 +734,24 @@ appId: com.shiftwallet.app
       id: work-shift-break-paid-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: work-shift-break-paid-btn
 - scrollUntilVisible:
     element: ".*12\\.0.*"
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - assertVisible: ".*11\\.0.*"
 - scrollUntilVisible:
     element:
       id: work-add-shift-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: work-add-shift-btn
 - swipe:
@@ -681,6 +761,8 @@ appId: com.shiftwallet.app
     element: ".*720m.*"
     direction: DOWN
     timeout: 15000
+    centerElement: true
+    visibilityPercentage: 50
 - takeScreenshot: v043-05-daytime-paid-break
 
 # 7. Cold Restart Persistence + Real SQLCipher Security & Balanced Ledger Verification
@@ -704,6 +786,8 @@ appId: com.shiftwallet.app
       id: diag-run-security-check
     direction: DOWN
     timeout: 15000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: diag-run-security-check
 - scrollUntilVisible:
@@ -711,11 +795,15 @@ appId: com.shiftwallet.app
       id: diag-verdict-pass
     direction: DOWN
     timeout: 25000
+    centerElement: true
+    visibilityPercentage: 50
 - scrollUntilVisible:
     element:
       id: diag-ledger-balanced-pass
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - assertVisible:
     id: diag-header-encrypted
 - assertVisible:

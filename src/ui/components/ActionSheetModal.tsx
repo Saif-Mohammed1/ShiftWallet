@@ -140,6 +140,7 @@ export function ActionSheetModal({
             </Pressable>
           </View>
           <ScrollView
+            style={styles.scroll}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
             contentContainerStyle={[
@@ -209,6 +210,14 @@ const styles = StyleSheet.create({
     fontSize: TYPOGRAPHY.captionSize,
     fontWeight: '700',
     color: LIGHT_PALETTE.textPrimary,
+  },
+  // flexShrink is 0 by default in React Native: without this the ScrollView keeps its
+  // content height, overflows the 94%-capped sheet, and its lower content (and scroll
+  // viewport) ends up behind the soft keyboard / navigation bar on API 35/36
+  // edge-to-edge — visible in W8 run 83/84 screenshots. Shrinking keeps the viewport
+  // inside the sheet, above the keyboard clearance padding.
+  scroll: {
+    flexShrink: 1,
   },
   body: {
     padding: SPACING.md,

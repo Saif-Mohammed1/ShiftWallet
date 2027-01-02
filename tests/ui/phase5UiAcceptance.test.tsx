@@ -249,6 +249,11 @@ describe('Phase 5 UI Acceptance — Work Badges/Notes/ICS, Finance Rules/Bulk/At
   });
 
   it('Finance screen opens Rules Manager, applies rule retroactively, supports Bulk Edit reconcile, and attaches encrypted receipt in Transaction Detail', async () => {
+    // FinanceScreenRoute defaults its register to the real current month
+    // (getTodayLocalDate), not the FixedClock above, so seed inside that
+    // month — fixed 2026-12 dates fell out of view once the calendar moved on.
+    const today = getTodayLocalDate();
+    const monthStart = `${today.slice(0, 7)}-01`;
     const cash = await ledger.createAccount({
       bookId,
       accountClass: 'ASSET',
@@ -262,14 +267,14 @@ describe('Phase 5 UI Acceptance — Work Badges/Notes/ICS, Finance Rules/Bulk/At
       bookId,
       accountId: cash.id,
       amountMinor: 100_000,
-      localDate: '2026-12-01',
+      localDate: monthStart,
     });
     const exp = await ledger.postExpense({
       bookId,
       currencyCode: 'EGP',
       totalAmountMinor: 5_000,
       fundingSources: [{ accountId: cash.id, amountMinor: 5_000 }],
-      localDate: '2026-12-10',
+      localDate: today,
       note: 'Careem Airport Ride',
     });
 

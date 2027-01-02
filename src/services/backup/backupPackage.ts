@@ -12,7 +12,7 @@ import type { DatabaseKind } from '../../platform/native/databaseNames';
 import type { RandomBytesPort } from '../security/encryptionKeyManager';
 
 export const SWBAK_FORMAT_VERSION = 2;
-export const SWBAK_APP_VERSION = '0.5.0';
+export const SWBAK_APP_VERSION = '0.5.1';
 export const SWBAK_KDF_ITERATIONS = 100_000;
 const SALT_BYTES = 16;
 const NONCE_BYTES = 12;

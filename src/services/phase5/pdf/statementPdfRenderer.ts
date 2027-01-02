@@ -91,6 +91,12 @@ export interface StatementPdfInput {
   readonly budgets: readonly PdfBudgetRow[];
   readonly workJobs: readonly PdfWorkJobRow[];
   readonly transactions: readonly PdfTransactionRow[];
+  /**
+   * D-08: total transactions matching the period, when known. The header always shows
+   * shown/total; if shown < total a truncation warning is printed in the PDF and
+   * returned in `warnings` — truncation is never silent.
+   */
+  readonly transactionsTotalCount?: number;
 }
 
 // Brand & semantic print-safe palette
@@ -160,7 +166,15 @@ function localizeKind(kind: string, lang: ReportLanguage): string {
 export function renderStatementPdf(input: StatementPdfInput): {
   readonly bytes: Uint8Array;
   readonly pageCount: number;
+  readonly warnings: readonly string[];
 } {
+  const warnings: string[] = [];
+  const txnTotal = input.transactionsTotalCount ?? input.transactions.length;
+  if (input.transactions.length < txnTotal) {
+    warnings.push(
+      `Transactions truncated: showing ${input.transactions.length} of ${txnTotal} matching transactions.`,
+    );
+  }
   const doc = new UnicodePdfDocument();
   const isRtl = input.language !== 'en';
   const baseDir: 'rtl' | 'ltr' = isRtl ? 'rtl' : 'ltr';
@@ -408,7 +422,6 @@ export function renderStatementPdf(input: StatementPdfInput): {
   if (input.includeCharts && input.categories.length > 0 && !input.hideBalances) {
     drawSectionHeader('توزيع المصروفات حسب التصنيف', 'Spending Breakdown by Category');
     const positiveCats = input.categories.filter((c) => c.amountMinor > 0);
-    const hasNegativeAdjustment = input.categories.some((c) => c.amountMinor < 0);
     const maxAmt = Math.max(1, ...positiveCats.map((c) => c.amountMinor));
 
     if (positiveCats.length === 0) {
@@ -421,9 +434,10 @@ export function renderStatementPdf(input: StatementPdfInput): {
       );
       y += 18;
     } else {
-      for (const cat of positiveCats.slice(0, 14)) {
-        const subCount = cat.children?.filter((ch) => ch.amountMinor > 0).length ?? 0;
-        ensureSpace(24 + Math.min(subCount, 4) * 12);
+      // D-08: all categories and all children are rendered (pagination handles length);
+      // previously capped silently at 14 categories / 4 children.
+      for (const cat of positiveCats) {
+        ensureSpace(24);
         const label =
           input.language === 'ar'
             ? cat.nameAr
@@ -460,7 +474,8 @@ export function renderStatementPdf(input: StatementPdfInput): {
         y += 11;
 
         if (cat.children && cat.children.length > 0) {
-          for (const sub of cat.children.filter((ch) => ch.amountMinor > 0).slice(0, 4)) {
+          for (const sub of cat.children) {
+            ensureSpace(12);
             const subLabel =
               input.language === 'ar'
                 ? `• ${sub.nameAr}`
@@ -485,13 +500,20 @@ export function renderStatementPdf(input: StatementPdfInput): {
       }
     }
 
-    if (hasNegativeAdjustment) {
+    {
+      const negativeCount = input.categories.length - positiveCats.length;
       ensureSpace(16);
       doc.drawText(
         bi(
           input.language,
-          'ملاحظة: التصنيفات ذات المرتجعات الصافية السالبة مستبعدة من رسم النسب المئوية منعًا لتشويه التوزيع.',
-          'Note: Categories with net negative refund balances are omitted from percentage bars.',
+          `التصنيفات المعروضة: ${positiveCats.length} من ${input.categories.length}` +
+            (negativeCount > 0
+              ? ` — ${negativeCount} تصنيف بمرتجعات صافية سالبة مستبعد من رسم النسب منعًا لتشويه التوزيع.`
+              : '.'),
+          `Categories shown: ${positiveCats.length} of ${input.categories.length}` +
+            (negativeCount > 0
+              ? ` — ${negativeCount} with net negative refund balances omitted from percentage bars.`
+              : '.'),
         ),
         isRtl ? rightX : leftX,
         y,
@@ -503,8 +525,12 @@ export function renderStatementPdf(input: StatementPdfInput): {
 
   // === 4. BUDGETS SUMMARY ===
   if (input.includeBudgets && input.budgets.length > 0 && !input.hideBalances) {
-    drawSectionHeader('ملخص الميزانيات', 'Budgets Summary');
-    for (const b of input.budgets.slice(0, 20)) {
+    drawSectionHeader(
+      `ملخص الميزانيات (${input.budgets.length}/${input.budgets.length})`,
+      `Budgets Summary (${input.budgets.length}/${input.budgets.length})`,
+    );
+    // D-08: all budgets rendered (was silently capped at 20).
+    for (const b of input.budgets) {
       ensureSpace(24);
       doc.drawRect(leftX, y, contentW, 20, { fill: C_CARD_BG, stroke: C_BORDER, lineWidth: 0.4 });
       const titleTxt = `${b.name} (${b.period})`;
@@ -565,9 +591,24 @@ export function renderStatementPdf(input: StatementPdfInput): {
   // === 6. TRANSACTIONS TABLE (with repeating header & multi-line wrapping) ===
   if (input.includeTransactions) {
     drawSectionHeader(
-      `سجل المعاملات (${input.transactions.length})`,
-      `Transactions Register (${input.transactions.length})`,
+      `سجل المعاملات (${input.transactions.length}/${txnTotal})`,
+      `Transactions Register (${input.transactions.length}/${txnTotal})`,
     );
+    if (input.transactions.length < txnTotal) {
+      ensureSpace(26);
+      doc.drawRect(leftX, y, contentW, 20, { fill: [0.99, 0.96, 0.9], stroke: [0.92, 0.82, 0.6], lineWidth: 0.5 });
+      doc.drawText(
+        bi(
+          input.language,
+          `تحذير: المعاملات مقتطعة — المعروض ${input.transactions.length} من ${txnTotal}. صدّر XLSX/CSV للسجل الكامل.`,
+          `WARNING: Transactions truncated — showing ${input.transactions.length} of ${txnTotal}. Export XLSX/CSV for the complete register.`,
+        ),
+        isRtl ? rightX - 8 : leftX + 8,
+        y + 6,
+        { size: 8.2, bold: true, color: C_AMBER, align: isRtl ? 'right' : 'left', baseDir },
+      );
+      y += 26;
+    }
 
     if (input.transactions.length === 0) {
       ensureSpace(34);
@@ -749,5 +790,6 @@ export function renderStatementPdf(input: StatementPdfInput): {
       subject: `Book: ${input.bookName} (${input.bookCurrency})`,
     }),
     pageCount: totalPages,
+    warnings,
   };
 }

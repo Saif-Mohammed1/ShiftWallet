@@ -21,6 +21,8 @@ export interface IcsExportResult {
 export interface IcsImportResult {
   readonly importedCount: number;
   readonly skippedDuplicateCount: number;
+  /** Events skipped because they overlap an existing shift (B-034: no silent overlap). */
+  readonly skippedOverlapCount: number;
   readonly invalidCount: number;
   readonly createdShiftIds: readonly string[];
 }
@@ -246,6 +248,7 @@ export class CalendarIcsService {
 
     let importedCount = 0;
     let skippedDuplicateCount = 0;
+    let skippedOverlapCount = 0;
     let invalidCount = 0;
     const createdShiftIds: string[] = [];
     const now = this.clock.nowIso();
@@ -280,8 +283,8 @@ export class CalendarIcsService {
           endLocalMin: parseTimeToMinuteOfDay(end.hhmm),
           plannedUnpaidBreakMin: 0,
           plannedPaidBreakMin: 0,
-          allowOverlap: true,
-          overlapReason: 'Imported from .ics calendar',
+          // B-034: imported events must not silently overlap existing shifts.
+          allowOverlap: false,
           note: ev.summary ? `[ICS] ${ev.summary}` : '[ICS] Imported shift',
         });
         await this.driver.run(
@@ -291,14 +294,19 @@ export class CalendarIcsService {
         );
         createdShiftIds.push(created.id);
         importedCount += 1;
-      } catch {
-        invalidCount += 1;
+      } catch (err) {
+        if (err instanceof DomainError && err.code === 'SHIFT_OVERLAP_UNACKNOWLEDGED') {
+          skippedOverlapCount += 1;
+        } else {
+          invalidCount += 1;
+        }
       }
     }
 
     return {
       importedCount,
       skippedDuplicateCount,
+      skippedOverlapCount,
       invalidCount,
       createdShiftIds,
     };

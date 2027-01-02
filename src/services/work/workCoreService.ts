@@ -4,6 +4,7 @@ import type { IdGenerator } from '../../core/domain/ids';
 import {
   DEFAULT_OVERTIME_POLICY,
   detectOvertimeEntryOverlaps,
+  requireMonthlySalaryMinor,
   type HolidayOtStacking,
   type HolidayWorkPolicy,
   type MonthlyAbsenceDivisorMode,
@@ -741,6 +742,13 @@ export class WorkCoreService {
     parseLocalDate(params.effectiveFrom);
     if (params.effectiveTo) parseLocalDate(params.effectiveTo);
     assertNonNegativeMinor(params.baseRateMinor, 'baseRateMinor');
+    if (params.wageMode === 'MONTHLY' || params.wageMode === 'MIXED') {
+      // C05: never fall back to baseRateMinor (an hourly rate) as the salary.
+      requireMonthlySalaryMinor({
+        wageMode: params.wageMode,
+        monthlySalaryMinor: params.monthlySalaryMinor ?? null,
+      } as PayRateVersionSpec);
+    }
     if (params.monthlySalaryMinor !== undefined && params.monthlySalaryMinor !== null) {
       assertNonNegativeMinor(params.monthlySalaryMinor, 'monthlySalaryMinor');
     }
@@ -1611,6 +1619,27 @@ export class WorkCoreService {
     };
     validateRotationPattern(spec);
 
+    // Idempotency (B-034): re-applying the same rotation from the UI must
+    // reuse the existing pattern row instead of creating a new one per tap.
+    const sequenceJson = JSON.stringify(spec.sequence);
+    const existingPattern = await this.driver.get<{ id: string }>(
+      `SELECT id FROM rotation_patterns
+       WHERE job_id = ? AND name_en = ? AND anchor_date = ? AND start_date = ?
+         AND is_temporary = ? AND sequence_json = ? AND archived_at_utc IS NULL
+       ORDER BY created_at_utc ASC LIMIT 1`,
+      [
+        job.id,
+        params.nameEn.trim(),
+        spec.anchorDate,
+        spec.startDate,
+        spec.isTemporary ? 1 : 0,
+        sequenceJson,
+      ],
+    );
+    if (existingPattern) {
+      return { ...spec, id: existingPattern.id };
+    }
+
     await this.driver.run(
       `INSERT INTO rotation_patterns (
         id, job_id, name_en, name_ar, anchor_date, start_date, end_date,
@@ -1625,7 +1654,7 @@ export class WorkCoreService {
         spec.startDate,
         spec.endDate,
         spec.isTemporary ? 1 : 0,
-        JSON.stringify(spec.sequence),
+        sequenceJson,
         this.clock.nowIso(),
       ],
     );
@@ -1743,16 +1772,25 @@ export class WorkCoreService {
         createdCount += 1;
       }
 
-      await this.createShift({
-        bookId: params.bookId,
-        jobId: job.id,
-        localDate: occ.localDate,
-        templateId: tpl.id,
-        rotationPatternId: occ.patternId,
-        occurrenceKey: occ.occurrenceKey,
-        allowOverlap: true,
-        overlapReason: 'Rotation pattern generation',
-      });
+      try {
+        await this.createShift({
+          bookId: params.bookId,
+          jobId: job.id,
+          localDate: occ.localDate,
+          templateId: tpl.id,
+          rotationPatternId: occ.patternId,
+          occurrenceKey: occ.occurrenceKey,
+          // B-034: never silently overlap a manually scheduled shift; the
+          // occurrence is preserved as an exception for the user to resolve.
+          allowOverlap: false,
+        });
+      } catch (err) {
+        if (err instanceof DomainError && err.code === 'SHIFT_OVERLAP_UNACKNOWLEDGED') {
+          preservedExceptionsCount += 1;
+          continue;
+        }
+        throw err;
+      }
     }
 
     return { createdCount, updatedCount, preservedExceptionsCount };
@@ -2230,11 +2268,28 @@ export class WorkCoreService {
    * Updates a shift's day classification (REGULAR, REST_DAY, HOLIDAY, WEEKEND).
    * Keeps `is_holiday` synchronized so legacy readers stay consistent.
    */
+  /** Approved (FINALIZED) pay periods are immutable history: OT/classification edits inside one are refused. */
+  private async assertDateNotInFinalizedPeriod(jobId: string, localDate: string): Promise<void> {
+    const locked = await this.driver.get<{ id: string; start_date: string; end_date: string }>(
+      `SELECT id, start_date, end_date FROM pay_periods
+       WHERE job_id = ? AND status = 'FINALIZED' AND start_date <= ? AND end_date >= ?
+       LIMIT 1`,
+      [jobId, localDate, localDate],
+    );
+    if (locked) {
+      throw new DomainError(
+        'PAY_PERIOD_LOCKED',
+        `Date ${localDate} falls inside finalized pay period ${locked.start_date}..${locked.end_date}; approved history cannot be changed`,
+      );
+    }
+  }
+
   async updateShiftDayClassification(
     shiftId: string,
     classification: ShiftDayClassification,
   ): Promise<ShiftRecord> {
-    await this.getShiftOrThrow(shiftId);
+    const shift = await this.getShiftOrThrow(shiftId);
+    await this.assertDateNotInFinalizedPeriod(shift.jobId, shift.localDate);
     const now = this.clock.nowIso();
     const isHoliday = classification === 'HOLIDAY' ? 1 : 0;
     await this.driver.run(
@@ -2271,6 +2326,7 @@ export class WorkCoreService {
     if (job.bookId !== params.bookId) {
       throw new DomainError('CROSS_BOOK_MISMATCH', 'Overtime job does not belong to the specified book');
     }
+    await this.assertDateNotInFinalizedPeriod(job.id, params.localDate);
     if (params.shiftId) {
       const sh = await this.getShiftOrThrow(params.shiftId);
       if (sh.jobId !== job.id || sh.bookId !== params.bookId) {
@@ -2388,6 +2444,7 @@ export class WorkCoreService {
   async updateOvertimeEntry(
     entryId: string,
     patch: {
+      readonly shiftId?: string | null;
       readonly startMinuteOfDay?: number | null;
       readonly endMinuteOfDay?: number | null;
       readonly durationMin?: number;
@@ -2402,6 +2459,17 @@ export class WorkCoreService {
     },
   ): Promise<OvertimeEntryRecord> {
     const existing = await this.getOvertimeEntryOrThrow(entryId);
+    await this.assertDateNotInFinalizedPeriod(existing.jobId, existing.localDate);
+    const nextShiftId = patch.shiftId !== undefined ? patch.shiftId : existing.shiftId;
+    if (nextShiftId) {
+      const sh = await this.getShiftOrThrow(nextShiftId);
+      if (sh.jobId !== existing.jobId || sh.bookId !== existing.bookId) {
+        throw new DomainError(
+          'CROSS_JOB_MISMATCH',
+          'Overtime shift must belong to the same book and job',
+        );
+      }
+    }
     const nextStart = patch.startMinuteOfDay !== undefined ? patch.startMinuteOfDay : existing.startMinuteOfDay;
     const nextEnd = patch.endMinuteOfDay !== undefined ? patch.endMinuteOfDay : existing.endMinuteOfDay;
     const nextDur = patch.durationMin !== undefined ? patch.durationMin : existing.durationMin;
@@ -2461,11 +2529,12 @@ export class WorkCoreService {
     const now = this.clock.nowIso();
     await this.driver.run(
       `UPDATE overtime_entries
-       SET start_minute_of_day = ?, end_minute_of_day = ?, duration_min = ?, status = ?,
+       SET shift_id = ?, start_minute_of_day = ?, end_minute_of_day = ?, duration_min = ?, status = ?,
            rate_mode = ?, multiplier_bps = ?, fixed_hourly_rate_minor = ?, fixed_amount_minor = ?,
            is_override = ?, applies_on_holiday = ?, note = ?, updated_at_utc = ?
        WHERE id = ?`,
       [
+        nextShiftId,
         nextStart,
         nextEnd,
         nextDur,
@@ -2496,6 +2565,8 @@ export class WorkCoreService {
   }
 
   async deleteOvertimeEntry(entryId: string): Promise<void> {
+    const existing = await this.getOvertimeEntryOrThrow(entryId);
+    await this.assertDateNotInFinalizedPeriod(existing.jobId, existing.localDate);
     await this.driver.run('DELETE FROM overtime_entries WHERE id = ?', [entryId]);
   }
 

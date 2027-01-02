@@ -80,6 +80,22 @@ export interface UnifiedExportRequest {
   readonly hidePrivateNotes?: boolean;
 }
 
+/**
+ * D-08 completeness accounting: every export reports, per section, how many rows were
+ * shown out of how many matched. Exports are complete (no silent caps); `truncated`
+ * exists so any future cap must surface here, in `warnings`, and inside the file.
+ * `total` counts rows matching the section's own scope (see sectionScopes); when a
+ * period filter excludes rows, `filteredOutByPeriod` says how many were left out.
+ */
+export interface ExportCompletenessEntry {
+  readonly bookId: string;
+  readonly section: string;
+  readonly shown: number;
+  readonly total: number;
+  readonly truncated: boolean;
+  readonly filteredOutByPeriod?: number;
+}
+
 export interface UnifiedExportResult {
   readonly format: ExportFormat;
   readonly bytes: Uint8Array;
@@ -91,6 +107,11 @@ export interface UnifiedExportResult {
   readonly pageCount?: number;
   readonly exportedAtUtc: string;
   readonly isUnencryptedWarning: true;
+  /** Explicit truncation/rename warnings; empty when the export is complete. */
+  readonly warnings: readonly string[];
+  readonly completeness: readonly ExportCompletenessEntry[];
+  /** Human-readable date scope of every exported section (D-09). */
+  readonly sectionScopes: Readonly<Record<string, string>>;
 }
 
 export interface XlsxExportResult {
@@ -99,6 +120,9 @@ export interface XlsxExportResult {
   readonly sheetNames: readonly string[];
   readonly rowCounts: Readonly<Record<string, number>>;
   readonly exportedAtUtc: string;
+  readonly warnings: readonly string[];
+  readonly completeness: readonly ExportCompletenessEntry[];
+  readonly sectionScopes: Readonly<Record<string, string>>;
 }
 
 export interface PdfStatementResult {
@@ -108,6 +132,13 @@ export interface PdfStatementResult {
   readonly htmlFileName: string;
   readonly pageCount: number;
   readonly exportedAtUtc: string;
+  readonly warnings: readonly string[];
+  readonly transactionsShown: number;
+  readonly transactionsTotal: number;
+  readonly categoriesShown: number;
+  readonly categoriesTotal: number;
+  readonly budgetsShown: number;
+  readonly budgetsTotal: number;
 }
 
 export interface RichExportOptionalDeps {
@@ -140,6 +171,62 @@ function csvCell(value: unknown): string {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
+}
+
+/**
+ * D-10: guaranteed-unique sheet prefix per book in all-books exports. The ordinal
+ * (B1, B2, …) makes prefixes unique even when book names share their first 10+
+ * characters or slugify identically; the slug tail is only for readability.
+ * Total prefix length ≤ 11 so prefix + '_' + longest sheet name (19) ≤ 31 (Excel cap).
+ */
+export function uniqueBookSheetPrefix(index: number, bookName: string): string {
+  const ordinal = `B${index + 1}`;
+  const slugRoom = Math.max(0, 11 - ordinal.length - 1);
+  const slug = slugifyFilePart(bookName).slice(0, slugRoom).replace(/_+$/g, '');
+  return slug ? `${ordinal}_${slug}` : ordinal;
+}
+
+/**
+ * D-10 defense-in-depth: guarantee sheet names are unique and ≤31 chars before they
+ * reach XLSX/CSV/JSON, so no book/section can silently overwrite another. Returns the
+ * (possibly renamed) sheets plus a warning per rename.
+ */
+function dedupeSheetNames(sheets: readonly XlsxSheetSpec[]): {
+  readonly sheets: XlsxSheetSpec[];
+  readonly warnings: string[];
+} {
+  const used = new Set<string>();
+  const warnings: string[] = [];
+  const out = sheets.map((sh) => {
+    let name = sh.name.slice(0, 31) || 'Sheet';
+    if (used.has(name.toLowerCase())) {
+      let n = 2;
+      let candidate = `${name.slice(0, 31 - String(n).length - 1)}_${n}`;
+      while (used.has(candidate.toLowerCase())) {
+        n += 1;
+        candidate = `${name.slice(0, 31 - String(n).length - 1)}_${n}`;
+      }
+      warnings.push(`Sheet name collision: "${sh.name}" exported as "${candidate}" to avoid overwriting another sheet.`);
+      name = candidate;
+    } else if (name !== sh.name) {
+      warnings.push(`Sheet name "${sh.name}" shortened to "${name}" (31-character Excel limit).`);
+    }
+    used.add(name.toLowerCase());
+    return name === sh.name ? sh : { ...sh, name };
+  });
+  return { sheets: out, warnings };
+}
+
+/** True when [start, end] intersects the requested period (open bounds = unbounded). */
+function overlapsPeriod(
+  start: string,
+  end: string,
+  periodStart?: string | null,
+  periodEnd?: string | null,
+): boolean {
+  if (periodEnd && start > periodEnd) return false;
+  if (periodStart && end < periodStart) return false;
+  return true;
 }
 
 function buildCsvWithBom(rows: readonly (readonly unknown[])[]): string {
@@ -240,11 +327,47 @@ export class RichExportService {
     readonly hideSalaries: boolean;
     readonly hidePrivateNotes: boolean;
     readonly sheetPrefix?: string;
-  }): Promise<{ readonly sheets: XlsxSheetSpec[]; readonly rowCounts: Record<string, number> }> {
+  }): Promise<{
+    readonly sheets: XlsxSheetSpec[];
+    readonly rowCounts: Record<string, number>;
+    readonly warnings: string[];
+    readonly completeness: ExportCompletenessEntry[];
+    readonly sectionScopes: Record<string, string>;
+  }> {
     const rtl = params.language === 'ar';
     const prefix = params.sheetPrefix ? `${params.sheetPrefix}_` : '';
     const sheets: XlsxSheetSpec[] = [];
     const rowCounts: Record<string, number> = {};
+    const warnings: string[] = [];
+    const completeness: ExportCompletenessEntry[] = [];
+    const hasPeriod = Boolean(params.startDate || params.endDate);
+    const periodLabel = hasPeriod
+      ? `${params.startDate ?? '…'}..${params.endDate ?? '…'}`
+      : 'all time';
+    // D-09: the date scope of every section, stated inside the file (Summary sheet /
+    // JSON metadata / CSV scope file) and in the export result.
+    const sectionScopes: Record<string, string> = {
+      summary: `Period ${periodLabel}; balances as of period end (or today).`,
+      accounts: 'All accounts (reference data); balances as of period end (or today).',
+      transactions: `Transactions dated within ${periodLabel}; complete, no row cap.`,
+      reports: `Spending analytics for ${periodLabel}.`,
+      budgets: hasPeriod
+        ? `Budgets whose period overlaps ${periodLabel}.`
+        : 'All non-archived budgets.',
+      people: hasPeriod
+        ? `People with transaction activity within ${periodLabel} (payee or posting person).`
+        : 'All people.',
+      obligations: hasPeriod
+        ? `Gameya overlapping ${periodLabel}; installment plans started by period end and active or started in period; savings goals created by period end and active or relevant to the period. Status/amounts are current state.`
+        : 'All obligations & goals; status/amounts are current state.',
+      work: `Shifts dated within ${periodLabel}.`,
+      overtime: `Overtime entries dated within ${periodLabel} (cancelled excluded).`,
+      payroll: hasPeriod
+        ? `Pay periods overlapping ${periodLabel}.`
+        : 'All pay periods.',
+      leavesAndNotes: `Leave events and day notes dated within ${periodLabel}.`,
+    };
+    let summaryRowsRef: XlsxCellInput[][] | null = null;
     const book = await this.getBookMeta(params.bookId);
 
     const curRows = await this.driver.all<{ code: string; minor_unit: number }>(
@@ -305,6 +428,8 @@ export class RichExportService {
       const name = `${prefix}Summary`;
       sheets.push({ name, rows: summaryRows, rtl });
       rowCounts[name] = summaryRows.length - 1;
+      // Scope/completeness rows are appended after all sections are built (below).
+      summaryRowsRef = summaryRows;
     }
 
     // 1. Accounts Sheet (with Group, Type, Currency, Numeric Balance, Reference Date, Status, Liquidity)
@@ -426,10 +551,29 @@ export class RichExportService {
                 ft.reversal_of_id, ft.refund_of_id
          FROM financial_transactions ft
          WHERE ${whereParts.join(' AND ')}
-         ORDER BY ft.local_date DESC, ft.created_at_utc DESC
-         LIMIT 25000`,
+         ORDER BY ft.local_date DESC, ft.created_at_utc DESC`,
         sqlParams,
       );
+      // D-08 decision: export COMPLETE (no 25,000-row cap). At the T54 scale (10k
+      // transactions) the styled-XLSX build is already the dominant cost; a silent cap
+      // only ever hid data loss. Shown/total is still accounted explicitly below.
+      const txnTotalRow = await this.driver.get<{ total: number }>(
+        `SELECT COUNT(*) AS total FROM financial_transactions ft WHERE ${whereParts.join(' AND ')}`,
+        sqlParams,
+      );
+      const txnTotal = txnTotalRow?.total ?? txnDbRows.length;
+      completeness.push({
+        bookId: params.bookId,
+        section: 'transactions',
+        shown: txnDbRows.length,
+        total: txnTotal,
+        truncated: txnDbRows.length < txnTotal,
+      });
+      if (txnDbRows.length < txnTotal) {
+        warnings.push(
+          `Transactions truncated: showing ${txnDbRows.length} of ${txnTotal} matching transactions.`,
+        );
+      }
 
       // Batch-load postings, categories, tags, and people for all exported transactions in O(1) queries
       const postingsDb = await this.driver.all<{
@@ -458,12 +602,13 @@ export class RichExportService {
                 p.name AS person_name, jp.memo
          FROM journal_postings jp
          JOIN journal_entries je ON je.id = jp.entry_id
+         JOIN financial_transactions ft ON ft.id = je.transaction_id
          JOIN accounts a ON a.id = jp.account_id
          LEFT JOIN categories c ON c.id = jp.category_id
          LEFT JOIN categories pc ON pc.id = c.parent_id
          LEFT JOIN people p ON p.id = jp.person_id
-         WHERE je.book_id = ?`,
-        [params.bookId],
+         WHERE ${whereParts.join(' AND ')}`,
+        sqlParams,
       );
 
       const postingsByTxn = new Map<string, typeof postingsDb>();
@@ -477,8 +622,9 @@ export class RichExportService {
         `SELECT tt.transaction_id, t.name_en, t.name_ar
          FROM transaction_tags tt
          JOIN tags t ON t.id = tt.tag_id
-         WHERE t.book_id = ?`,
-        [params.bookId],
+         JOIN financial_transactions ft ON ft.id = tt.transaction_id
+         WHERE ${whereParts.join(' AND ')}`,
+        sqlParams,
       );
       const tagsByTxn = new Map<string, string[]>();
       for (const tr of tagRowsDb) {
@@ -623,9 +769,20 @@ export class RichExportService {
       rowCounts[name] = spRows.length - 1;
     }
 
-    // 4. Budgets Sheet
+    // 4. Budgets Sheet (D-09: only budgets overlapping the requested period)
     if (params.sections.has('budgets')) {
-      const budgetStatuses = await this.budgets.listBudgetStatuses(params.bookId);
+      const allBudgetStatuses = await this.budgets.listBudgetStatuses(params.bookId);
+      const budgetStatuses = allBudgetStatuses.filter((b) =>
+        overlapsPeriod(b.budget.startDate, b.budget.endDate, params.startDate, params.endDate),
+      );
+      completeness.push({
+        bookId: params.bookId,
+        section: 'budgets',
+        shown: budgetStatuses.length,
+        total: allBudgetStatuses.length,
+        truncated: false,
+        filteredOutByPeriod: allBudgetStatuses.length - budgetStatuses.length,
+      });
       const budgetRows: XlsxCellInput[][] = [
         ['ID', 'Name', 'Start Date', 'End Date', 'Currency', 'Limit', 'Spent', 'Remaining', 'Percent Used'],
       ];
@@ -648,16 +805,53 @@ export class RichExportService {
       rowCounts[name] = budgetRows.length - 1;
     }
 
-    // 5. People & Debts Sheet (optional)
+    // 5. People & Debts Sheet (optional). D-09: with a period, only people with
+    // transaction activity in that period (payee or posting person) are exported, so a
+    // one-month export does not carry every person ever recorded.
     if (params.sections.has('people')) {
+      const peopleWhere: string[] = ['p.book_id = ?'];
+      const peopleParams: SqlValue[] = [params.bookId];
+      if (hasPeriod) {
+        const dateParts: string[] = [];
+        if (params.startDate) dateParts.push('ft.local_date >= ?');
+        if (params.endDate) dateParts.push('ft.local_date <= ?');
+        const dateSql = dateParts.join(' AND ');
+        peopleWhere.push(
+          `(EXISTS (SELECT 1 FROM financial_transactions ft
+                     WHERE ft.book_id = p.book_id AND ft.payee_id = p.id AND ${dateSql})
+            OR EXISTS (SELECT 1 FROM journal_postings jp
+                       JOIN journal_entries je ON je.id = jp.entry_id
+                       JOIN financial_transactions ft ON ft.id = je.transaction_id
+                       WHERE jp.person_id = p.id AND ${dateSql}))`,
+        );
+        // Date bounds appear in both EXISTS subqueries.
+        for (let i = 0; i < 2; i += 1) {
+          if (params.startDate) peopleParams.push(params.startDate);
+          if (params.endDate) peopleParams.push(params.endDate);
+        }
+      }
       const peopleRowsDb = await this.driver.all<{
         id: string;
         name: string;
         role_hint: string | null;
         archived_at_utc: string | null;
-      }>('SELECT id, name, role_hint, archived_at_utc FROM people WHERE book_id = ? ORDER BY name ASC', [
-        params.bookId,
-      ]);
+      }>(
+        `SELECT p.id, p.name, p.role_hint, p.archived_at_utc FROM people p
+         WHERE ${peopleWhere.join(' AND ')} ORDER BY p.name ASC`,
+        peopleParams,
+      );
+      const peopleTotalRow = await this.driver.get<{ total: number }>(
+        'SELECT COUNT(*) AS total FROM people WHERE book_id = ?',
+        [params.bookId],
+      );
+      completeness.push({
+        bookId: params.bookId,
+        section: 'people',
+        shown: peopleRowsDb.length,
+        total: peopleTotalRow?.total ?? peopleRowsDb.length,
+        truncated: false,
+        filteredOutByPeriod: (peopleTotalRow?.total ?? peopleRowsDb.length) - peopleRowsDb.length,
+      });
       const pRows: XlsxCellInput[][] = [['ID', 'Person', 'Role Hint', 'Status']];
       for (const p of peopleRowsDb) {
         pRows.push([
@@ -674,11 +868,13 @@ export class RichExportService {
       }
     }
 
-    // 6. Obligations (Gameya, Installments, Savings Goals)
+    // 6. Obligations (Gameya, Installments, Savings Goals). D-09: period-filtered where
+    // a date range exists (see sectionScopes.obligations for the exact rule per type).
     if (params.sections.has('obligations')) {
       const obRows: XlsxCellInput[][] = [
         ['Type', 'ID', 'Title', 'Status', 'Currency', 'Amount / Target', 'Secondary Value'],
       ];
+      let obTotal = 0;
       if (await this.hasTable('savings_circles')) {
         const gs = await this.driver.all<{
           id: string;
@@ -688,11 +884,16 @@ export class RichExportService {
           currency_code: string;
           installment_minor: number;
           total_installments: number;
+          start_date: string;
+          payout_expected_date: string;
         }>(
-          'SELECT id, name_en, name_ar, status, currency_code, installment_minor, total_installments FROM savings_circles WHERE book_id = ?',
+          'SELECT id, name_en, name_ar, status, currency_code, installment_minor, total_installments, start_date, payout_expected_date FROM savings_circles WHERE book_id = ?',
           [params.bookId],
         );
-        for (const g of gs) {
+        obTotal += gs.length;
+        for (const g of gs.filter((x) =>
+          overlapsPeriod(x.start_date, x.payout_expected_date, params.startDate, params.endDate),
+        )) {
           obRows.push([
             'GAMEYA',
             g.id,
@@ -713,11 +914,19 @@ export class RichExportService {
           currency_code: string;
           principal_minor: number;
           total_installments: number;
+          start_date: string;
         }>(
-          'SELECT id, name_en, name_ar, status, currency_code, principal_minor, total_installments FROM installment_plans WHERE book_id = ?',
+          'SELECT id, name_en, name_ar, status, currency_code, principal_minor, total_installments, start_date FROM installment_plans WHERE book_id = ?',
           [params.bookId],
         );
-        for (const ip of ips) {
+        obTotal += ips.length;
+        // No stored end date: include plans started by period end that are still
+        // active or started inside the period (drops long-finished plans).
+        for (const ip of ips.filter(
+          (x) =>
+            (!params.endDate || x.start_date <= params.endDate) &&
+            (!params.startDate || x.start_date >= params.startDate || x.status === 'ACTIVE'),
+        )) {
           obRows.push([
             'INSTALLMENT',
             ip.id,
@@ -737,10 +946,23 @@ export class RichExportService {
           status: string;
           currency_code: string;
           target_minor: number;
-        }>('SELECT id, name_en, name_ar, status, currency_code, target_minor FROM savings_goals WHERE book_id = ?', [
-          params.bookId,
-        ]);
-        for (const g of sgs) {
+          target_date: string | null;
+          created_at_utc: string;
+        }>(
+          'SELECT id, name_en, name_ar, status, currency_code, target_minor, target_date, created_at_utc FROM savings_goals WHERE book_id = ?',
+          [params.bookId],
+        );
+        obTotal += sgs.length;
+        for (const g of sgs.filter((x) => {
+          const created = x.created_at_utc.slice(0, 10);
+          if (params.endDate && created > params.endDate) return false;
+          if (!params.startDate) return true;
+          return (
+            x.status === 'ACTIVE' ||
+            created >= params.startDate ||
+            (x.target_date !== null && x.target_date >= params.startDate)
+          );
+        })) {
           obRows.push([
             'SAVINGS_GOAL',
             g.id,
@@ -752,6 +974,14 @@ export class RichExportService {
           ]);
         }
       }
+      completeness.push({
+        bookId: params.bookId,
+        section: 'obligations',
+        shown: obRows.length - 1,
+        total: obTotal,
+        truncated: false,
+        filteredOutByPeriod: obTotal - (obRows.length - 1),
+      });
       if (obRows.length > 1) {
         const name = `${prefix}Obligations & Goals`;
         sheets.push({ name, rows: obRows, rtl });
@@ -760,7 +990,7 @@ export class RichExportService {
     }
 
     // 7. Shifts Sheet (complete duration, paid/unpaid breaks, actual work, paid hours, OT, day kind, notes)
-    const hasOtTable = await this.hasTable('shift_overtime_entries');
+    const hasOtTable = await this.hasTable('overtime_entries');
     if (params.sections.has('work')) {
       const shWhere: string[] = ['s.book_id = ?'];
       const shParams: SqlValue[] = [params.bookId];
@@ -807,15 +1037,23 @@ export class RichExportService {
       // Optional OT totals per shift if schema v8 table exists
       const otByShift = new Map<string, { minutes: number; labels: string[] }>();
       if (hasOtTable) {
+        const otShiftWhere: string[] = ['book_id = ?', "status != 'CANCELLED'"];
+        const otShiftParams: SqlValue[] = [params.bookId];
+        if (params.startDate) { otShiftWhere.push('local_date >= ?'); otShiftParams.push(params.startDate); }
+        if (params.endDate) { otShiftWhere.push('local_date <= ?'); otShiftParams.push(params.endDate); }
+        if (params.jobId) { otShiftWhere.push('job_id = ?'); otShiftParams.push(params.jobId); }
         const otRows = await this.driver.all<{
           shift_id: string | null;
           duration_min: number;
           break_min: number;
           pricing_mode: string;
           multiplier_bps: number | null;
-        }>('SELECT shift_id, duration_min, break_min, pricing_mode, multiplier_bps FROM shift_overtime_entries WHERE book_id = ?', [
-          params.bookId,
-        ]);
+        }>(
+          `SELECT shift_id, duration_min, 0 AS break_min,
+                  COALESCE(rate_mode, 'MULTIPLIER') AS pricing_mode, multiplier_bps
+           FROM overtime_entries WHERE ${otShiftWhere.join(' AND ')}`,
+          otShiftParams,
+        );
         for (const r of otRows) {
           if (!r.shift_id) continue;
           const netMin = Math.max(0, r.duration_min - r.break_min);
@@ -878,6 +1116,11 @@ export class RichExportService {
 
     // 8. Overtime & Premiums Sheet (if schema v8 table exists & section enabled)
     if (params.sections.has('overtime') && hasOtTable) {
+      const otWhere: string[] = ['o.book_id = ?', "o.status != 'CANCELLED'"];
+      const otParams: SqlValue[] = [params.bookId];
+      if (params.startDate) { otWhere.push('o.local_date >= ?'); otParams.push(params.startDate); }
+      if (params.endDate) { otWhere.push('o.local_date <= ?'); otParams.push(params.endDate); }
+      if (params.jobId) { otWhere.push('o.job_id = ?'); otParams.push(params.jobId); }
       const otRowsDb = await this.driver.all<{
         id: string;
         local_date: string;
@@ -893,13 +1136,15 @@ export class RichExportService {
         note: string | null;
       }>(
         `SELECT o.id, o.local_date, ${params.language === 'ar' ? 'j.title_ar' : 'j.title_en'} AS job_title,
-                o.shift_id, o.duration_min, o.break_min, o.pricing_mode, o.multiplier_bps,
-                o.fixed_rate_minor, o.fixed_amount_minor, j.currency_code, o.note
-         FROM shift_overtime_entries o
+                o.shift_id, o.duration_min, 0 AS break_min,
+                COALESCE(o.rate_mode, 'MULTIPLIER') AS pricing_mode, o.multiplier_bps,
+                o.fixed_hourly_rate_minor AS fixed_rate_minor, o.fixed_amount_minor,
+                j.currency_code, o.note
+         FROM overtime_entries o
          JOIN jobs j ON j.id = o.job_id
-         WHERE o.book_id = ?
+         WHERE ${otWhere.join(' AND ')}
          ORDER BY o.local_date DESC`,
-        [params.bookId],
+        otParams,
       );
       if (otRowsDb.length > 0) {
         const otRows: XlsxCellInput[][] = [
@@ -932,6 +1177,8 @@ export class RichExportService {
     if (params.sections.has('payroll')) {
       const ppWhere: string[] = ['pp.book_id = ?'];
       const ppParams: SqlValue[] = [params.bookId];
+      if (params.startDate) { ppWhere.push('pp.end_date >= ?'); ppParams.push(params.startDate); }
+      if (params.endDate) { ppWhere.push('pp.start_date <= ?'); ppParams.push(params.endDate); }
       if (params.jobId) {
         ppWhere.push('pp.job_id = ?');
         ppParams.push(params.jobId);
@@ -1040,6 +1287,11 @@ export class RichExportService {
     // 10. Leaves & Daily Notes Sheet
     if (params.sections.has('leavesAndNotes')) {
       const lnRows: XlsxCellInput[][] = [['Type', 'Date', 'Job', 'Category / Status', 'Hours', 'Paid?', 'Note']];
+      const lvWhere: string[] = ['le.book_id = ?'];
+      const lvParams: SqlValue[] = [params.bookId];
+      if (params.startDate) { lvWhere.push('le.local_date >= ?'); lvParams.push(params.startDate); }
+      if (params.endDate) { lvWhere.push('le.local_date <= ?'); lvParams.push(params.endDate); }
+      if (params.jobId) { lvWhere.push('le.job_id = ?'); lvParams.push(params.jobId); }
       const leaveRowsDb = await this.driver.all<{
         local_date: string;
         job_title: string;
@@ -1055,9 +1307,9 @@ export class RichExportService {
          FROM leave_events le
          JOIN leave_types lt ON lt.id = le.leave_type_id
          JOIN jobs j ON j.id = le.job_id
-         WHERE le.book_id = ?
+         WHERE ${lvWhere.join(' AND ')}
          ORDER BY le.local_date DESC`,
-        [params.bookId],
+        lvParams,
       );
       for (const lv of leaveRowsDb) {
         lnRows.push([
@@ -1071,6 +1323,11 @@ export class RichExportService {
         ]);
       }
       if (await this.hasTable('work_day_notes')) {
+        const ntWhere: string[] = ['n.book_id = ?'];
+        const ntParams: SqlValue[] = [params.bookId];
+        if (params.startDate) { ntWhere.push('n.local_date >= ?'); ntParams.push(params.startDate); }
+        if (params.endDate) { ntWhere.push('n.local_date <= ?'); ntParams.push(params.endDate); }
+        if (params.jobId) { ntWhere.push('n.job_id = ?'); ntParams.push(params.jobId); }
         const noteRowsDb = await this.driver.all<{
           local_date: string;
           job_title: string;
@@ -1079,9 +1336,9 @@ export class RichExportService {
           `SELECT n.local_date, ${params.language === 'ar' ? 'j.title_ar' : 'j.title_en'} AS job_title, n.note
            FROM work_day_notes n
            JOIN jobs j ON j.id = n.job_id
-           WHERE n.book_id = ?
+           WHERE ${ntWhere.join(' AND ')}
            ORDER BY n.local_date DESC`,
-          [params.bookId],
+          ntParams,
         );
         for (const n of noteRowsDb) {
           lnRows.push([
@@ -1102,11 +1359,36 @@ export class RichExportService {
       }
     }
 
+    // D-08/D-09 inside the file: section scopes + shown/total counters on Summary.
+    if (summaryRowsRef) {
+      for (const key of ALL_EXPORT_SECTIONS) {
+        if (params.sections.has(key)) {
+          summaryRowsRef.push(['Section Scope', key, '', sectionScopes[key] ?? '']);
+        }
+      }
+      for (const c of completeness) {
+        summaryRowsRef.push([
+          'Completeness',
+          c.section,
+          `${c.shown} of ${c.total}`,
+          c.truncated
+            ? 'TRUNCATED — see export warnings'
+            : c.filteredOutByPeriod
+              ? `Complete for period; ${c.filteredOutByPeriod} outside period excluded`
+              : 'Complete',
+        ]);
+      }
+      for (const w of warnings) {
+        summaryRowsRef.push(['Export Warning', w, '', '']);
+      }
+      rowCounts[`${prefix}Summary`] = summaryRowsRef.length - 1;
+    }
+
     // Keep unused activeAccounts/accountNameById referenced cleanly if needed later
     void activeAccounts;
     void accountNameById;
 
-    return { sheets, rowCounts };
+    return { sheets, rowCounts, warnings, completeness, sectionScopes };
   }
 
   /**
@@ -1121,7 +1403,7 @@ export class RichExportService {
       'payroll',
     ]);
     const book = await this.getBookMeta(bookId);
-    const { sheets, rowCounts } = await this.buildBookSheets({
+    const built = await this.buildBookSheets({
       bookId,
       sections: coreSections,
       language,
@@ -1130,15 +1412,19 @@ export class RichExportService {
       hidePrivateNotes: false,
     });
 
-    const bytes = buildStyledXlsxWorkbook(sheets);
+    const { sheets: deduped, warnings: renameWarnings } = dedupeSheetNames(built.sheets);
+    const bytes = buildStyledXlsxWorkbook(deduped);
     const stamp = this.clock.nowIso().slice(0, 10);
     const slug = slugifyFilePart(book.name);
     return {
       bytes,
       fileName: `ShiftWallet_${slug}_${stamp}.xlsx`,
-      sheetNames: sheets.map((s) => s.name),
-      rowCounts,
+      sheetNames: deduped.map((s) => s.name),
+      rowCounts: Object.fromEntries(deduped.map((sh) => [sh.name, sh.rows.length - 1])),
       exportedAtUtc: this.clock.nowIso(),
+      warnings: [...built.warnings, ...renameWarnings],
+      completeness: built.completeness,
+      sectionScopes: built.sectionScopes,
     };
   }
 
@@ -1182,13 +1468,24 @@ export class RichExportService {
       prevRange.start,
       prevRange.end,
     );
-    const txns = await this.ledger.queryLedgerRegister(params.bookId, {
-      fromDate: params.startDate,
-      toDate: params.endDate,
-      accountId: params.accountId ?? undefined,
-      categoryId: params.categoryId ?? undefined,
-      limit: 500,
-    });
+    // D-08 decision: complete statement — page through the register (its page cap is
+    // 1,000) until totalCount is reached instead of silently stopping at 500.
+    const txnItems: Awaited<ReturnType<LedgerService['queryLedgerRegister']>>['items'][number][] = [];
+    let txnTotalCount = 0;
+    for (let offset = 0; ; offset += 1000) {
+      const page = await this.ledger.queryLedgerRegister(params.bookId, {
+        fromDate: params.startDate,
+        toDate: params.endDate,
+        accountId: params.accountId ?? undefined,
+        categoryId: params.categoryId ?? undefined,
+        limit: 1000,
+        offset,
+      });
+      txnTotalCount = page.totalCount;
+      txnItems.push(...page.items);
+      if (page.items.length === 0 || txnItems.length >= txnTotalCount) break;
+    }
+    const txns = { items: txnItems, totalCount: txnTotalCount };
 
     const cur = balances.bookCurrency;
     const mu = getDefaultCurrencyMinorUnit(cur);
@@ -1274,8 +1571,12 @@ export class RichExportService {
       })),
     }));
 
-    const budgetStatuses =
+    const allBudgetStatuses =
       params.includeBudgets !== false ? await this.budgets.listBudgetStatuses(params.bookId) : [];
+    // D-09: statement shows only budgets overlapping its period.
+    const budgetStatuses = allBudgetStatuses.filter((b) =>
+      overlapsPeriod(b.budget.startDate, b.budget.endDate, params.startDate, params.endDate),
+    );
     const pdfBudgets: PdfBudgetRow[] = budgetStatuses.map((b) => ({
       name: language === 'en' ? b.budget.nameEn : b.budget.nameAr,
       period: `${b.budget.startDate}..${b.budget.endDate}`,
@@ -1353,6 +1654,7 @@ export class RichExportService {
       budgets: pdfBudgets,
       workJobs: pdfWorkJobs,
       transactions: pdfTxns,
+      transactionsTotalCount: txns.totalCount,
     });
 
     // Companion RTL Arabic / LTR English HTML statement
@@ -1402,9 +1704,11 @@ export class RichExportService {
     <div class="kpi"><div class="kpi-label">${language === 'en' ? 'Period Income' : 'دخل الفترة'}</div><div class="kpi-val" dir="ltr">${escapeHtml(params.hideBalances ? '••••' : fmt(analytics.grossIncomeMinor))}</div></div>
     <div class="kpi"><div class="kpi-label">${language === 'en' ? 'Period Expense' : 'مصروف الفترة'}</div><div class="kpi-val" dir="ltr">${escapeHtml(params.hideBalances ? '••••' : fmt(analytics.grossExpenseMinor))}</div></div>
   </div>
-  <h2>${language === 'en' ? 'Spending by Category' : 'توزيع المصاريف حسب التصنيف'}</h2>
+  <h2>${language === 'en' ? 'Spending by Category' : 'توزيع المصاريف حسب التصنيف'} (${pdfCategories.length}/${pdfCategories.length})</h2>
+  <div class="meta">${escapeHtml(language === 'en' ? `Budgets overlapping period: ${pdfBudgets.length} of ${allBudgetStatuses.length}` : `الميزانيات المتقاطعة مع الفترة: ${pdfBudgets.length} من ${allBudgetStatuses.length}`)}</div>
+  ${pdfTxns.length < txns.totalCount ? `<div class="meta" style="color:#B45309;font-weight:700">${escapeHtml(language === 'en' ? `WARNING: transactions truncated — showing ${pdfTxns.length} of ${txns.totalCount}` : `تحذير: المعاملات مقتطعة — المعروض ${pdfTxns.length} من ${txns.totalCount}`)}</div>` : ''}
   <table><thead><tr><th>${language === 'en' ? 'Category' : 'التصنيف'}</th><th>${language === 'en' ? 'Amount' : 'المبلغ'}</th><th>${language === 'en' ? 'Share' : 'النسبة'}</th></tr></thead><tbody>${catHtmlRows}</tbody></table>
-  <h2>${language === 'en' ? 'Transactions' : 'سجل المعاملات'} (${pdfTxns.length})</h2>
+  <h2>${language === 'en' ? 'Transactions' : 'سجل المعاملات'} (${pdfTxns.length}/${txns.totalCount})</h2>
   <table><thead><tr><th>${language === 'en' ? 'Date' : 'التاريخ'}</th><th>${language === 'en' ? 'Kind' : 'النوع'}</th><th>${language === 'en' ? 'Account' : 'الحساب'}</th><th>${language === 'en' ? 'Category' : 'التصنيف'}</th><th>${language === 'en' ? 'Amount' : 'المبلغ'}</th><th>${language === 'en' ? 'Note' : 'ملاحظة'}</th></tr></thead><tbody>${txnHtmlRows}</tbody></table>
 </body>
 </html>`;
@@ -1418,6 +1722,13 @@ export class RichExportService {
       htmlFileName: `ShiftWallet_${slug}_${periodTag}.html`,
       pageCount: pdf.pageCount,
       exportedAtUtc: generatedAtIso,
+      warnings: pdf.warnings,
+      transactionsShown: pdfTxns.length,
+      transactionsTotal: txns.totalCount,
+      categoriesShown: pdfCategories.length,
+      categoriesTotal: pdfCategories.length,
+      budgetsShown: pdfBudgets.length,
+      budgetsTotal: allBudgetStatuses.length,
     };
   }
 
@@ -1465,16 +1776,56 @@ export class RichExportService {
         hideSalaries,
         hidePrivateNotes,
       });
+      const pdfCompleteness: ExportCompletenessEntry[] = [
+        {
+          bookId: request.bookId,
+          section: 'transactions',
+          shown: res.transactionsShown,
+          total: res.transactionsTotal,
+          truncated: res.transactionsShown < res.transactionsTotal,
+        },
+        {
+          bookId: request.bookId,
+          section: 'budgets',
+          shown: res.budgetsShown,
+          total: res.budgetsTotal,
+          truncated: false,
+          filteredOutByPeriod: res.budgetsTotal - res.budgetsShown,
+        },
+        {
+          bookId: request.bookId,
+          section: 'reports',
+          shown: res.categoriesShown,
+          total: res.categoriesTotal,
+          truncated: false,
+        },
+      ];
+      const pdfScopes: Record<string, string> = {
+        transactions: `Transactions dated within ${startDate}..${endDate}; complete, no row cap (${res.transactionsShown}/${res.transactionsTotal}).`,
+        budgets: `Budgets whose period overlaps ${startDate}..${endDate} (${res.budgetsShown}/${res.budgetsTotal}).`,
+        reports: `Spending analytics for ${startDate}..${endDate}; all categories rendered.`,
+        work: `Work summary for ${startDate}..${endDate}.`,
+      };
+      const pdfRowCounts = {
+        Pages: res.pageCount,
+        'Transactions Shown': res.transactionsShown,
+        'Transactions Total': res.transactionsTotal,
+        'Budgets Shown': res.budgetsShown,
+        'Budgets Total': res.budgetsTotal,
+      };
       if (request.format === 'PDF') {
         return {
           format: 'PDF',
           bytes: res.pdfBytes,
           fileName: `ShiftWallet_${bookSlug}_${periodTag}.pdf`,
           mimeType: 'application/pdf',
-          rowCounts: { Pages: res.pageCount },
+          rowCounts: pdfRowCounts,
           pageCount: res.pageCount,
           exportedAtUtc: nowIso,
           isUnencryptedWarning: true,
+          warnings: res.warnings,
+          completeness: pdfCompleteness,
+          sectionScopes: pdfScopes,
         };
       }
       return {
@@ -1483,9 +1834,12 @@ export class RichExportService {
         textPreview: res.html.slice(0, 600),
         fileName: `ShiftWallet_${bookSlug}_${periodTag}.html`,
         mimeType: 'text/html',
-        rowCounts: { Pages: res.pageCount },
+        rowCounts: pdfRowCounts,
         exportedAtUtc: nowIso,
         isUnencryptedWarning: true,
+        warnings: res.warnings,
+        completeness: pdfCompleteness,
+        sectionScopes: pdfScopes,
       };
     }
 
@@ -1508,6 +1862,11 @@ export class RichExportService {
         rowCounts: { Events: ics.eventCount },
         exportedAtUtc: nowIso,
         isUnencryptedWarning: true,
+        warnings: [],
+        completeness: [
+          { bookId: request.bookId, section: 'work', shown: ics.eventCount, total: ics.eventCount, truncated: false },
+        ],
+        sectionScopes: { work: `Shifts dated within ${startDate}..${endDate}.` },
       };
     }
 
@@ -1518,11 +1877,15 @@ export class RichExportService {
         )
       : [{ id: bookMeta.id, name: bookMeta.name }];
 
-    const allSheets: XlsxSheetSpec[] = [];
-    const allCounts: Record<string, number> = {};
-    for (const bk of targetBooks) {
-      const prefix = targetBooks.length > 1 ? slugifyFilePart(bk.name).slice(0, 10) : undefined;
-      const { sheets, rowCounts } = await this.buildBookSheets({
+    const rawSheets: XlsxSheetSpec[] = [];
+    const allWarnings: string[] = [];
+    const allCompleteness: ExportCompletenessEntry[] = [];
+    const allScopes: Record<string, string> = {};
+    for (let bkIdx = 0; bkIdx < targetBooks.length; bkIdx += 1) {
+      const bk = targetBooks[bkIdx]!;
+      // D-10: ordinal-based prefix — unique even for near-identical book names.
+      const prefix = targetBooks.length > 1 ? uniqueBookSheetPrefix(bkIdx, bk.name) : undefined;
+      const built = await this.buildBookSheets({
         bookId: bk.id,
         startDate: request.startDate,
         endDate: request.endDate,
@@ -1537,9 +1900,18 @@ export class RichExportService {
         hidePrivateNotes,
         sheetPrefix: prefix,
       });
-      allSheets.push(...sheets);
-      Object.assign(allCounts, rowCounts);
+      rawSheets.push(...built.sheets);
+      allWarnings.push(...built.warnings);
+      allCompleteness.push(...built.completeness);
+      for (const [k, v] of Object.entries(built.sectionScopes)) {
+        allScopes[targetBooks.length > 1 ? `${bk.name} :: ${k}` : k] = v;
+      }
     }
+    const { sheets: allSheets, warnings: renameWarnings } = dedupeSheetNames(rawSheets);
+    allWarnings.push(...renameWarnings);
+    const allCounts: Record<string, number> = Object.fromEntries(
+      allSheets.map((sh) => [sh.name, sh.rows.length - 1]),
+    );
 
     if (request.format === 'XLSX') {
       const bytes = buildStyledXlsxWorkbook(allSheets);
@@ -1552,6 +1924,9 @@ export class RichExportService {
         rowCounts: allCounts,
         exportedAtUtc: nowIso,
         isUnencryptedWarning: true,
+        warnings: allWarnings,
+        completeness: allCompleteness,
+        sectionScopes: allScopes,
       };
     }
 
@@ -1571,13 +1946,41 @@ export class RichExportService {
           rowCounts: allCounts,
           exportedAtUtc: nowIso,
           isUnencryptedWarning: true,
+          warnings: allWarnings,
+          completeness: allCompleteness,
+          sectionScopes: allScopes,
         };
       }
       const csvFiles: Record<string, Uint8Array> = {};
+      // D-08/D-09 inside the bundle: scopes, shown/total counters, warnings.
+      const scopeRows: unknown[][] = [
+        ['Kind', 'Section / Book', 'Shown', 'Total', 'Detail'],
+        ...Object.entries(allScopes).map(([k, v]) => ['SECTION_SCOPE', k, '', '', v]),
+        ...allCompleteness.map((c) => [
+          'COMPLETENESS',
+          `${c.bookId} :: ${c.section}`,
+          c.shown,
+          c.total,
+          c.truncated
+            ? 'TRUNCATED'
+            : c.filteredOutByPeriod
+              ? `Complete for period; ${c.filteredOutByPeriod} outside period excluded`
+              : 'Complete',
+        ]),
+        ...allWarnings.map((w) => ['WARNING', '', '', '', w]),
+      ];
+      csvFiles['_export_scope.csv'] = strToU8(buildCsvWithBom(scopeRows));
       for (const sh of allSheets) {
-        csvFiles[`${slugifyFilePart(sh.name)}.csv`] = strToU8(
-          buildCsvWithBom(sh.rows.map(unwrapRow)),
-        );
+        // D-10: never overwrite a same-named CSV file in the bundle.
+        let fileName = `${slugifyFilePart(sh.name)}.csv`;
+        if (csvFiles[fileName]) {
+          let n = 2;
+          while (csvFiles[`${slugifyFilePart(sh.name)}_${n}.csv`]) n += 1;
+          const renamed = `${slugifyFilePart(sh.name)}_${n}.csv`;
+          allWarnings.push(`CSV file name collision: "${fileName}" exported as "${renamed}".`);
+          fileName = renamed;
+        }
+        csvFiles[fileName] = strToU8(buildCsvWithBom(sh.rows.map(unwrapRow)));
       }
       return {
         format: 'CSV',
@@ -1588,6 +1991,9 @@ export class RichExportService {
         rowCounts: allCounts,
         exportedAtUtc: nowIso,
         isUnencryptedWarning: true,
+        warnings: allWarnings,
+        completeness: allCompleteness,
+        sectionScopes: allScopes,
       };
     }
 
@@ -1605,8 +2011,14 @@ export class RichExportService {
         hideSalaries,
         hidePrivateNotes,
       },
-      sheets: Object.fromEntries(
-        allSheets.map((sh) => {
+      warnings: allWarnings,
+      completeness: allCompleteness,
+      sectionScopes: allScopes,
+      // D-10: built explicitly so a duplicate sheet name can never silently
+      // overwrite another book's data (Object.fromEntries did exactly that).
+      sheets: (() => {
+        const out: Record<string, unknown> = {};
+        for (const sh of allSheets) {
           const headers = (sh.rows[0] ?? []).map((h) => String(unwrapVal(h) ?? 'col'));
           const records = sh.rows.slice(1).map((r) => {
             const obj: Record<string, unknown> = {};
@@ -1615,9 +2027,17 @@ export class RichExportService {
             }
             return obj;
           });
-          return [sh.name, records];
-        }),
-      ),
+          let key = sh.name;
+          if (key in out) {
+            let n = 2;
+            while (`${key}_${n}` in out) n += 1;
+            key = `${key}_${n}`;
+            allWarnings.push(`JSON sheet key collision: "${sh.name}" exported as "${key}".`);
+          }
+          out[key] = records;
+        }
+        return out;
+      })(),
     };
     const jsonStr = JSON.stringify(jsonPayload, null, 2);
     return {
@@ -1630,6 +2050,9 @@ export class RichExportService {
       rowCounts: allCounts,
       exportedAtUtc: nowIso,
       isUnencryptedWarning: true,
+      warnings: allWarnings,
+      completeness: allCompleteness,
+      sectionScopes: allScopes,
     };
   }
 }
