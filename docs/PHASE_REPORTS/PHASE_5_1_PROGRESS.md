@@ -58,12 +58,12 @@
 
 ## 3. W8 Runbook (PREPARED 2027-01-02 — all Android steps NOT_RUN)
 
-Identity is already bumped on this branch: `app.json`/`package.json` = `0.5.1`, Android `versionCode = 9`, `SWBAK_APP_VERSION = '0.5.1'`. No newer release or tag exists in the repo (latest tag `phase-5-v0.5.0-verified`). The workflow now hard-fails if the built APK is not `versionCode='9'` or the v0.5.0 baseline is not `versionCode='8'`.
+Identity is already bumped on this branch: `app.json`/`package.json` = `0.5.1`, Android `versionCode = 9`, `SWBAK_APP_VERSION = '0.5.1'`. No newer release or tag exists in the repo (latest tag `phase-5-v0.5.0-verified`). The workflow hard-fails unless the built APK is `versionCode='9'` **and** `versionName='0.5.1'`, the v0.5.0 baseline is `versionCode='8'`/`versionName='0.5.0'`, and **both** signer certificates equal the v0.4.0–v0.5.0 identity `fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c` (`EXPECTED_SIGNER_CERT_SHA256`, also re-verified in the emulator job before install). Emulator system image is API 36 (app target; the old 34 exercised an older runtime). Artifact/log uploads are fail-closed: verification runs before any upload and every upload requires its success, so a `verify-artifacts.sh` failure uploads nothing. Timeouts: build job 75m (current + baseline builds), each Gradle build 30m, emulator job 60m / boot+flows step 50m.
 
 Run exactly these three `workflow_dispatch` runs on branch `experiment/muse-w6-day-note`, in order, on free GitHub standard runners only (no EAS/paid services). Do not start run 3 until runs 1–2 pass.
 
-1. **phase51 E2E (x86_64):** mode=`full-e2e`, flow=`phase51`, abi=`x86_64`.
-   Executes `.maestro/phase51-overtime-daynote.yaml`: monthly job → Custom Overtime (2h, ×2) from `OvertimeEntryModal` → entry visible in day card → Day Note save → read card → edit → save → cold-restart persistence.
+1. **W8 regression gate (x86_64, emulator API 36):** mode=`full-e2e`, flow=`w8-regression`, abi=`x86_64`.
+   One emulator boot runs, in order: `.maestro/phase51-overtime-daynote.yaml` (monthly job → Custom Overtime 2h ×2 → day card → Day Note save/read/edit → cold restart), `phase5-power-features`, `v042-bugfix-acceptance`, `phase41-ux-acceptance`, `phase4-integrated`, `phase2-backup-restore` (encrypted backup/restore), and fresh-install restore. Every flow must pass; `flow=phase51` remains available for a quick single-flow rerun.
 2. **Real upgrade v0.5.0 → v0.5.1 (x86_64):** mode=`full-e2e`, flow=`upgrade-050-to-051`, abi=`x86_64`.
    Builds the baseline x86_64 APK from tag `phase-5-v0.5.0-verified` (stable APK code commit `5764ca9`, asserted `versionCode='8'`), seeds synthetic Finance/Work/day-note data via `.maestro/upgrade-050-seed.yaml`, records DB SHA-256, `adb install -r` the v0.5.1 APK **without** `pm clear` (asserted `versionCode='9'`), then `.maestro/upgrade-050-verify.yaml` proves balance/job/day-note survival, Schema v8 UI (OT entry point + read card), diagnostics `0.5.1` + SQLCipher/ledger PASS, cold restart; `.ci/check-encrypted-db.py` verifies ciphertext on disk.
 3. **Final phone APK (arm64-v8a):** mode=`build-only`, flow=`phase51`, abi=`arm64-v8a`.
