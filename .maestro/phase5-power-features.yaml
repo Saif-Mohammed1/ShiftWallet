@@ -48,6 +48,8 @@ appId: com.shiftwallet.app
       id: finance-opening-balance-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: finance-opening-balance-input
 - inputText: "2000"
@@ -74,6 +76,8 @@ appId: com.shiftwallet.app
       id: txn-note-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: txn-note-input
 - inputText: "UberClientTrip"
@@ -90,6 +94,8 @@ appId: com.shiftwallet.app
       id: finance-open-rules-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: finance-open-rules-btn
 - extendedWaitUntil:
@@ -107,6 +113,8 @@ appId: com.shiftwallet.app
       id: rule-create-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: rule-create-btn
 - scrollUntilVisible:
@@ -114,11 +122,16 @@ appId: com.shiftwallet.app
       id: rules-feedback-ok
     direction: UP
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
+- hideKeyboard
 - scrollUntilVisible:
     element:
       id: rule-preview-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: rule-preview-btn
 - scrollUntilVisible:
@@ -126,11 +139,15 @@ appId: com.shiftwallet.app
       id: rule-preview-box
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - scrollUntilVisible:
     element:
       id: rule-apply-all-btn
     direction: UP
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: rule-apply-all-btn
 - scrollUntilVisible:
@@ -138,6 +155,8 @@ appId: com.shiftwallet.app
       id: rules-feedback-ok
     direction: UP
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: modal-close-btn
 
@@ -146,6 +165,8 @@ appId: com.shiftwallet.app
     element: ".*UberClientTrip.*"
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn: ".*UberClientTrip.*"
 - extendedWaitUntil:
     visible:
@@ -156,6 +177,8 @@ appId: com.shiftwallet.app
       id: txn-attach-receipt-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: txn-attach-receipt-input
 - inputText: "Receipt#75EGP-Encrypted"
@@ -164,12 +187,16 @@ appId: com.shiftwallet.app
       id: txn-attach-receipt-btn
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: txn-attach-receipt-btn
 - scrollUntilVisible:
     element: ".*receipt_.*"
     direction: UP
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: modal-close-btn
 
@@ -207,6 +234,8 @@ appId: com.shiftwallet.app
       id: work-job-rate-input
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: work-job-rate-input
 - inputText: "6000"
@@ -238,6 +267,8 @@ appId: com.shiftwallet.app
       id: work-day-note-input
     direction: DOWN
     timeout: 25000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: work-day-note-input
 - inputText: "DailyHandoverNote"
@@ -247,6 +278,8 @@ appId: com.shiftwallet.app
       id: work-day-note-save-btn
     direction: DOWN
     timeout: 15000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: work-day-note-save-btn
 - extendedWaitUntil:
@@ -262,6 +295,8 @@ appId: com.shiftwallet.app
       id: work-share-privacy-btn
     direction: DOWN
     timeout: 20000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: work-share-privacy-btn
 - scrollUntilVisible:
@@ -269,6 +304,8 @@ appId: com.shiftwallet.app
       id: work-share-preview
     direction: DOWN
     timeout: 15000
+    centerElement: true
+    visibilityPercentage: 50
 - assertVisible: ".*OpsTeamP5.*"
 - assertNotVisible: ".*6,000.*"
 
@@ -290,6 +327,8 @@ appId: com.shiftwallet.app
       id: settings-new-book-name-input
     direction: DOWN
     timeout: 15000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: settings-new-book-name-input
 - inputText: "SideBookP5"
@@ -300,6 +339,8 @@ appId: com.shiftwallet.app
       id: settings-create-book-btn
     direction: DOWN
     timeout: 15000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: settings-create-book-btn
 - extendedWaitUntil:
@@ -319,6 +360,8 @@ appId: com.shiftwallet.app
       id: backup-password-input
     direction: DOWN
     timeout: 20000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: backup-password-input
 - inputText: "Phase5Pass#2026"
@@ -328,6 +371,8 @@ appId: com.shiftwallet.app
       id: backup-create-btn
     direction: DOWN
     timeout: 15000
+    centerElement: true
+    visibilityPercentage: 50
 - tapOn:
     id: backup-create-btn
 - extendedWaitUntil:
@@ -344,6 +389,8 @@ appId: com.shiftwallet.app
       id: diag-run-security-check
     direction: DOWN
     timeout: 20000
+    centerElement: true
+    visibilityPercentage: 50
 - assertVisible: ".*0\\.5\\.0.*"
 - tapOn:
     id: diag-run-security-check
@@ -352,11 +399,15 @@ appId: com.shiftwallet.app
       id: diag-verdict-pass
     direction: DOWN
     timeout: 25000
+    centerElement: true
+    visibilityPercentage: 50
 - scrollUntilVisible:
     element:
       id: diag-ledger-balanced-pass
     direction: DOWN
     timeout: 10000
+    centerElement: true
+    visibilityPercentage: 50
 - assertVisible:
     id: diag-header-encrypted
 - assertVisible:
